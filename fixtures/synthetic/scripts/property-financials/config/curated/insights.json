@@ -2,15 +2,625 @@
   "$note": "Curated insights (analyst-authored exception queue). Carried verbatim into dataset.insights; not derived from the CSV.",
   "insights": [
     {
-      "id": "REV-09",
+      "id": "NP-01",
       "severity": "High",
-      "type": "Revenue",
-      "property": "1851 South Club Solar",
+      "type": "Lease",
+      "property": "55 New Plant",
       "title": "Synthetic insight title 001.",
       "finding": "Synthetic finding 001.",
       "action": "Synthetic action 001. [confirm]",
       "annual_impact_usd": -65696,
-      "impact_basis": "FY25 vs FY24 energy income [ACTUAL YoY]",
+      "impact_basis": "2027 contract rent at risk from 2028 [LEASE]",
+      "tags": [
+        "expiry",
+        "renewal option"
+      ],
+      "evidence": {}
+    },
+    {
+      "id": "NP-02",
+      "severity": "Medium",
+      "type": "Expense",
+      "property": "55 New Plant",
+      "title": "Synthetic insight title 002.",
+      "finding": "Synthetic finding 002.",
+      "action": "Synthetic action 002.",
+      "annual_impact_usd": -8073,
+      "impact_basis": "2026 lease-based [FORECAST]",
+      "tags": [
+        "insurance",
+        "NNN leakage"
+      ],
+      "evidence": {}
+    },
+    {
+      "id": "NP-03",
+      "severity": "Low",
+      "type": "Capital",
+      "property": "55 New Plant",
+      "title": "Synthetic insight title 003.",
+      "finding": "Synthetic finding 003.",
+      "action": "Synthetic action 003.",
+      "annual_impact_usd": 0,
+      "impact_basis": "contingent",
+      "tags": [
+        "HVAC",
+        "capital"
+      ],
+      "evidence": {}
+    },
+    {
+      "id": "E5-01",
+      "severity": "Medium",
+      "type": "Expense",
+      "property": "3540 E 5th",
+      "title": "Synthetic insight title 004.",
+      "finding": "Synthetic finding 004.",
+      "action": "Synthetic action 004.",
+      "annual_impact_usd": 0,
+      "impact_basis": "not yet quantified",
+      "tags": [
+        "environmental",
+        "non-recoverable"
+      ],
+      "evidence": {}
+    },
+    {
+      "id": "E5-02",
+      "severity": "Low",
+      "type": "Lease",
+      "property": "3540 E 5th",
+      "title": "Synthetic insight title 005.",
+      "finding": "Synthetic finding 005.",
+      "action": "Synthetic action 005.",
+      "annual_impact_usd": 0,
+      "impact_basis": "2033 [LEASE]",
+      "tags": [
+        "renewal",
+        "market rent"
+      ],
+      "evidence": {}
+    },
+    {
+      "id": "FI-01",
+      "severity": "Medium",
+      "type": "Capital",
+      "property": "7658 Fishel",
+      "title": "Synthetic insight title 006.",
+      "finding": "Synthetic finding 006.",
+      "action": "Synthetic action 006.",
+      "annual_impact_usd": -3344,
+      "impact_basis": "$31,143.53/SF reserve 2026; HVAC and paving extra",
+      "tags": [
+        "capital",
+        "HVAC",
+        "paving"
+      ],
+      "evidence": {}
+    },
+    {
+      "id": "SU-01",
+      "severity": "Medium",
+      "type": "Tax",
+      "property": "401 Sunburst",
+      "title": "Synthetic insight title 007.",
+      "finding": "Synthetic finding 007.",
+      "action": "Synthetic action 007.",
+      "annual_impact_usd": 0,
+      "impact_basis": "contingent",
+      "tags": [
+        "tax",
+        "credit"
+      ],
+      "evidence": {}
+    },
+    {
+      "id": "SU-02",
+      "severity": "Low",
+      "type": "Revenue",
+      "property": "401 Sunburst",
+      "title": "Synthetic insight title 008.",
+      "finding": "Synthetic finding 008.",
+      "action": "Synthetic action 008. [confirm]",
+      "annual_impact_usd": 38817,
+      "impact_basis": "step from 4/1/2028 [LEASE]",
+      "tags": [
+        "rent step"
+      ],
+      "evidence": {}
+    },
+    {
+      "id": "LV-01",
+      "severity": "Medium",
+      "type": "Revenue",
+      "property": "3883 Livingston",
+      "title": "Synthetic insight title 009.",
+      "finding": "Synthetic finding 009.",
+      "action": "Synthetic action 009.",
+      "annual_impact_usd": -2462,
+      "impact_basis": "2027 lease-based vs TTM Sep-26 [FORECAST]",
+      "tags": [
+        "NNN conversion"
+      ],
+      "evidence": {}
+    },
+    {
+      "id": "WV-01",
+      "severity": "Medium",
+      "type": "Revenue",
+      "property": "3034 Westerville",
+      "title": "Synthetic insight title 010.",
+      "finding": "Synthetic finding 010.",
+      "action": "Synthetic action 010.",
+      "annual_impact_usd": 6418,
+      "impact_basis": "2% of both panels sold 12 months (1553 at its Oct-Nov 2025 rate) less the year-one $508.92 [SPECULATIVE]",
+      "tags": [
+        "billboard",
+        "other-income"
+      ],
+      "evidence": {}
+    },
+    {
+      "id": "WV-02",
+      "severity": "Medium",
+      "type": "Recovery",
+      "property": "3034 Westerville",
+      "title": "Synthetic insight title 011.",
+      "finding": "Synthetic finding 011.",
+      "action": "Synthetic action 011.",
+      "annual_impact_usd": 47779,
+      "impact_basis": "Management fee if recoverable [VERIFY lease reading]",
+      "tags": [
+        "nnn",
+        "reconciliation"
+      ],
+      "evidence": {}
+    },
+    {
+      "id": "WV-03",
+      "severity": "Medium",
+      "type": "Revenue",
+      "property": "3034 Westerville",
+      "title": "Synthetic insight title 012.",
+      "finding": "Synthetic finding 012.",
+      "action": "Synthetic action 012.",
+      "annual_impact_usd": null,
+      "impact_basis": null,
+      "tags": [
+        "lease",
+        "rollover",
+        "credit"
+      ],
+      "evidence": {}
+    },
+    {
+      "id": "ST-01",
+      "severity": "Medium",
+      "type": "Revenue",
+      "property": "9620 State 350",
+      "title": "Synthetic insight title 013.",
+      "finding": "Synthetic finding 013.",
+      "action": "Synthetic action 013. [confirm]",
+      "annual_impact_usd": 13254,
+      "impact_basis": "Contractual rent at 100% vs 2026E rent [ESTIMATE]",
+      "tags": [
+        "lease-up",
+        "rent"
+      ],
+      "evidence": {}
+    },
+    {
+      "id": "ST-02",
+      "severity": "High",
+      "type": "Expense",
+      "property": "9620 State 350",
+      "title": "Synthetic insight title 014.",
+      "finding": "Synthetic finding 014.",
+      "action": "Synthetic action 014.",
+      "annual_impact_usd": 33762,
+      "impact_basis": "Undescribed repairs and miscellaneous expense, Jan-Nov 2026 [ACTUAL]",
+      "tags": [
+        "repairs",
+        "verify"
+      ],
+      "evidence": {}
+    },
+    {
+      "id": "ST-03",
+      "severity": "Medium",
+      "type": "Expense",
+      "property": "9620 State 350",
+      "title": "Synthetic insight title 015.",
+      "finding": "Synthetic finding 015.",
+      "action": "Synthetic action 015. [confirm]",
+      "annual_impact_usd": null,
+      "impact_basis": null,
+      "tags": [
+        "tax",
+        "insurance",
+        "cam"
+      ],
+      "evidence": {}
+    },
+    {
+      "id": "IL-01",
+      "severity": "High",
+      "type": "Expense",
+      "property": "29000 Info Lane",
+      "title": "Synthetic insight title 016.",
+      "finding": "Synthetic finding 016.",
+      "action": "Synthetic action 016. [confirm]",
+      "annual_impact_usd": 22681,
+      "impact_basis": "2026 tax paid vs FY2025 [ACTUAL]",
+      "tags": [
+        "tax",
+        "appeal"
+      ],
+      "evidence": {}
+    },
+    {
+      "id": "IL-02",
+      "severity": "High",
+      "type": "Revenue",
+      "property": "29000 Info Lane",
+      "title": "Synthetic insight title 017.",
+      "finding": "Synthetic finding 017.",
+      "action": "Synthetic action 017.",
+      "annual_impact_usd": -10449,
+      "impact_basis": "2026 bad debt written off [ACTUAL]",
+      "tags": [
+        "collections",
+        "bad-debt"
+      ],
+      "evidence": {}
+    },
+    {
+      "id": "IL-03",
+      "severity": "Low",
+      "type": "Revenue",
+      "property": "29000 Info Lane",
+      "title": "Synthetic insight title 018.",
+      "finding": "Synthetic finding 018.",
+      "action": "Synthetic action 018. [confirm]",
+      "annual_impact_usd": null,
+      "impact_basis": null,
+      "tags": [
+        "noi",
+        "debt"
+      ],
+      "evidence": {}
+    },
+    {
+      "id": "FV-05",
+      "severity": "Medium",
+      "type": "Revenue",
+      "property": "FVC",
+      "title": "Synthetic insight title 019.",
+      "finding": "Synthetic finding 019.",
+      "action": "Synthetic action 019.",
+      "annual_impact_usd": -113396,
+      "impact_basis": "2012 Zettler NOI, TTM Sep-26 vs FY2025 [ACTUAL]",
+      "tags": [
+        "rent",
+        "building",
+        "sepich"
+      ],
+      "evidence": {}
+    },
+    {
+      "id": "RB-02",
+      "severity": "High",
+      "type": "Expense",
+      "property": "9050 Red Branch",
+      "title": "Synthetic insight title 020.",
+      "finding": "Synthetic finding 020.",
+      "action": "Synthetic action 020.",
+      "annual_impact_usd": null,
+      "impact_basis": null,
+      "tags": [
+        "tax",
+        "escrow",
+        "cam"
+      ],
+      "evidence": {}
+    },
+    {
+      "id": "RB-03",
+      "severity": "Medium",
+      "type": "Recovery",
+      "property": "9050 Red Branch",
+      "title": "Synthetic insight title 021.",
+      "finding": "Synthetic finding 021.",
+      "action": "Synthetic action 021. [confirm]",
+      "annual_impact_usd": 5645,
+      "impact_basis": "2025 utility rebilling less 2026 [ESTIMATE; depends on lease structure]",
+      "tags": [
+        "utilities",
+        "recovery"
+      ],
+      "evidence": {}
+    },
+    {
+      "id": "RB-04",
+      "severity": "Low",
+      "type": "Revenue",
+      "property": "9050 Red Branch",
+      "title": "Synthetic insight title 022.",
+      "finding": "Synthetic finding 022.",
+      "action": "Synthetic action 022.",
+      "annual_impact_usd": null,
+      "impact_basis": null,
+      "tags": [
+        "noi",
+        "debt",
+        "capex"
+      ],
+      "evidence": {}
+    },
+    {
+      "id": "BW-02",
+      "severity": "High",
+      "type": "Revenue",
+      "property": "1900 Broadway",
+      "title": "Synthetic insight title 023.",
+      "finding": "Synthetic finding 023.",
+      "action": "Synthetic action 023.",
+      "annual_impact_usd": -30463,
+      "impact_basis": "Oct-Nov 2026 shortfall vs the Jan-Sep monthly average [ACTUAL, cash basis]",
+      "tags": [
+        "rent",
+        "collections",
+        "sale"
+      ],
+      "evidence": {
+        "jan_sep_mo": 1587.28,
+        "oct_nov_mo": 1391.62
+      }
+    },
+    {
+      "id": "BW-03",
+      "severity": "Medium",
+      "type": "Expense",
+      "property": "1900 Broadway",
+      "title": "Synthetic insight title 024.",
+      "finding": "Synthetic finding 024.",
+      "action": "Synthetic action 024.",
+      "annual_impact_usd": null,
+      "impact_basis": null,
+      "tags": [
+        "noi",
+        "tax",
+        "insurance",
+        "sale"
+      ],
+      "evidence": {}
+    },
+    {
+      "id": "FV-01",
+      "severity": "High",
+      "type": "Expense",
+      "property": "FVC",
+      "title": "Synthetic insight title 025.",
+      "finding": "Synthetic finding 025.",
+      "action": "Synthetic action 025. [confirm]",
+      "annual_impact_usd": -29747,
+      "impact_basis": "FY2025 levy less 2026 PM-book tax [ESTIMATE of NOI overstatement, not a cash loss]",
+      "tags": [
+        "tax",
+        "escrow",
+        "data"
+      ],
+      "evidence": {
+        "tax_2024": 2884.23,
+        "tax_2025": 17122.22,
+        "tax_2026_pm": 37702.68,
+        "mortgage_2026": 1121.98
+      }
+    },
+    {
+      "id": "FV-02",
+      "severity": "High",
+      "type": "Revenue",
+      "property": "FVC",
+      "title": "Synthetic insight title 026.",
+      "finding": "Synthetic finding 026.",
+      "action": "Synthetic action 026.",
+      "annual_impact_usd": -65370,
+      "impact_basis": "Oct-Nov 2026 monthly rent vs FY2025 average, annualized [ESTIMATE]",
+      "tags": [
+        "rent",
+        "vacancy",
+        "leasing"
+      ],
+      "evidence": {
+        "fy2025_mo": 19000.87,
+        "jan_sep_26_mo": 5564.73,
+        "oct_nov_26_mo": 1230.91
+      }
+    },
+    {
+      "id": "FV-03",
+      "severity": "Medium",
+      "type": "Expense",
+      "property": "FVC",
+      "title": "Synthetic insight title 027.",
+      "finding": "Synthetic finding 027.",
+      "action": "Synthetic action 027.",
+      "annual_impact_usd": 47308,
+      "impact_basis": "Increase in net unrecovered utilities, 2026 annualized vs FY2025 [ACTUAL]",
+      "tags": [
+        "utilities",
+        "submeter",
+        "recovery"
+      ],
+      "evidence": {}
+    },
+    {
+      "id": "FV-04",
+      "severity": "Medium",
+      "type": "Expense",
+      "property": "FVC",
+      "title": "Synthetic insight title 028.",
+      "finding": "Synthetic finding 028.",
+      "action": "Synthetic action 028.",
+      "annual_impact_usd": 5429,
+      "impact_basis": "FY2025 plumbing and drain-clog spend [ACTUAL]",
+      "tags": [
+        "repairs",
+        "capex",
+        "plumbing"
+      ],
+      "evidence": {}
+    },
+    {
+      "id": "RG-02",
+      "severity": "High",
+      "type": "Revenue",
+      "property": "1100 Rarig",
+      "title": "Synthetic insight title 029.",
+      "finding": "Synthetic finding 029.",
+      "action": "Synthetic action 029. [confirm]",
+      "annual_impact_usd": -66514,
+      "impact_basis": "Contractual rent, 2 Oct vs 30 Nov 2026 rent roll [ACTUAL, rent roll]",
+      "tags": [
+        "rent",
+        "vacancy",
+        "collections"
+      ],
+      "evidence": {
+        "jan_sep_avg": 75843.01,
+        "oct_nov_avg": 43606.96
+      }
+    },
+    {
+      "id": "RG-03",
+      "severity": "Low",
+      "type": "Recovery",
+      "property": "1100 Rarig",
+      "title": "Synthetic insight title 030.",
+      "finding": "Synthetic finding 030.",
+      "action": "Synthetic action 030. [confirm]",
+      "annual_impact_usd": 31163,
+      "impact_basis": "Unrecovered water and meter reading, Jan-Nov 2026 annualized [ACTUAL]",
+      "tags": [
+        "utilities",
+        "recovery",
+        "cam"
+      ],
+      "evidence": {}
+    },
+    {
+      "id": "NW-01",
+      "severity": "High",
+      "type": "Recovery",
+      "property": "2203-2207 Northwood",
+      "title": "Synthetic insight title 031.",
+      "finding": "Synthetic finding 031.",
+      "action": "Synthetic action 031. [confirm]",
+      "annual_impact_usd": 12625,
+      "impact_basis": "FY2025 CAM less 2026 annualized [ESTIMATE; depends on lease terms]",
+      "tags": [
+        "cam",
+        "reconciliation"
+      ],
+      "evidence": {
+        "fy2025": 1015.04,
+        "ytd_nov_2026": 4313.45
+      }
+    },
+    {
+      "id": "NW-02",
+      "severity": "High",
+      "type": "Expense",
+      "property": "2203-2207 Northwood",
+      "title": "Synthetic insight title 032.",
+      "finding": "Synthetic finding 032.",
+      "action": "Synthetic action 032. [confirm]",
+      "annual_impact_usd": 13564,
+      "impact_basis": "Net unrecovered electricity, Jan-Nov 2026 annualized [UPPER BOUND]",
+      "tags": [
+        "utilities",
+        "submeter",
+        "recovery"
+      ],
+      "evidence": {}
+    },
+    {
+      "id": "NW-05",
+      "severity": "Medium",
+      "type": "Revenue",
+      "property": "2203-2207 Northwood",
+      "title": "Synthetic insight title 033.",
+      "finding": "Synthetic finding 033.",
+      "action": "Synthetic action 033.",
+      "annual_impact_usd": 3030,
+      "impact_basis": "November rent run-rate vs FY2025 rent [ESTIMATE]",
+      "tags": [
+        "rent",
+        "leasing",
+        "capex"
+      ],
+      "evidence": {}
+    },
+    {
+      "id": "NW-03",
+      "severity": "Medium",
+      "type": "Expense",
+      "property": "2203-2207 Northwood",
+      "title": "Synthetic insight title 034.",
+      "finding": "Synthetic finding 034.",
+      "action": "Synthetic action 034.",
+      "annual_impact_usd": 3155,
+      "impact_basis": "2026 tax paid vs FY2025 [ACTUAL]",
+      "tags": [
+        "tax",
+        "appeal"
+      ],
+      "evidence": {}
+    },
+    {
+      "id": "NW-04",
+      "severity": "Medium",
+      "type": "Expense",
+      "property": "2203-2207 Northwood",
+      "title": "Synthetic insight title 035.",
+      "finding": "Synthetic finding 035.",
+      "action": "Synthetic action 035. [confirm]",
+      "annual_impact_usd": null,
+      "impact_basis": null,
+      "tags": [
+        "insurance",
+        "verify"
+      ],
+      "evidence": {}
+    },
+    {
+      "id": "NW-06",
+      "severity": "Low",
+      "type": "Expense",
+      "property": "2203-2207 Northwood",
+      "title": "Synthetic insight title 036.",
+      "finding": "Synthetic finding 036.",
+      "action": "Synthetic action 036.",
+      "annual_impact_usd": 3978,
+      "impact_basis": "November Non-Rec Maintenance [ACTUAL, one-time]",
+      "tags": [
+        "repairs",
+        "grounds",
+        "verify"
+      ],
+      "evidence": {}
+    },
+    {
+      "id": "REV-09",
+      "severity": "Medium",
+      "type": "Revenue",
+      "property": "1851 South Club Solar",
+      "title": "Synthetic insight title 037. [UNVERIFIED]",
+      "finding": "Synthetic finding 037.",
+      "action": "Synthetic action 037. [confirm]",
+      "annual_impact_usd": 2058,
+      "impact_basis": "Open outage claim against Vendor 30 [CLAIM, one-time]; the 2025 income swing is unverified",
       "tags": [
         "solar",
         "production"
@@ -19,14 +629,14 @@
     },
     {
       "id": "REV-01",
-      "severity": "High",
+      "severity": "Medium",
       "type": "Revenue",
       "property": "FVC",
-      "title": "Synthetic insight title 002.",
-      "finding": "Synthetic finding 002.",
-      "action": "Synthetic action 002.",
-      "annual_impact_usd": -8073,
-      "impact_basis": "Q3-26 vs Q3-25 annualized base rent [ESTIMATE]",
+      "title": "Synthetic insight title 038. [UNVERIFIED]",
+      "finding": "Synthetic finding 038.",
+      "action": "Synthetic action 038.",
+      "annual_impact_usd": -25291,
+      "impact_basis": "Q3-26 vs Q3-25 annualized base rent [ESTIMATE, not yet tied to a rent roll]",
       "tags": [
         "rent",
         "vacancy"
@@ -38,22 +648,22 @@
     },
     {
       "id": "REV-02",
-      "severity": "High",
+      "severity": "Medium",
       "type": "Revenue",
       "property": "3883 Livingston",
-      "title": "Synthetic insight title 003.",
-      "finding": "Synthetic finding 003.",
-      "action": "Synthetic action 003. [confirm]",
-      "annual_impact_usd": -8168,
-      "impact_basis": "Prior $587/mo vs new $1,023.87/mo base rent x 12 [ESTIMATE; depends on whether prior rent was gross]",
+      "title": "Synthetic insight title 039. [confirm]",
+      "finding": "Synthetic finding 039.",
+      "action": "Synthetic action 039. [confirm]",
+      "annual_impact_usd": 5919,
+      "impact_basis": "NNN estimate to be billed, $14,304.59 x 12 [ACTUAL per lease]; July to September unbilled is about $19,208",
       "tags": [
         "lease",
         "rolldown",
         "collections"
       ],
       "evidence": {
-        "prior_monthly": 8004.04,
-        "new_monthly": 5709.58,
+        "prior_monthly": 6519.09,
+        "new_monthly": 5709.64,
         "sf": 10950
       }
     },
@@ -62,11 +672,11 @@
       "severity": "High",
       "type": "Expense",
       "property": "1900 Broadway",
-      "title": "Synthetic insight title 004.",
-      "finding": "Synthetic finding 004.",
-      "action": "Synthetic action 004.",
-      "annual_impact_usd": 3179,
-      "impact_basis": "Annualized 2026 water vs FY2025 [ESTIMATE]",
+      "title": "Synthetic insight title 040.",
+      "finding": "Synthetic finding 040.",
+      "action": "Synthetic action 040. [confirm]",
+      "annual_impact_usd": 96774,
+      "impact_basis": "2026 utility cost at the 2021-2025 average rebilling rate (58%) less amount billed [ESTIMATE]",
       "tags": [
         "utilities",
         "audit",
@@ -79,10 +689,10 @@
       "severity": "High",
       "type": "Expense",
       "property": "9050 Red Branch",
-      "title": "Synthetic insight title 005.",
-      "finding": "Synthetic finding 005.",
-      "action": "Synthetic action 005.",
-      "annual_impact_usd": 14447,
+      "title": "Synthetic insight title 041.",
+      "finding": "Synthetic finding 041.",
+      "action": "Synthetic action 041.",
+      "annual_impact_usd": 4966,
       "impact_basis": "YTD26 vs YTD25 R&M plus grounds/snow increase [ACTUAL, 9 months]",
       "tags": [
         "repairs",
@@ -93,13 +703,13 @@
     },
     {
       "id": "REV-05",
-      "severity": "High",
+      "severity": "Low",
       "type": "Revenue",
       "property": "9050 Red Branch",
-      "title": "Synthetic insight title 006.",
-      "finding": "Synthetic finding 006.",
-      "action": "Synthetic action 006.",
-      "annual_impact_usd": 3344,
+      "title": "Synthetic insight title 042.",
+      "finding": "Synthetic finding 042.",
+      "action": "Synthetic action 042.",
+      "annual_impact_usd": 15617,
       "impact_basis": "TTM contra-revenue at Red Branch [UPPER BOUND of what is recoverable]",
       "tags": [
         "vacancy",
@@ -113,10 +723,10 @@
       "severity": "High",
       "type": "Recovery",
       "property": "FVC",
-      "title": "Synthetic insight title 007.",
-      "finding": "Synthetic finding 007.",
-      "action": "Synthetic action 007. [confirm]",
-      "annual_impact_usd": 77421,
+      "title": "Synthetic insight title 043.",
+      "finding": "Synthetic finding 043.",
+      "action": "Synthetic action 043. [confirm]",
+      "annual_impact_usd": 2611,
       "impact_basis": "Each +10 points of recovery on the FVC pool [SENSITIVITY]",
       "tags": [
         "nnn",
@@ -129,9 +739,9 @@
       "severity": "High",
       "type": "Expense",
       "property": "Portfolio",
-      "title": "Synthetic insight title 008.",
-      "finding": "Synthetic finding 008.",
-      "action": "Synthetic action 008.",
+      "title": "Synthetic insight title 044.",
+      "finding": "Synthetic finding 044.",
+      "action": "Synthetic action 044.",
       "annual_impact_usd": 36452,
       "impact_basis": "5% reduction across FY2025 tax [SENSITIVITY]",
       "tags": [
@@ -145,10 +755,10 @@
       "severity": "High",
       "type": "Recovery",
       "property": "9620 State 350",
-      "title": "Synthetic insight title 009.",
-      "finding": "Synthetic finding 009.",
-      "action": "Synthetic action 009. [confirm]",
-      "annual_impact_usd": 2462,
+      "title": "Synthetic insight title 045.",
+      "finding": "Synthetic finding 045.",
+      "action": "Synthetic action 045. [confirm]",
+      "annual_impact_usd": 5979,
       "impact_basis": "Each +10 points of recovery on the 9620 pool [SENSITIVITY]",
       "tags": [
         "cam",
@@ -161,10 +771,10 @@
       "severity": "High",
       "type": "Expense",
       "property": "FVC",
-      "title": "Synthetic insight title 010.",
-      "finding": "Synthetic finding 010.",
-      "action": "Synthetic action 010. [confirm]",
-      "annual_impact_usd": 6418,
+      "title": "Synthetic insight title 046.",
+      "finding": "Synthetic finding 046.",
+      "action": "Synthetic action 046. [confirm]",
+      "annual_impact_usd": 104580,
       "impact_basis": "Increase in net unrecovered utilities YTD [ACTUAL, 9 months]",
       "tags": [
         "utilities",
@@ -178,9 +788,9 @@
       "severity": "Medium",
       "type": "Expense",
       "property": "Portfolio",
-      "title": "Synthetic insight title 011.",
-      "finding": "Synthetic finding 011.",
-      "action": "Synthetic action 011.",
+      "title": "Synthetic insight title 047.",
+      "finding": "Synthetic finding 047.",
+      "action": "Synthetic action 047.",
       "annual_impact_usd": 41887,
       "impact_basis": "Each 50 bps of fee on trailing revenue [SENSITIVITY]",
       "tags": [
@@ -194,9 +804,9 @@
       "severity": "Medium",
       "type": "Expense",
       "property": "Portfolio",
-      "title": "Synthetic insight title 012.",
-      "finding": "Synthetic finding 012.",
-      "action": "Synthetic action 012.",
+      "title": "Synthetic insight title 048.",
+      "finding": "Synthetic finding 048.",
+      "action": "Synthetic action 048.",
       "annual_impact_usd": 13396,
       "impact_basis": "10% savings on grounds/snow [SENSITIVITY]",
       "tags": [
@@ -210,10 +820,10 @@
       "severity": "Medium",
       "type": "Recovery",
       "property": "3540 E 5th",
-      "title": "Synthetic insight title 013.",
-      "finding": "Synthetic finding 013.",
-      "action": "Synthetic action 013. [confirm]",
-      "annual_impact_usd": 13254,
+      "title": "Synthetic insight title 049.",
+      "finding": "Synthetic finding 049.",
+      "action": "Synthetic action 049. [confirm]",
+      "annual_impact_usd": 2900,
       "impact_basis": "TTM recoveries minus total opex [ESTIMATE of possible over-recovery]",
       "tags": [
         "recoveries",
@@ -226,10 +836,10 @@
       "severity": "Medium",
       "type": "Revenue",
       "property": "1900 Broadway",
-      "title": "Synthetic insight title 014.",
-      "finding": "Synthetic finding 014.",
-      "action": "Synthetic action 014.",
-      "annual_impact_usd": 33762,
+      "title": "Synthetic insight title 050.",
+      "finding": "Synthetic finding 050.",
+      "action": "Synthetic action 050.",
+      "annual_impact_usd": 50990,
       "impact_basis": "Each +1 point of annual rent growth [SENSITIVITY]",
       "tags": [
         "rent",
@@ -242,10 +852,10 @@
       "severity": "Medium",
       "type": "Expense",
       "property": "9620 State 350",
-      "title": "Synthetic insight title 015.",
-      "finding": "Synthetic finding 015.",
-      "action": "Synthetic action 015. [confirm]",
-      "annual_impact_usd": 4561,
+      "title": "Synthetic insight title 051.",
+      "finding": "Synthetic finding 051.",
+      "action": "Synthetic action 051. [confirm]",
+      "annual_impact_usd": 2532,
       "impact_basis": "25% of the premium increase through a rebid [SPECULATIVE]",
       "tags": [
         "insurance",
@@ -258,10 +868,10 @@
       "severity": "Medium",
       "type": "Expense",
       "property": "29000 Info Lane",
-      "title": "Synthetic insight title 016.",
-      "finding": "Synthetic finding 016.",
-      "action": "Synthetic action 016.",
-      "annual_impact_usd": 22681,
+      "title": "Synthetic insight title 052.",
+      "finding": "Synthetic finding 052.",
+      "action": "Synthetic action 052.",
+      "annual_impact_usd": 5698,
       "impact_basis": "10% tax reduction [SENSITIVITY]",
       "tags": [
         "tax",
@@ -272,14 +882,14 @@
     },
     {
       "id": "EXP-06",
-      "severity": "Medium",
+      "severity": "High",
       "type": "Expense",
       "property": "1100 Rarig",
-      "title": "Synthetic insight title 017.",
-      "finding": "Synthetic finding 017.",
-      "action": "Synthetic action 017.",
-      "annual_impact_usd": 10449,
-      "impact_basis": "10% tax reduction [SENSITIVITY]",
+      "title": "Synthetic insight title 053.",
+      "finding": "Synthetic finding 053.",
+      "action": "Synthetic action 053. [confirm]",
+      "annual_impact_usd": 52813,
+      "impact_basis": "Levy step-up, about $944 vs $2,263 a year [ESTIMATE; verify against bill]",
       "tags": [
         "tax"
       ],
@@ -287,12 +897,12 @@
     },
     {
       "id": "REV-03",
-      "severity": "Medium",
+      "severity": "Low",
       "type": "Revenue",
       "property": "3034 Westerville",
-      "title": "Synthetic insight title 018.",
-      "finding": "Synthetic finding 018.",
-      "action": "Synthetic action 018. [confirm]",
+      "title": "Synthetic insight title 054.",
+      "finding": "Synthetic finding 054.",
+      "action": "Synthetic action 054. [confirm]",
       "annual_impact_usd": null,
       "impact_basis": null,
       "tags": [
@@ -306,9 +916,9 @@
       "severity": "Medium",
       "type": "Revenue",
       "property": "7658 Fishel",
-      "title": "Synthetic insight title 019.",
-      "finding": "Synthetic finding 019.",
-      "action": "Synthetic action 019.",
+      "title": "Synthetic insight title 055.",
+      "finding": "Synthetic finding 055.",
+      "action": "Synthetic action 055.",
       "annual_impact_usd": null,
       "impact_basis": null,
       "tags": [
@@ -322,9 +932,9 @@
       "severity": "Medium",
       "type": "Revenue",
       "property": "55 New Plant",
-      "title": "Synthetic insight title 020.",
-      "finding": "Synthetic finding 020.",
-      "action": "Synthetic action 020. [OCR]",
+      "title": "Synthetic insight title 056.",
+      "finding": "Synthetic finding 056.",
+      "action": "Synthetic action 056. [OCR]",
       "annual_impact_usd": null,
       "impact_basis": null,
       "tags": [
@@ -339,9 +949,9 @@
       "severity": "Low",
       "type": "Expense",
       "property": "Portfolio",
-      "title": "Synthetic insight title 021.",
-      "finding": "Synthetic finding 021.",
-      "action": "Synthetic action 021.",
+      "title": "Synthetic insight title 057.",
+      "finding": "Synthetic finding 057.",
+      "action": "Synthetic action 057.",
       "annual_impact_usd": 21577,
       "impact_basis": "8% savings through blanket rebid [SPECULATIVE]",
       "tags": [

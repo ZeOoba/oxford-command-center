@@ -6,7 +6,9 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFile
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { PF_INSIGHT_ID_RE } from '@contracts/property-financials';
 import {
+  INSIGHT_ID_RE,
   insightFingerprint,
   InsightStatusInput,
   putInsightStatus,
@@ -54,6 +56,14 @@ describe('putInsightStatus / readInsightStatuses', () => {
     });
     expect(readInsightStatuses(p)).toEqual({ 'REV-01': r.ok ? r.record : null });
     expect(JSON.parse(readFileSync(p, 'utf8'))).toMatchObject({ version: 1 });
+  });
+
+  it('a digit-bearing id (v07 E5-01) the contract accepts is written, read back and re-validated', () => {
+    const p = storePath();
+    const r = putInsightStatus(p, 'E5-01', { owner: 'G', dueDate: null, status: 'open' }, new Set([...KNOWN, 'E5-01']), NOW);
+    expect(r.ok).toBe(true);
+    expect(Object.keys(readInsightStatuses(p))).toEqual(['E5-01']);
+    expect(INSIGHT_ID_RE).toBe(PF_INSIGHT_ID_RE); // one pattern, not a copy
   });
 
   it('unknown insight id → not_found, nothing written', () => {

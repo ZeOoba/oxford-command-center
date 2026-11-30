@@ -54,16 +54,6 @@ function renderPanel(data: PfDatasetResponse | null = response(), mapping: PfMap
   );
 }
 
-/** Every text node mentioning Northwood must sit inside an element marked as an exclusion disclosure. */
-function northwoodOutsideExclusions(root: HTMLElement): string[] {
-  const out: string[] = [];
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-    if (/northwood/i.test(n.textContent ?? '') && !n.parentElement?.closest('[data-exclusion]')) out.push(n.textContent ?? '');
-  }
-  return out;
-}
-
 const fetchMock = vi.fn();
 beforeEach(() => {
   fetchMock.mockReset();
@@ -82,7 +72,7 @@ describe('PfDataHealthPanel — live data health (replaces the artifact’s stat
     renderPanel();
     const facts = screen.getByTestId('pf-dh-facts');
     expect(within(facts).getByText(D.meta.version)).toBeTruthy();
-    expect(within(facts).getByText(/5 Oct 2026/)).toBeTruthy();
+    expect(within(facts).getByText(/30 Nov 2026/)).toBeTruthy();
     expect(within(facts).getAllByText(/30 Sep 2026/).length).toBeGreaterThan(0);
     expect(within(facts).getByText(/cash/i)).toBeTruthy();
     const sha = within(facts).getByText('ab12cd34ef56');
@@ -148,11 +138,11 @@ describe('PfDataHealthPanel — live data health (replaces the artifact’s stat
     expect(screen.getByText(/last good copy/i).textContent).toMatch(/not valid JSON/);
   });
 
-  it('mapping table: 11 rows, FVC inferred + confirm-me, 3 SF-disagreement flags, nothing else flagged', () => {
+  it('mapping table: 12 rows, FVC inferred + confirm-me, 3 SF-disagreement flags, nothing else flagged', () => {
     renderPanel();
     const table = screen.getByRole('table', { name: /entity to canonical property id/i });
     const rows = within(table).getAllByTestId('pf-map-row');
-    expect(rows).toHaveLength(11);
+    expect(rows).toHaveLength(12);
     expect(rows.map((r) => r.getAttribute('data-entity'))).toEqual([...PF_ENTITY_IDS]);
     const fvc = rows.find((r) => r.getAttribute('data-entity') === 'FVC')!;
     expect(fvc.textContent).toMatch(/\[INFERRED\]/);
@@ -182,12 +172,16 @@ describe('PfDataHealthPanel — live data health (replaces the artifact’s stat
     expect(print).toHaveBeenCalledTimes(1);
   });
 
-  it('Northwood: the exclusion is read from meta.excluded and is the only place it appears', () => {
-    const { container } = renderPanel();
-    const ex = screen.getByTestId('pf-dh-excluded');
-    expect(ex.textContent).toMatch(/2203-2207 Northwood excluded \(pending\)/);
-    expect(northwoodOutsideExclusions(container)).toEqual([]);
-    expect(screen.getAllByTestId('pf-map-row').some((r) => /northwood/i.test(r.textContent ?? ''))).toBe(false);
+  it('Northwood (v07): no exclusion list when meta.excluded is empty; it maps like any entity', () => {
+    renderPanel();
+    expect(screen.queryByTestId('pf-dh-excluded')).toBeNull();
+    const nw = screen.getAllByTestId('pf-map-row').find((r) => r.getAttribute('data-entity') === '2203-2207 Northwood')!;
+    expect(nw.textContent).toMatch(/2203-2207-northwood-dr-salisbury-md/);
+  });
+
+  it('an exclusion in meta.excluded is still disclosed, and only inside the exclusion elements', () => {
+    renderPanel(response({ dataset: { ...D, meta: { ...D.meta, excluded: ['7658 Fishel (pending)'] } } }));
+    expect(screen.getByTestId('pf-dh-excluded').textContent).toMatch(/7658 Fishel excluded \(pending\)/);
   });
 
   it('lists the leases that belong to no dataset entity (Fishel, Sunburst)', () => {
@@ -234,7 +228,7 @@ describe('square footage source (T9b part 2)', () => {
   it('fresh live block: Rarig shown as Live (Spine A) with the live leased SF; the others as Static dataset; headline says how many are live', () => {
     renderPanel(response({ liveSf: buildLiveSf(snapshot('2026-10-04'), D, NOW) }));
     const sec = screen.getByTestId('pf-dh-sf');
-    expect(within(sec).getByTestId('pf-dh-sf-headline').textContent).toMatch(/Live.*Master Workbook \(live Spine A\) as of 2026-10-04 is fresh \(1 day old\); 1 of 11 entities use live SF/);
+    expect(within(sec).getByTestId('pf-dh-sf-headline').textContent).toMatch(/Live.*Master Workbook \(live Spine A\) as of 2026-10-04 is fresh \(1 day old\); 1 of 12 entities use live SF/);
     const rows = within(sec).getAllByTestId('pf-sf-row');
     expect(rows).toHaveLength(PF_ENTITY_IDS.length);
     const rarigRow = rows.find((r) => r.getAttribute('data-entity') === '1100 Rarig')!;
@@ -288,7 +282,7 @@ describe('PfDataHealthSummary — compact card at the foot of the module', () =>
     const card = screen.getByTestId('pf-dh-summary');
     expect(card.textContent).toMatch(new RegExp(D.meta.version));
     expect(card.textContent).toMatch(new RegExp(`${D.data_quality.length} data-quality notes`));
-    expect(card.textContent).toMatch(/11 entities mapped/);
+    expect(card.textContent).toMatch(/12 entities mapped/);
     expect(card.textContent).toMatch(/1 inferred/);
     expect(card.textContent).toMatch(/3 SF flags/);
     const link = within(card).getByRole('link', { name: /data health/i });

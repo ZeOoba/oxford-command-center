@@ -43,15 +43,6 @@ function renderModule(search: string) {
   );
 }
 
-function northwoodOutsideExclusions(root: HTMLElement): string[] {
-  const out: string[] = [];
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-    if (/northwood/i.test(n.textContent ?? '') && !n.parentElement?.closest('[data-exclusion]')) out.push(n.textContent ?? '');
-  }
-  return out;
-}
-
 const explorerGaps = () => screen.getByTestId('pf-explorer').querySelector('[data-testid="pf-gaps"]') as HTMLElement | null;
 const gapItems = (root: HTMLElement | null) => (root ? [...root.querySelectorAll('li')].map((li) => li.textContent ?? '') : []);
 
@@ -134,17 +125,13 @@ describe('module foot + Northwood', () => {
     expect(card.textContent).toMatch(/3 SF flags/);
   });
 
-  it('Northwood never appears outside an exclusion disclosure: masthead, summary, all 11 Explorer views, every Scorecard detail', () => {
-    for (const id of PF_ENTITY_IDS) {
-      const { container } = renderModule(`?view=explorer&p=${encodeURIComponent(id)}`);
-      expect(northwoodOutsideExclusions(container), id).toEqual([]);
-      cleanup();
-    }
-    const { container } = renderModule('?view=scorecard');
+  it('Northwood (v07): its Explorer view and Scorecard detail render like any entity; no exclusion disclosure', () => {
+    const { container: ex } = renderModule(`?view=explorer&p=${encodeURIComponent('2203-2207 Northwood')}`);
+    expect(screen.getByTestId('pf-explorer').textContent).toMatch(/2203-2207 Northwood Dr/);
+    expect(ex.querySelector('[data-exclusion]')).toBeNull();
+    cleanup();
+    renderModule('?view=scorecard');
     for (const t of screen.getAllByRole('button', { expanded: false })) fireEvent.click(t);
     expect(PF_ENTITY_IDS.every((id) => screen.queryByTestId(`pf-detail-${id}`))).toBe(true);
-    expect(northwoodOutsideExclusions(container)).toEqual([]);
-    // The masthead still discloses the exclusion (read from meta.excluded).
-    expect(container.querySelector('[data-exclusion]')?.textContent).toMatch(/2203-2207 Northwood excluded \(pending\)/);
   });
 });

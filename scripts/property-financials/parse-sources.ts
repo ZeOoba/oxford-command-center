@@ -16,7 +16,7 @@
 // Exit codes: 0 every file read and parsed; 4 one or more files unreadable / unsupported (outputs
 // ARE written — the report names each file — but a dataset built from them is incomplete);
 // 1 any other error (a parse failure names file › sheet › row and nothing is written).
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { RawRecord } from '../../src/analytics/property-financials/normalize';
 import { normalizeRecords, UnmappedAccountsError } from '../../src/analytics/property-financials/normalize';
@@ -44,6 +44,11 @@ function crossCheck(got: CollectedSources, mappingVersion: string, kinds: Record
   } catch (e) {
     if (e instanceof UnmappedAccountsError) return { lines: [], unmapped: e.message };
     throw e;
+  }
+  // monthly-long.csv is local-only (README): with none on this machine there is nothing to compare against.
+  if (!existsSync(COMMITTED_CSV)) {
+    console.log(`parse-sources: cross-check skipped — ${COMMITTED_CSV} not present (local-only audit CSV)`);
+    return { lines: [], unmapped: null };
   }
   const csv = parseMonthlyLong(readFileSync(COMMITTED_CSV, 'utf8'));
   const sum = (rs: readonly MonthlyLongRow[], pred: (r: MonthlyLongRow) => boolean, lt: string): number =>

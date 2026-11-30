@@ -5,8 +5,8 @@
 // workflow controls, and the base-rent run-rate by property. Every figure comes from the calc lib /
 // model.ts; nothing here is hardcoded firm data.
 import { useMemo } from 'react';
-import { PF_MONTHLY_ENTITY_IDS, type PfDataset, type PfEntityId } from '@contracts/property-financials';
-import { computeLevers } from '@analytics/property-financials/levers';
+import { type PfDataset, type PfEntityId } from '@contracts/property-financials';
+import { computeLevers, pmAssetIds } from '@analytics/property-financials/levers';
 import { pct, usd } from '@analytics/property-financials/format';
 import { MetricCell } from './components';
 import { InsightCardList } from './InsightWorkflow';
@@ -22,7 +22,7 @@ export function LeversView({ dataset: d, onOpenProperty }: { dataset: PfDataset;
     <div>
       <h2>Rent and NOI levers</h2>
       <p className="pf-lede pf-lede-sm">
-        Value of a point. Each line is a sensitivity on trailing-twelve-month figures for the {countWord(PF_MONTHLY_ENTITY_IDS.length)} PM-reported assets, so you can
+        Value of a point. Each line is a sensitivity on trailing-twelve-month figures for the {countWord(pmAssetIds(d).length)} PM-reported assets, so you can
         price a decision before you make it.
       </p>
       <div className="pf-tbl pf-sens" data-testid="pf-levers">
@@ -54,8 +54,8 @@ export function LeversView({ dataset: d, onOpenProperty }: { dataset: PfDataset;
       <p className="pf-note">Sensitivities are arithmetic, not forecasts. [SPECULATIVE] where the achievable percentage depends on bids.</p>
 
       <section className="pf-sec" aria-labelledby="pf-lev-items" style={{ marginTop: 28 }}>
-        <h2 id="pf-lev-items">Revenue and recovery items</h2>
-        <InsightCardList insights={items} onOpenProperty={onOpenProperty} empty={<p className="pf-note">No revenue or recovery items in this dataset.</p>} />
+        <h2 id="pf-lev-items">Revenue, recovery and lease items</h2>
+        <InsightCardList insights={items} onOpenProperty={onOpenProperty} empty={<p className="pf-note">No revenue, recovery or lease items in this dataset.</p>} />
       </section>
 
       <section className="pf-sec" aria-labelledby="pf-lev-rr">

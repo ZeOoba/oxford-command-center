@@ -69,8 +69,8 @@ describe('masthead + view strip', () => {
     expect(screen.getByRole('heading', { level: 1, name: 'Property Financials' })).toBeTruthy();
     const meta = screen.getByTestId('pf-meta');
     expect(within(meta).getByText('Cash basis · data through 30 Sep 2026')).toBeTruthy();
-    expect(within(meta).getByText('2203-2207 Northwood excluded (pending)')).toBeTruthy();
-    expect(within(meta).getByText('Prepared 5 Oct 2026')).toBeTruthy();
+    expect(within(meta).queryByText(/excluded/)).toBeNull(); // v07 excludes nothing
+    expect(within(meta).getByText('Prepared 30 Nov 2026')).toBeTruthy();
     expect(within(meta).getByText(/Normalized NOI/)).toBeTruthy();
     expect(within(meta).queryByText(/STALE/)).toBeNull();
   });
@@ -250,8 +250,8 @@ describe('Scorecard (real dataset)', () => {
     const west = rowFor(container, '3034 Westerville');
     const nm = within(west).getAllByText('n/m')[0]!;
     expect(nm.getAttribute('title')).toBe('partial period: 3 of 12 months');
-    const solar = rowFor(container, '1851 South Club Solar');
-    expect(within(solar).getAllByText('n/m').length).toBeGreaterThanOrEqual(3);
+    const np = rowFor(container, '55 New Plant (EGFLLC)');
+    expect(within(np).getAllByText('n/m').length).toBeGreaterThanOrEqual(3);
   });
 
   it('sorting a column orders by value, n/m last, and sets aria-sort', () => {

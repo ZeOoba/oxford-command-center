@@ -1,7 +1,7 @@
 // server/property-financials/mapping.ts
 //
 // Entity → canonical property id table (plan T4, "one-page mapping deliverable"). The dataset names
-// its 11 entities by short labels ("1100 Rarig", "FVC"); the firm's canonical ids live in
+// its entities (12 since dataset v07) by short labels ("1100 Rarig", "FVC"); the firm's canonical ids live in
 // server/warehouse/property-master.ts CANON_PROPERTIES. This module READS that array (never writes
 // it, never touches the property_master table) and reports:
 //   - method 'exact'     — the entity is one property, matched by address in the ratified table below
@@ -11,8 +11,7 @@
 // fvcSepichMappingFlag), and SF_MISMATCH where dataset sf.<entity>.sf ≠ master rentableSf (computed,
 // shown as a flag, never written back to either side).
 //
-// 2203-2207 Northwood is excluded from the dataset by instruction (financials pending) and is
-// suppressed here even if a future input names it.
+// 2203-2207 Northwood joined the dataset in v07 (2026-11-30) and maps exactly like the others.
 import { fvcSepichMappingFlag, FVC_MAPPING_FLAG_ID } from '../../src/analytics/property-financials/metrics';
 import type { PropertyMasterRow } from '../../src/contracts/warehouse';
 import { CANON_PROPERTIES } from '../warehouse/property-master';
@@ -44,9 +43,8 @@ export const ENTITY_TO_CANONICAL: Readonly<Record<string, { id: string; method: 
   FVC: { id: 'sepich-portfolio-columbus-oh-8-props', method: 'inferred' },
   '55 New Plant (EGFLLC)': { id: '55-new-plant-ct-owings-mills-md', method: 'exact' },
   '1851 South Club Solar': { id: '1851-s-club-solar', method: 'exact' },
+  '2203-2207 Northwood': { id: '2203-2207-northwood-dr-salisbury-md', method: 'exact' },
 };
-
-const EXCLUDED = /northwood/i;
 
 type SfLookup = Readonly<Partial<Record<string, { sf: number | null; note: string }>>>;
 
@@ -60,10 +58,9 @@ export function buildEntityMapping(
   const byId = new Map(canon.map((p) => [p.id, p]));
   const rows: PfMappingRow[] = [];
   for (const entity of entities) {
-    if (EXCLUDED.test(entity)) continue;
     const entry = ENTITY_TO_CANONICAL[entity];
     const master = entry ? byId.get(entry.id) : undefined;
-    if (!entry || !master || EXCLUDED.test(entry.id)) {
+    if (!entry || !master) {
       rows.push({
         entity,
         canonicalId: null,

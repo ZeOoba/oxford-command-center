@@ -28,6 +28,7 @@ data/calibration/
 data/cost-seg/cost-seg.json
 docs/superpowers/specs/2026-06-12-pfi-account-mapping-seed.json
 scripts/property-financials/config/annual-statements.csv
+scripts/property-financials/config/transcribed-monthly.csv
 scripts/property-financials/config/curated/insights.json
 scripts/property-financials/config/curated/leases.json
 scripts/property-financials/config/curated/data_quality.json
@@ -171,6 +172,7 @@ Copy of *
 /scripts/property-financials/config/**/* (?)*
 /scripts/property-financials/config/**/* (??)*
 /scripts/property-financials/config/**/annual-statements[ _(.~-]*
+/scripts/property-financials/config/**/transcribed-monthly[ _(.~-]*
 /scripts/property-financials/config[ _(.~-]*/
 /scripts/property-financials/config/curated/**/* - Copy*
 /scripts/property-financials/config/curated/**/* (?)*

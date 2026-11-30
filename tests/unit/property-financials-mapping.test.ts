@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { PF_ENTITY_IDS } from '@contracts/property-financials';
 import { CANON_PROPERTIES } from '../../server/warehouse/property-master';
-import { buildEntityMapping, ENTITY_TO_CANONICAL } from '../../server/property-financials/mapping';
+import { buildEntityMapping } from '../../server/property-financials/mapping';
 import { loadDataset } from './property-financials-helpers';
 
 const ds = loadDataset();
@@ -12,7 +12,7 @@ const rows = buildEntityMapping(PF_ENTITY_IDS, ds.sf);
 const row = (entity: string) => rows.find((r) => r.entity === entity)!;
 
 describe('buildEntityMapping — committed dataset', () => {
-  it('maps all 11 entities, in dataset order, to ids that exist in CANON_PROPERTIES', () => {
+  it('maps all 12 entities, in dataset order, to ids that exist in CANON_PROPERTIES', () => {
     expect(rows.map((r) => r.entity)).toEqual([...PF_ENTITY_IDS]);
     const canonIds = new Set(CANON_PROPERTIES.map((p) => p.id));
     for (const r of rows) {
@@ -34,6 +34,7 @@ describe('buildEntityMapping — committed dataset', () => {
       FVC: 'sepich-portfolio-columbus-oh-8-props',
       '55 New Plant (EGFLLC)': '55-new-plant-ct-owings-mills-md',
       '1851 South Club Solar': '1851-s-club-solar',
+      '2203-2207 Northwood': '2203-2207-northwood-dr-salisbury-md',
     });
   });
 
@@ -66,9 +67,8 @@ describe('buildEntityMapping — committed dataset', () => {
     expect(row('1851 South Club Solar').flags).toEqual([]);
   });
 
-  it('Northwood never appears in the output', () => {
-    expect(JSON.stringify(rows)).not.toMatch(/northwood/i);
-    expect(JSON.stringify(ENTITY_TO_CANONICAL)).not.toMatch(/northwood/i);
+  it('Northwood (v07) maps exactly to its property-master id', () => {
+    expect(row('2203-2207 Northwood')).toMatchObject({ canonicalId: '2203-2207-northwood-dr-salisbury-md', method: 'exact' });
   });
 });
 
@@ -85,10 +85,6 @@ describe('buildEntityMapping — unmatched', () => {
     expect(r[0]).toMatchObject({ canonicalId: null, method: 'unmatched' });
   });
 
-  it('a Northwood entity is suppressed even if it appears in the input', () => {
-    const r = buildEntityMapping(['2203-2207 Northwood', '1100 Rarig'], ds.sf);
-    expect(r.map((x) => x.entity)).toEqual(['1100 Rarig']);
-  });
 
   it('never mutates CANON_PROPERTIES', () => {
     const before = JSON.stringify(CANON_PROPERTIES);

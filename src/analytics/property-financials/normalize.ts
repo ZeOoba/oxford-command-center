@@ -356,6 +356,107 @@ function cmpStr(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0; // code-point order, like Python's default str sort
 }
 
+// -------------------------------------------------------------------------------------------------
+// Transcribed monthly series (config/transcribed-monthly.csv, dataset v07)
+// -------------------------------------------------------------------------------------------------
+
+const YEAR_MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+
+/** Every transcribed row's source_account ends with this ("Base rent (transcribed)"): provenance is in the data. */
+export const TRANSCRIBED_ACCOUNT_SUFFIX = ' (transcribed)';
+
+export interface TranscribedMergeResult {
+  readonly rows: readonly MonthlyLongRow[];
+  /** Entities whose transcribed rows were appended, with the row count. */
+  readonly appended: ReadonlyArray<{ readonly entity: string; readonly rows: number }>;
+  /** Entities whose every transcribed month the parsed exports cover (parsed rows win). */
+  readonly superseded: readonly string[];
+}
+
+/**
+ * Append config/transcribed-monthly.csv rows: the hand-normalised monthly series of a monthly-kind
+ * entity whose only monthly source is a transcribed statement (QuickBooks screenshots). All-or-nothing
+ * per entity: appended when the parsed rows hold no month for the entity; superseded (reported) when
+ * the parsed rows cover EVERY transcribed month; any other overlap throws — a partial swap would
+ * silently drop history or mix two provenances, so the refresh fails until the transcript is trimmed
+ * or the export completed. Also throws on an entity outside the registry, an entity that is not
+ * kind=monthly, a row whose period is not YYYY-MM, a source_account without the transcribed suffix, or
+ * a duplicate row (same entity, period, line_type, category, source_account): a hand-typed copy-paste
+ * would otherwise be summed twice.
+ */
+export function mergeTranscribedMonthly(parsed: readonly MonthlyLongRow[], transcribed: readonly MonthlyLongRow[], kinds: KindRegistry): TranscribedMergeResult {
+  const seen = new Set<string>();
+  const months = new Map<string, Set<string>>();
+  for (const r of transcribed) {
+    const kind = kinds[r.entity];
+    if (kind === undefined) throw new Error(`transcribed-monthly.csv entity "${r.entity}" is not in the entity registry`);
+    if (kind !== 'monthly') throw new Error(`transcribed-monthly.csv entity "${r.entity}" is not kind=monthly in the registry`);
+    if (!YEAR_MONTH_RE.test(r.period)) throw new Error(`transcribed-monthly.csv ${r.entity} period "${r.period}" is not YYYY-MM`);
+    if (!r.source_account.endsWith(TRANSCRIBED_ACCOUNT_SUFFIX)) throw new Error(`transcribed-monthly.csv ${r.entity}/${r.period}: source_account must end with "${TRANSCRIBED_ACCOUNT_SUFFIX}"`);
+    const key = [r.entity, r.period, r.line_type, r.category, r.source_account].join('\u0001');
+    if (seen.has(key)) throw new Error(`transcribed-monthly.csv duplicate row: ${r.entity} ${r.period} ${r.line_type} ${r.category}`);
+    seen.add(key);
+    const m = months.get(r.entity) ?? new Set<string>();
+    m.add(r.period);
+    months.set(r.entity, m);
+  }
+  const parsedMonths = new Map<string, Set<string>>();
+  for (const r of parsed) {
+    if (!YEAR_MONTH_RE.test(r.period)) continue;
+    const m = parsedMonths.get(r.entity) ?? new Set<string>();
+    m.add(r.period);
+    parsedMonths.set(r.entity, m);
+  }
+  const superseded: string[] = [];
+  const appended: Array<{ entity: string; rows: number }> = [];
+  const keep = new Set<string>();
+  for (const [entity, tm] of [...months].sort(([a], [b]) => cmpStr(a, b))) {
+    const pm = parsedMonths.get(entity);
+    if (!pm || pm.size === 0) {
+      keep.add(entity);
+      continue;
+    }
+    const covered = [...tm].filter((m) => pm.has(m)).length;
+    if (covered === tm.size) {
+      superseded.push(entity);
+      continue;
+    }
+    throw new Error(
+      `${entity}: parsed PM rows cover ${covered} of ${tm.size} transcribed months — a partial swap or a mix of the two ` +
+        'sources is refused. Complete the PM export for every transcribed month (it then supersedes the transcript), ' +
+        'or keep the PM files out of the source folder until it does.',
+    );
+  }
+  const added = transcribed.filter((r) => keep.has(r.entity));
+  for (const e of keep) appended.push({ entity: e, rows: added.filter((r) => r.entity === e).length });
+  return { rows: added.length === 0 ? parsed : [...parsed, ...added], appended, superseded };
+}
+
+/**
+ * The registry's `source` text drives the "transcribed" scorecard label and keeps an entity out of the
+ * lever base (pmAssetIds), so it must say what the rows actually are: for every monthly entity, /transcribed/i
+ * in its source ⇔ every one of its YYYY-MM rows carries the transcribed suffix. Throws on a mismatch (a PM
+ * export superseded the transcript but entities.json still says transcribed, or the reverse).
+ */
+export function checkTranscribedProvenance(
+  rows: readonly MonthlyLongRow[],
+  registry: { readonly entities: ReadonlyArray<{ readonly id: string; readonly kind: EntityKind; readonly source: string }> },
+): void {
+  for (const e of registry.entities) {
+    if (e.kind !== 'monthly') continue;
+    const monthRows = rows.filter((r) => r.entity === e.id && YEAR_MONTH_RE.test(r.period));
+    if (monthRows.length === 0) continue;
+    const transcribedRows = monthRows.filter((r) => r.source_account.endsWith(TRANSCRIBED_ACCOUNT_SUFFIX)).length;
+    const saysTranscribed = /transcribed/i.test(e.source);
+    if (saysTranscribed && transcribedRows !== monthRows.length) {
+      throw new Error(`${e.id}: config/entities.json source says transcribed, but ${monthRows.length - transcribedRows} of its ${monthRows.length} monthly rows come from parsed exports — update the source text`);
+    }
+    if (!saysTranscribed && transcribedRows > 0) {
+      throw new Error(`${e.id}: ${transcribedRows} monthly rows are transcribed but config/entities.json source does not say transcribed — update the source text`);
+    }
+  }
+}
+
 /**
  * The committed CSV order: all monthly-kind entities first, then annual-kind; within a block by
  * (entity, period, line_type, category, source_account) in code-point order; ties keep input order.

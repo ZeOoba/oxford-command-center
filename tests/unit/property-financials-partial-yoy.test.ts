@@ -107,10 +107,13 @@ describe('F2: account movers skip entities whose comparison periods are partial'
     expect(moverComparisonPartial(D, '3034 Westerville', 'YTD26_vs_YTD25')).toBeNull();
   });
 
-  it('topOpexMovers leaves out partial entities and returns them for the note', () => {
+  it('topOpexMovers leaves out partial entities and transcribed (category-level) series, and returns them for the note', () => {
     const got = topOpexMovers(D);
-    expect(got.rows.some((r) => r.entity === '3883 Livingston')).toBe(false);
-    expect(got.excluded).toEqual([{ entity: '3883 Livingston', label: D.properties['3883 Livingston'].label, reason: 'partial period: 3 of 9 months (Jan-Sep 25)' }]);
+    const transcribed: string[] = ['2203-2207 Northwood', '1851 South Club Solar'];
+    expect(got.rows.some((r) => r.entity === '3883 Livingston' || transcribed.includes(r.entity))).toBe(false);
+    expect(got.excluded.find((e) => e.entity === '3883 Livingston')).toEqual({ entity: '3883 Livingston', label: D.properties['3883 Livingston'].label, reason: 'partial period: 3 of 9 months (Jan-Sep 25)' });
+    for (const id of transcribed) expect(got.excluded.find((e) => e.entity === id)?.reason, id).toBe('transcribed category-level series, no account detail');
+    expect(got.excluded.map((e) => e.entity)).toEqual(['3883 Livingston', ...transcribed].sort((a, b) => PF_MONTHLY_ENTITY_IDS.indexOf(a as never) - PF_MONTHLY_ENTITY_IDS.indexOf(b as never)));
     for (const r of got.rows) expect(moverComparisonPartial(D, r.entity, WATCHLIST_MOVER_RULES.comparison)).toBeNull();
   });
 
@@ -120,13 +123,15 @@ describe('F2: account movers skip entities whose comparison periods are partial'
     expect(before.length).toBeGreaterThan(0);
     const got = topOpexMovers(m);
     expect(got.rows.some((r) => r.entity === '9620 State 350')).toBe(false);
-    expect(got.excluded.map((e) => e.entity)).toEqual(['9620 State 350', '3883 Livingston'].sort((a, b) => PF_MONTHLY_ENTITY_IDS.indexOf(a as never) - PF_MONTHLY_ENTITY_IDS.indexOf(b as never)));
+    expect(got.excluded.map((e) => e.entity)).toEqual(['9620 State 350', '3883 Livingston', ...['2203-2207 Northwood', '1851 South Club Solar']].sort((a, b) => PF_MONTHLY_ENTITY_IDS.indexOf(a as never) - PF_MONTHLY_ENTITY_IDS.indexOf(b as never)));
     expect(got.excluded.find((e) => e.entity === '9620 State 350')!.reason).toBe('partial period: 8 of 9 months (Jan-Sep 26)');
   });
 
   it('FY comparison rules use the FY periods', () => {
     const got = topOpexMovers(D, { comparison: 'FY2025_vs_FY2024', minAbsDelta: 2500, limit: 100 });
-    expect(new Set(got.excluded.map((e) => e.entity))).toEqual(new Set(['3034 Westerville', '3883 Livingston', '9620 State 350']));
-    expect(got.rows.some((r) => ['3034 Westerville', '3883 Livingston', '9620 State 350'].includes(r.entity))).toBe(false);
+    // v07: Northwood and the solar entity are transcribed category-level series, left out on any comparison.
+    const partialFy = ['3034 Westerville', '3883 Livingston', '9620 State 350', ...['2203-2207 Northwood', '1851 South Club Solar']];
+    expect(new Set(got.excluded.map((e) => e.entity))).toEqual(new Set(partialFy));
+    expect(got.rows.some((r) => partialFy.includes(r.entity))).toBe(false);
   });
 });

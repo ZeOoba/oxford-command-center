@@ -1,19 +1,21 @@
 // scripts/property-financials/normalize-raw.ts — raw P&L records -> monthly-long.csv (plan T9a, step 2).
 //
-//   npx tsx scripts/property-financials/normalize-raw.ts [--in <raw.json>] [--out <dir>] [--no-annual]
+//   npx tsx scripts/property-financials/normalize-raw.ts [--in <raw.json>] [--out <dir>] [--no-annual] [--no-transcribed]
 //
 // --in     path to the raw records JSON ({ records: [[entity, period, layout, section, group, account,
 //          amount, isTotal], ...] }); default: $PF_RAW_RECORDS. READ-ONLY — never written.
 // --out    output directory (default scripts/property-financials/_out, gitignored). Writes
 //          monthly-long.csv + normalize-report.json. Never writes into data/property-financials/.
 // --no-annual  skip appending config/annual-statements.csv (the hand-normalised QuickBooks rows).
+// --no-transcribed  skip appending config/transcribed-monthly.csv (hand-normalised monthly rows of the
+//              screenshot-sourced monthly entities; appended only where no PM export was parsed).
 //
 // Exit codes: 0 built (the diff summary against the committed CSV is informational); 2 unmapped
 // accounts (report printed, nothing written); 1 any other error.
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseMonthlyLong } from '../../src/analytics/property-financials/aggregate';
-import { normalizeRecords, parseRawRecords, renderMonthlyLongCsv, sortMonthlyLongRows, UnmappedAccountsError } from '../../src/analytics/property-financials/normalize';
+import { mergeTranscribedMonthly, normalizeRecords, parseRawRecords, renderMonthlyLongCsv, sortMonthlyLongRows, UnmappedAccountsError } from '../../src/analytics/property-financials/normalize';
 import { COMMITTED_CSV, CONFIG_DIR, DEFAULT_OUT_DIR, ensureOutDir, loadConfig, parseArgs, summarizeTextDiff, writeText } from './lib/io';
 
 function main(): number {
@@ -59,6 +61,15 @@ function main(): number {
     rows = [...rows, ...fallback];
     for (const e of [...parsedAnnual].sort()) console.log(`normalize-raw: ${e} came from parsed QuickBooks statements; its annual-statements.csv rows were not appended`);
     if (fallback.length > 0) console.log(`normalize-raw: appended ${fallback.length} hand-normalised annual-statement rows from ${annualPath}`);
+  }
+  // Monthly-kind entities whose only monthly source is a transcribed statement (QuickBooks screenshots:
+  // 2203-2207 Northwood, 1851 South Club Solar). Hand-normalised, LOCAL-ONLY like annual-statements.csv.
+  const transcribedPath = resolve(CONFIG_DIR, 'transcribed-monthly.csv');
+  if (args['no-transcribed'] !== true && existsSync(transcribedPath)) {
+    const merged = mergeTranscribedMonthly(rows, parseMonthlyLong(readFileSync(transcribedPath, 'utf8')), kinds);
+    rows = [...merged.rows];
+    for (const a of merged.appended) console.log(`normalize-raw: appended ${a.rows} transcribed monthly rows for ${a.entity} from ${transcribedPath}`);
+    for (const e of merged.superseded) console.log(`normalize-raw: ${e} has parsed monthly rows; its transcribed-monthly.csv rows were not appended`);
   }
   const sorted = sortMonthlyLongRows(rows, kinds);
   const csv = renderMonthlyLongCsv(sorted);

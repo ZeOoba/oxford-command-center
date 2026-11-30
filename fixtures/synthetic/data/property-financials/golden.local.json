@@ -37,13 +37,17 @@
       "FY2024": 1090641,
       "FY2025": 1548539
     },
+    "2203-2207 Northwood": {
+      "FY2024": 29555,
+      "FY2025": 328021
+    },
+    "1851 South Club Solar": {
+      "FY2024": 100638,
+      "FY2025": 145374
+    },
     "55 New Plant (EGFLLC)": {
       "FY2024": 248145,
       "FY2025": 243845
-    },
-    "1851 South Club Solar": {
-      "FY2024": 3821,
-      "FY2025": 2753
     }
   },
   "mgmtFeeTtm26": {
@@ -55,7 +59,9 @@
     "3883 Livingston": 0.0703582897971284,
     "9050 Red Branch": 0.018317461535437972,
     "9620 State 350": 0.03944388531051275,
-    "FVC": 0.01915370826417326
+    "FVC": 0.01915370826417326,
+    "2203-2207 Northwood": 0.05254481492944968,
+    "1851 South Club Solar": 0
   },
   "latestNoi": {
     "1100 Rarig": {
@@ -94,17 +100,21 @@
       "period": "YTD26",
       "noi": 1299377
     },
+    "2203-2207 Northwood": {
+      "period": "YTD26",
+      "noi": 281342
+    },
+    "1851 South Club Solar": {
+      "period": "YTD26",
+      "noi": 70730
+    },
     "55 New Plant (EGFLLC)": {
       "period": "YTD26_partial_thru_2026-06-12",
       "noi": 117435
-    },
-    "1851 South Club Solar": {
-      "period": "YTD26_partial_thru_2026-06-12",
-      "noi": 1733
     }
   },
   "locks": {
-    "rentStepEvents": 62,
+    "rentStepEvents": 66,
     "rarigOpex2025": 78369.13,
     "rarigBaseRentFy2025": 164436.36,
     "rarigRunRateQ3": {
@@ -119,7 +129,7 @@
     },
     "recovery9620Lever": 20208.653000000002,
     "pool29000TenPoints": 17332.938000000002,
-    "rev09Impact": -65696,
+    "rev09Impact": 2058,
     "exp07Lever": 41887.30555
   },
   "leaseRun": {

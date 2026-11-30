@@ -16,6 +16,7 @@ import { PropertyFinancialsModule } from '../../src/modules/property-financials/
 import { StackedBars } from '../../src/modules/property-financials/charts/PeriodBars';
 import { PF_KEYS } from '../../src/modules/property-financials/hooks';
 import { buildExplorer, propertyCards } from '../../src/modules/property-financials/explorer-model';
+import { entityForInsight } from '../../src/modules/property-financials/model';
 import type { PfDatasetResponse } from '../../src/modules/property-financials/types';
 import { loadDataset } from './property-financials-helpers';
 import { pfGolden } from './golden-helpers';
@@ -68,10 +69,10 @@ afterEach(() => {
 });
 
 describe('card grid', () => {
-  it('11 cards, one aria-pressed (default = second PM asset), golden latest full-year NOI on each', () => {
+  it('12 cards, one aria-pressed (default = second PM asset), golden latest full-year NOI on each', () => {
     renderExplorer();
     const cards = explorer().querySelectorAll('.pf-pcard');
-    expect(cards).toHaveLength(11);
+    expect(cards).toHaveLength(12);
     const pressed = [...cards].filter((c) => c.getAttribute('aria-pressed') === 'true');
     expect(pressed.map((c) => c.getAttribute('data-entity'))).toEqual(['1900 Broadway']);
     // Figures come from the dataset (synthetic in CI, real where present: ruling 2026-11-10).
@@ -164,7 +165,7 @@ describe('rules on the page', () => {
   });
 
   it('annual-only entity: no monthly timeline, honest note, no range toggle', () => {
-    renderExplorer(`?view=explorer&p=${encodeURIComponent('1851 South Club Solar')}`);
+    renderExplorer(`?view=explorer&p=${encodeURIComponent('55 New Plant (EGFLLC)')}`);
     expect(screen.queryByTestId('pf-timeline')).toBeNull();
     expect(screen.getByTestId('pf-annual-only').textContent).toMatch(/annual statements only/i);
     expect(screen.queryByRole('group', { name: 'Timeline range' })).toBeNull();
@@ -296,7 +297,7 @@ describe('interaction', () => {
   it('open review items carry the shared workflow controls', () => {
     renderExplorer(`?view=explorer&p=FVC`);
     const items = detail().querySelectorAll('article[data-insight]');
-    expect([...items].map((i) => i.getAttribute('data-insight')).sort()).toEqual(['EXP-04', 'REC-01', 'REV-01']);
+    expect([...items].map((i) => i.getAttribute('data-insight')).sort()).toEqual(D.insights.filter((i) => entityForInsight(i) === 'FVC').map((i) => i.id).sort());
     expect(within(items[0] as HTMLElement).getByRole('button', { name: 'Update status' })).toBeTruthy();
   });
 });

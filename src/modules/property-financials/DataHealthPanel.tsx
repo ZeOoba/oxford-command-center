@@ -9,8 +9,8 @@
 // staleness) and GET /mapping (entity → canonical id, inferred / unmatched / SF-mismatch flags). When
 // either read fails the panel says so and shows no figures — never a placeholder.
 //
-// Northwood is excluded from the dataset: it appears only inside elements marked data-exclusion
-// (the meta.excluded note and the data_quality item that records the exclusion).
+// Any entity named in meta.excluded appears only inside elements marked data-exclusion (the exclusion
+// note and the data_quality item that records it). Dataset v07 excludes nothing (Northwood joined).
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { AlertTriangle, CheckCircle2, Printer } from 'lucide-react';
@@ -23,7 +23,7 @@ import { usePfDataset, usePfMapping } from './hooks';
 import { excludedNotes, fmtLongDate } from './model';
 import type { PfDataHealthMeta, PfDatasetResponse, PfMappingResponse, PfMappingRow } from './types';
 import { sfProvenance, type PfLiveSfBlock } from '@analytics/property-financials/live-sf';
-import type { PfDataset } from '@contracts/property-financials';
+import { PF_ENTITY_IDS, type PfDataset } from '@contracts/property-financials';
 import './pf.css';
 import { fmtPct } from '@analytics/index';
 import { QueryError } from '@/primitives/QueryError';
@@ -277,7 +277,7 @@ function MappingSection({ datasetOk }: { datasetOk: boolean }) {
         </button>
       </div>
       <p className="pf-note">
-        The dataset names its 11 entities by short labels; the firm’s canonical ids come from the property master. Inferred rows need the owner’s confirmation. Square-footage differences are
+        The dataset names its {PF_ENTITY_IDS.length} entities by short labels; the firm’s canonical ids come from the property master. Inferred rows need the owner’s confirmation. Square-footage differences are
         flagged, never written back to either side.
       </p>
       {body}

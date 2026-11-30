@@ -25,13 +25,14 @@ import { createHash, randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { z } from 'zod';
+import { PF_INSIGHT_ID_RE } from '../../src/contracts/property-financials';
 import { renameSyncWithRetry } from '../lib/rename-retry';
 
 export const PF_INSIGHT_STATUSES = ['open', 'in_progress', 'resolved', 'dismissed'] as const;
 export type PfInsightStatus = (typeof PF_INSIGHT_STATUSES)[number];
 
-/** Insight ids as the contract defines them (PfInsight.id). */
-export const INSIGHT_ID_RE = /^[A-Z]+-\d+$/;
+/** Insight ids as the contract defines them (PfInsight.id): the contract's own pattern, not a copy. */
+export const INSIGHT_ID_RE = PF_INSIGHT_ID_RE;
 
 /** A real calendar date: `YYYY-MM-DD` that round-trips through Date (rejects 2026-02-30). */
 const IsoDate = z

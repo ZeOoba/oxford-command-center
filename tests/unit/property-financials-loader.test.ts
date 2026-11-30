@@ -63,11 +63,11 @@ describe('loadPropertyFinancials — happy path', () => {
     expect(r.availability).toBe('ok');
     expect(r.readError).toBeNull();
     expect(r.issues).toEqual([]);
-    expect(r.dataset?.meta.version).toBe('v03');
-    expect(Object.keys(r.dataset!.properties)).toHaveLength(11);
+    expect(r.dataset?.meta.version).toBe('v07');
+    expect(Object.keys(r.dataset!.properties)).toHaveLength(12);
     expect(r.meta).toEqual({
-      version: 'v03',
-      generated: '2026-10-05',
+      version: 'v07',
+      generated: '2026-11-30',
       as_of: '2026-09-30',
       basis: 'cash',
       sha256: sha(DATASET_TEXT),
@@ -174,7 +174,7 @@ describe('loadPropertyFinancials — missing / unreadable / invalid', () => {
     text = JSON.stringify({ ...JSON.parse(DATASET_TEXT), extra: 1 });
     const r = await loadPropertyFinancials('mem://warm', new Date(2026, 9, 5, 13), deps);
     expect(r.availability).toBe('ok');
-    expect(r.dataset?.meta.version).toBe('v03');
+    expect(r.dataset?.meta.version).toBe('v07');
     expect(r.readError).toContain('failed schema validation');
     expect(r.readError).toContain('unrecognized_keys');
     expect(r.lastGoodLoadedAt).toBe(NOW.toISOString());
@@ -262,7 +262,7 @@ describe('monthly-long.csv is local-only (Gabriel ruling 2026-10-06): a checkout
     copyFileSync(join(DATA_DIR, 'dataset.json'), join(dir, 'dataset.json'));
     const r = await loadPropertyFinancials(dir, NOW);
     expect(r.availability).toBe('ok');
-    expect(r.dataset?.meta.version).toBe('v03');
+    expect(r.dataset?.meta.version).toBe('v07');
     expect(r.meta).toMatchObject({ sha256: sha(readFileSync(join(DATA_DIR, 'dataset.json'))), csvSha256: null, csvError: 'monthly-long.csv: stat failed (ENOENT)' });
     expect(JSON.stringify(r)).not.toContain('pf-nocsv-');
   });

@@ -12,10 +12,11 @@ import { pfGolden } from './golden-helpers';
 const D = loadDataset();
 // A second, independent copy of the data: the raw JSON, untouched by the contract parser.
 const RAW = JSON.parse(loadDatasetText()) as {
-  properties: Record<string, { kind: string; periods: Record<string, Record<string, number> & { opex_by: Record<string, number> }> }>;
+  properties: Record<string, { kind: string; source: string; periods: Record<string, Record<string, number> & { opex_by: Record<string, number> }> }>;
   leases: Array<{ property: string; sf: number | null; source: string; confidence: string; rent_schedule_monthly?: Array<[string, string | null, number]> }>;
 };
-const PM = Object.keys(RAW.properties).filter((k) => RAW.properties[k]!.kind === 'monthly');
+// PM assets = monthly entities backed by PM exports; v07's transcribed entities (Northwood, solar) stay out.
+const PM = Object.keys(RAW.properties).filter((k) => RAW.properties[k]!.kind === 'monthly' && !/transcribed/i.test(RAW.properties[k]!.source));
 
 // RULE (pmField / pmOpex levers): a portfolio sum covers only the members whose period is COMPLETE
 // (rule 1 in periods.ts: a partial period is displayed, never annualized — and a 6-month tax figure
@@ -59,6 +60,8 @@ describe('lever config', () => {
       'insurance',
     ]);
     expect(PM).toHaveLength(9);
+    expect(PM).not.toContain('2203-2207 Northwood');
+    expect(PM).not.toContain('1851 South Club Solar');
   });
 
   it('label text is generated from the rate, so the label and the value move together', () => {

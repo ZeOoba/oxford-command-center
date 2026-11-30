@@ -1,0 +1,256 @@
+entity,period,line_type,category,source_account,amount_usd
+2203-2207 Northwood,2024-11,rev,Base rent,Base rent (transcribed),63443.69
+2203-2207 Northwood,2024-11,rev,Recoveries (CAM/tax/ins),Recoveries (CAM/tax/ins) (transcribed),3695.84
+2203-2207 Northwood,2024-11,rev,Other income,Other income (transcribed),2120.85
+2203-2207 Northwood,2024-11,opex,Real estate & property tax,Real estate & property tax (transcribed),28158.76
+2203-2207 Northwood,2024-11,opex,Insurance,Insurance (transcribed),13929.34
+2203-2207 Northwood,2024-11,opex,Management fees,Management fees (transcribed),14331.29
+2203-2207 Northwood,2024-11,opex,Utilities,Utilities (transcribed),5966.01
+2203-2207 Northwood,2024-11,opex,Repairs & maintenance,Repairs & maintenance (transcribed),14344.42
+2203-2207 Northwood,2024-11,opex,Professional / admin,Professional / admin (transcribed),2339.09
+2203-2207 Northwood,2024-11,capex,Capex / leasing / non-recurring,Capex / leasing / non-recurring (transcribed),20231.03
+2203-2207 Northwood,2024-12,rev,Base rent,Base rent (transcribed),13428.4
+2203-2207 Northwood,2024-12,rev,Recoveries (CAM/tax/ins),Recoveries (CAM/tax/ins) (transcribed),13924.63
+2203-2207 Northwood,2024-12,rev,Other income,Other income (transcribed),2375.11
+2203-2207 Northwood,2024-12,opex,Management fees,Management fees (transcribed),8796.69
+2203-2207 Northwood,2024-12,opex,Utilities,Utilities (transcribed),11230.93
+2203-2207 Northwood,2024-12,opex,Repairs & maintenance,Repairs & maintenance (transcribed),10049.13
+2203-2207 Northwood,2024-12,opex,Professional / admin,Professional / admin (transcribed),-7424.55
+2203-2207 Northwood,2024-12,capex,Capex / leasing / non-recurring,Capex / leasing / non-recurring (transcribed),-2993.52
+2203-2207 Northwood,2025-01,rev,Base rent,Base rent (transcribed),16613.73
+2203-2207 Northwood,2025-01,rev,Recoveries (CAM/tax/ins),Recoveries (CAM/tax/ins) (transcribed),1193.66
+2203-2207 Northwood,2025-01,rev,Other income,Other income (transcribed),7283.8
+2203-2207 Northwood,2025-01,opex,Management fees,Management fees (transcribed),13626.53
+2203-2207 Northwood,2025-01,opex,Utilities,Utilities (transcribed),11428.39
+2203-2207 Northwood,2025-01,opex,Grounds / snow / lot,Grounds / snow / lot (transcribed),9239.02
+2203-2207 Northwood,2025-01,opex,Repairs & maintenance,Repairs & maintenance (transcribed),19263.78
+2203-2207 Northwood,2025-01,opex,Professional / admin,Professional / admin (transcribed),3569.99
+2203-2207 Northwood,2025-02,rev,Base rent,Base rent (transcribed),38706.76
+2203-2207 Northwood,2025-02,rev,Recoveries (CAM/tax/ins),Recoveries (CAM/tax/ins) (transcribed),1177.42
+2203-2207 Northwood,2025-02,rev,Other income,Other income (transcribed),21131.23
+2203-2207 Northwood,2025-02,opex,Management fees,Management fees (transcribed),7533.12
+2203-2207 Northwood,2025-02,opex,Utilities,Utilities (transcribed),8554.2
+2203-2207 Northwood,2025-02,opex,Grounds / snow / lot,Grounds / snow / lot (transcribed),2508.17
+2203-2207 Northwood,2025-02,opex,Repairs & maintenance,Repairs & maintenance (transcribed),18180.78
+2203-2207 Northwood,2025-02,opex,Professional / admin,Professional / admin (transcribed),1583.55
+2203-2207 Northwood,2025-03,rev,Base rent,Base rent (transcribed),9445.96
+2203-2207 Northwood,2025-03,rev,Recoveries (CAM/tax/ins),Recoveries (CAM/tax/ins) (transcribed),2133.93
+2203-2207 Northwood,2025-03,rev,Other income,Other income (transcribed),1531.32
+2203-2207 Northwood,2025-03,opex,Real estate & property tax,Real estate & property tax (transcribed),41985.59
+2203-2207 Northwood,2025-03,opex,Management fees,Management fees (transcribed),13792.84
+2203-2207 Northwood,2025-03,opex,Utilities,Utilities (transcribed),10238.82
+2203-2207 Northwood,2025-03,opex,Grounds / snow / lot,Grounds / snow / lot (transcribed),4756.25
+2203-2207 Northwood,2025-03,opex,Repairs & maintenance,Repairs & maintenance (transcribed),24672.13
+2203-2207 Northwood,2025-03,opex,Professional / admin,Professional / admin (transcribed),1747.64
+2203-2207 Northwood,2025-04,rev,Base rent,Base rent (transcribed),7132.28
+2203-2207 Northwood,2025-04,rev,Recoveries (CAM/tax/ins),Recoveries (CAM/tax/ins) (transcribed),13297.35
+2203-2207 Northwood,2025-04,rev,Other income,Other income (transcribed),4893.81
+2203-2207 Northwood,2025-04,opex,Management fees,Management fees (transcribed),11776.28
+2203-2207 Northwood,2025-04,opex,Utilities,Utilities (transcribed),9825.52
+2203-2207 Northwood,2025-04,opex,Repairs & maintenance,Repairs & maintenance (transcribed),14123.59
+2203-2207 Northwood,2025-04,opex,Professional / admin,Professional / admin (transcribed),1533.18
+2203-2207 Northwood,2025-05,rev,Base rent,Base rent (transcribed),51588.03
+2203-2207 Northwood,2025-05,rev,Recoveries (CAM/tax/ins),Recoveries (CAM/tax/ins) (transcribed),2370.14
+2203-2207 Northwood,2025-05,rev,Other income,Other income (transcribed),25029.64
+2203-2207 Northwood,2025-05,opex,Management fees,Management fees (transcribed),7868.92
+2203-2207 Northwood,2025-05,opex,Utilities,Utilities (transcribed),13589.15
+2203-2207 Northwood,2025-05,opex,Grounds / snow / lot,Grounds / snow / lot (transcribed),3085.71
+2203-2207 Northwood,2025-05,opex,Repairs & maintenance,Repairs & maintenance (transcribed),12040.12
+2203-2207 Northwood,2025-05,opex,Professional / admin,Professional / admin (transcribed),4827.21
+2203-2207 Northwood,2025-06,rev,Base rent,Base rent (transcribed),13150.69
+2203-2207 Northwood,2025-06,rev,Recoveries (CAM/tax/ins),Recoveries (CAM/tax/ins) (transcribed),6504.84
+2203-2207 Northwood,2025-06,rev,Other income,Other income (transcribed),36133.39
+2203-2207 Northwood,2025-06,opex,Management fees,Management fees (transcribed),10685.37
+2203-2207 Northwood,2025-06,opex,Utilities,Utilities (transcribed),14961.27
+2203-2207 Northwood,2025-06,opex,Grounds / snow / lot,Grounds / snow / lot (transcribed),-7584.2
+2203-2207 Northwood,2025-06,opex,Repairs & maintenance,Repairs & maintenance (transcribed),20809.71
+2203-2207 Northwood,2025-06,opex,Professional / admin,Professional / admin (transcribed),4037.2
+2203-2207 Northwood,2025-07,rev,Base rent,Base rent (transcribed),9570.45
+2203-2207 Northwood,2025-07,rev,Recoveries (CAM/tax/ins),Recoveries (CAM/tax/ins) (transcribed),2126.36
+2203-2207 Northwood,2025-07,rev,Other income,Other income (transcribed),45053.98
+2203-2207 Northwood,2025-07,opex,Management fees,Management fees (transcribed),8853.58
+2203-2207 Northwood,2025-07,opex,Utilities,Utilities (transcribed),5479.54
+2203-2207 Northwood,2025-07,opex,Repairs & maintenance,Repairs & maintenance (transcribed),16091.32
+2203-2207 Northwood,2025-07,opex,Professional / admin,Professional / admin (transcribed),2364.68
+2203-2207 Northwood,2025-07,capex,Capex / leasing / non-recurring,Capex / leasing / non-recurring (transcribed),2379.71
+2203-2207 Northwood,2025-08,rev,Base rent,Base rent (transcribed),5513.85
+2203-2207 Northwood,2025-08,rev,Recoveries (CAM/tax/ins),Recoveries (CAM/tax/ins) (transcribed),76503.75
+2203-2207 Northwood,2025-08,rev,Other income,Other income (transcribed),1477.68
+2203-2207 Northwood,2025-08,opex,Real estate & property tax,Real estate & property tax (transcribed),38781.48
+2203-2207 Northwood,2025-08,opex,Management fees,Management fees (transcribed),10760.79
+2203-2207 Northwood,2025-08,opex,Utilities,Utilities (transcribed),10498.16
+2203-2207 Northwood,2025-08,opex,Grounds / snow / lot,Grounds / snow / lot (transcribed),2806.11
+2203-2207 Northwood,2025-08,opex,Repairs & maintenance,Repairs & maintenance (transcribed),23547.4
+2203-2207 Northwood,2025-08,opex,Professional / admin,Professional / admin (transcribed),5771.85
+2203-2207 Northwood,2025-09,rev,Base rent,Base rent (transcribed),7318.92
+2203-2207 Northwood,2025-09,rev,Recoveries (CAM/tax/ins),Recoveries (CAM/tax/ins) (transcribed),2151.67
+2203-2207 Northwood,2025-09,rev,Other income,Other income (transcribed),20319.93
+2203-2207 Northwood,2025-09,opex,Real estate & property tax,Real estate & property tax (transcribed),29534.41
+2203-2207 Northwood,2025-09,opex,Management fees,Management fees (transcribed),12873.97
+2203-2207 Northwood,2025-09,opex,Utilities,Utilities (transcribed),10153.13
+2203-2207 Northwood,2025-09,opex,Repairs & maintenance,Repairs & maintenance (transcribed),9398.68
+2203-2207 Northwood,2025-09,opex,Professional / admin,Professional / admin (transcribed),2312.2
+2203-2207 Northwood,2025-10,rev,Base rent,Base rent (transcribed),1175.97
+2203-2207 Northwood,2025-10,rev,Recoveries (CAM/tax/ins),Recoveries (CAM/tax/ins) (transcribed),40012.61
+2203-2207 Northwood,2025-10,rev,Other income,Other income (transcribed),68956.11
+2203-2207 Northwood,2025-10,opex,Insurance,Insurance (transcribed),-12371.95
+2203-2207 Northwood,2025-10,opex,Management fees,Management fees (transcribed),13402.87
+2203-2207 Northwood,2025-10,opex,Utilities,Utilities (transcribed),7302.96
+2203-2207 Northwood,2025-10,opex,Repairs & maintenance,Repairs & maintenance (transcribed),9082.17
+2203-2207 Northwood,2025-10,opex,Professional / admin,Professional / admin (transcribed),6235.99
+2203-2207 Northwood,2025-10,capex,Capex / leasing / non-recurring,Capex / leasing / non-recurring (transcribed),29154.1
+2203-2207 Northwood,2025-11,rev,Base rent,Base rent (transcribed),12056.03
+2203-2207 Northwood,2025-11,rev,Recoveries (CAM/tax/ins),Recoveries (CAM/tax/ins) (transcribed),63744.5
+2203-2207 Northwood,2025-11,rev,Other income,Other income (transcribed),3806.13
+2203-2207 Northwood,2025-11,opex,Insurance,Insurance (transcribed),14202.07
+2203-2207 Northwood,2025-11,opex,Management fees,Management fees (transcribed),8625.47
+2203-2207 Northwood,2025-11,opex,Utilities,Utilities (transcribed),18367.38
+2203-2207 Northwood,2025-11,opex,Grounds / snow / lot,Grounds / snow / lot (transcribed),5609.36
+2203-2207 Northwood,2025-11,opex,Repairs & maintenance,Repairs & maintenance (transcribed),23734.41
+2203-2207 Northwood,2025-11,opex,Professional / admin,Professional / admin (transcribed),7364.17
+2203-2207 Northwood,2025-12,rev,Base rent,Base rent (transcribed),3096.1
+2203-2207 Northwood,2025-12,rev,Recoveries (CAM/tax/ins),Recoveries (CAM/tax/ins) (transcribed),15308.57
+2203-2207 Northwood,2025-12,rev,Other income,Other income (transcribed),3842.77
+2203-2207 Northwood,2025-12,opex,Real estate & property tax,Real estate & property tax (transcribed),35400.94
+2203-2207 Northwood,2025-12,opex,Insurance,Insurance (transcribed),7573.89
+2203-2207 Northwood,2025-12,opex,Management fees,Management fees (transcribed),8467.17
+2203-2207 Northwood,2025-12,opex,Utilities,Utilities (transcribed),10001.67
+2203-2207 Northwood,2025-12,opex,Grounds / snow / lot,Grounds / snow / lot (transcribed),5277.81
+2203-2207 Northwood,2025-12,opex,Repairs & maintenance,Repairs & maintenance (transcribed),9024.21
+2203-2207 Northwood,2025-12,opex,Professional / admin,Professional / admin (transcribed),1876.56
+2203-2207 Northwood,2026-01,rev,Base rent,Base rent (transcribed),1426.47
+2203-2207 Northwood,2026-01,rev,Recoveries (CAM/tax/ins),Recoveries (CAM/tax/ins) (transcribed),6604.55
+2203-2207 Northwood,2026-01,rev,Other income,Other income (transcribed),9629.84
+2203-2207 Northwood,2026-01,opex,Insurance,Insurance (transcribed),-6622.66
+2203-2207 Northwood,2026-01,opex,Management fees,Management fees (transcribed),13440.33
+2203-2207 Northwood,2026-01,opex,Utilities,Utilities (transcribed),10395.82
+2203-2207 Northwood,2026-01,opex,Grounds / snow / lot,Grounds / snow / lot (transcribed),7789.54
+2203-2207 Northwood,2026-01,opex,Repairs & maintenance,Repairs & maintenance (transcribed),21266.18
+2203-2207 Northwood,2026-01,opex,Professional / admin,Professional / admin (transcribed),1497.11
+2203-2207 Northwood,2026-02,rev,Base rent,Base rent (transcribed),1831.77
+2203-2207 Northwood,2026-02,rev,Recoveries (CAM/tax/ins),Recoveries (CAM/tax/ins) (transcribed),25796.65
+2203-2207 Northwood,2026-02,rev,Other income,Other income (transcribed),75360.72
+2203-2207 Northwood,2026-02,opex,Management fees,Management fees (transcribed),10995.85
+2203-2207 Northwood,2026-02,opex,Utilities,Utilities (transcribed),8071.99
+2203-2207 Northwood,2026-02,opex,Grounds / snow / lot,Grounds / snow / lot (transcribed),7671.32
+2203-2207 Northwood,2026-02,opex,Repairs & maintenance,Repairs & maintenance (transcribed),21863.67
+2203-2207 Northwood,2026-02,opex,Professional / admin,Professional / admin (transcribed),6140.93
+2203-2207 Northwood,2026-03,rev,Base rent,Base rent (transcribed),1308.65
+2203-2207 Northwood,2026-03,rev,Recoveries (CAM/tax/ins),Recoveries (CAM/tax/ins) (transcribed),2720.7
+2203-2207 Northwood,2026-03,rev,Other income,Other income (transcribed),4720.3
+2203-2207 Northwood,2026-03,opex,Real estate & property tax,Real estate & property tax (transcribed),22326.58
+2203-2207 Northwood,2026-03,opex,Management fees,Management fees (transcribed),8330.96
+2203-2207 Northwood,2026-03,opex,Utilities,Utilities (transcribed),13606.18
+2203-2207 Northwood,2026-03,opex,Grounds / snow / lot,Grounds / snow / lot (transcribed),2746.32
+2203-2207 Northwood,2026-03,opex,Repairs & maintenance,Repairs & maintenance (transcribed),12038.13
+2203-2207 Northwood,2026-03,opex,Professional / admin,Professional / admin (transcribed),3084.89
+2203-2207 Northwood,2026-04,rev,Base rent,Base rent (transcribed),2582.13
+2203-2207 Northwood,2026-04,rev,Recoveries (CAM/tax/ins),Recoveries (CAM/tax/ins) (transcribed),2516.22
+2203-2207 Northwood,2026-04,rev,Other income,Other income (transcribed),23861.56
+2203-2207 Northwood,2026-04,opex,Management fees,Management fees (transcribed),11210.78
+2203-2207 Northwood,2026-04,opex,Utilities,Utilities (transcribed),16446.78
+2203-2207 Northwood,2026-04,opex,Grounds / snow / lot,Grounds / snow / lot (transcribed),2873.79
+2203-2207 Northwood,2026-04,opex,Repairs & maintenance,Repairs & maintenance (transcribed),12817.29
+2203-2207 Northwood,2026-04,opex,Professional / admin,Professional / admin (transcribed),3357.92
+2203-2207 Northwood,2026-05,rev,Base rent,Base rent (transcribed),14177.36
+2203-2207 Northwood,2026-05,rev,Recoveries (CAM/tax/ins),Recoveries (CAM/tax/ins) (transcribed),37292.26
+2203-2207 Northwood,2026-05,rev,Other income,Other income (transcribed),6862.51
+2203-2207 Northwood,2026-05,opex,Management fees,Management fees (transcribed),10616.89
+2203-2207 Northwood,2026-05,opex,Utilities,Utilities (transcribed),14543.75
+2203-2207 Northwood,2026-05,opex,Grounds / snow / lot,Grounds / snow / lot (transcribed),9276.43
+2203-2207 Northwood,2026-05,opex,Repairs & maintenance,Repairs & maintenance (transcribed),8461.71
+2203-2207 Northwood,2026-05,opex,Professional / admin,Professional / admin (transcribed),4298.96
+2203-2207 Northwood,2026-05,capex,Capex / leasing / non-recurring,Capex / leasing / non-recurring (transcribed),1014.12
+2203-2207 Northwood,2026-06,rev,Base rent,Base rent (transcribed),9288.5
+2203-2207 Northwood,2026-06,rev,Recoveries (CAM/tax/ins),Recoveries (CAM/tax/ins) (transcribed),6243.02
+2203-2207 Northwood,2026-06,rev,Other income,Other income (transcribed),14617.96
+2203-2207 Northwood,2026-06,opex,Management fees,Management fees (transcribed),8997.38
+2203-2207 Northwood,2026-06,opex,Utilities,Utilities (transcribed),6460.1
+2203-2207 Northwood,2026-06,opex,Repairs & maintenance,Repairs & maintenance (transcribed),8989.0
+2203-2207 Northwood,2026-06,opex,Professional / admin,Professional / admin (transcribed),1686.97
+2203-2207 Northwood,2026-07,rev,Base rent,Base rent (transcribed),1401.59
+2203-2207 Northwood,2026-07,rev,Recoveries (CAM/tax/ins),Recoveries (CAM/tax/ins) (transcribed),1450.02
+2203-2207 Northwood,2026-07,rev,Other income,Other income (transcribed),14842.23
+2203-2207 Northwood,2026-07,opex,Management fees,Management fees (transcribed),10855.64
+2203-2207 Northwood,2026-07,opex,Utilities,Utilities (transcribed),10986.39
+2203-2207 Northwood,2026-07,opex,Grounds / snow / lot,Grounds / snow / lot (transcribed),10207.6
+2203-2207 Northwood,2026-07,opex,Repairs & maintenance,Repairs & maintenance (transcribed),16606.24
+2203-2207 Northwood,2026-07,opex,Professional / admin,Professional / admin (transcribed),2013.16
+2203-2207 Northwood,2026-08,rev,Base rent,Base rent (transcribed),11775.03
+2203-2207 Northwood,2026-08,rev,Recoveries (CAM/tax/ins),Recoveries (CAM/tax/ins) (transcribed),3456.43
+2203-2207 Northwood,2026-08,rev,Other income,Other income (transcribed),8691.57
+2203-2207 Northwood,2026-08,opex,Real estate & property tax,Real estate & property tax (transcribed),42623.37
+2203-2207 Northwood,2026-08,opex,Management fees,Management fees (transcribed),14955.09
+2203-2207 Northwood,2026-08,opex,Utilities,Utilities (transcribed),6498.97
+2203-2207 Northwood,2026-08,opex,Repairs & maintenance,Repairs & maintenance (transcribed),15322.8
+2203-2207 Northwood,2026-08,opex,Professional / admin,Professional / admin (transcribed),1410.8
+2203-2207 Northwood,2026-09,rev,Base rent,Base rent (transcribed),11108.31
+2203-2207 Northwood,2026-09,rev,Recoveries (CAM/tax/ins),Recoveries (CAM/tax/ins) (transcribed),2540.94
+2203-2207 Northwood,2026-09,rev,Other income,Other income (transcribed),1385.08
+2203-2207 Northwood,2026-09,opex,Real estate & property tax,Real estate & property tax (transcribed),39295.62
+2203-2207 Northwood,2026-09,opex,Management fees,Management fees (transcribed),11392.7
+2203-2207 Northwood,2026-09,opex,Utilities,Utilities (transcribed),8308.96
+2203-2207 Northwood,2026-09,opex,Grounds / snow / lot,Grounds / snow / lot (transcribed),5479.55
+2203-2207 Northwood,2026-09,opex,Repairs & maintenance,Repairs & maintenance (transcribed),18056.22
+2203-2207 Northwood,2026-09,opex,Professional / admin,Professional / admin (transcribed),1502.69
+2203-2207 Northwood,2026-09,capex,Capex / leasing / non-recurring,Capex / leasing / non-recurring (transcribed),1544.17
+1851 South Club Solar,2024-01,rev,Solar / energy income,Solar / energy income (transcribed),1587.61
+1851 South Club Solar,2024-01,opex,Professional / admin,Professional / admin (transcribed),4970.76
+1851 South Club Solar,2024-02,rev,Solar / energy income,Solar / energy income (transcribed),2299.19
+1851 South Club Solar,2024-02,opex,Repairs & maintenance,Repairs & maintenance (transcribed),8538.91
+1851 South Club Solar,2024-03,rev,Solar / energy income,Solar / energy income (transcribed),-10924.93
+1851 South Club Solar,2024-03,opex,Real estate & property tax,Real estate & property tax (transcribed),40988.42
+1851 South Club Solar,2024-04,rev,Solar / energy income,Solar / energy income (transcribed),5833.16
+1851 South Club Solar,2024-04,opex,Professional / admin,Professional / admin (transcribed),3368.33
+1851 South Club Solar,2024-05,rev,Solar / energy income,Solar / energy income (transcribed),-4924.24
+1851 South Club Solar,2024-05,opex,Insurance,Insurance (transcribed),7697.34
+1851 South Club Solar,2024-06,rev,Solar / energy income,Solar / energy income (transcribed),11198.89
+1851 South Club Solar,2024-07,rev,Solar / energy income,Solar / energy income (transcribed),3171.17
+1851 South Club Solar,2024-07,opex,Repairs & maintenance,Repairs & maintenance (transcribed),10191.82
+1851 South Club Solar,2024-07,opex,Professional / admin,Professional / admin (transcribed),3881.41
+1851 South Club Solar,2024-08,rev,Solar / energy income,Solar / energy income (transcribed),83364.39
+1851 South Club Solar,2024-09,rev,Solar / energy income,Solar / energy income (transcribed),-3566.12
+1851 South Club Solar,2024-10,rev,Solar / energy income,Solar / energy income (transcribed),15490.8
+1851 South Club Solar,2024-11,rev,Solar / energy income,Solar / energy income (transcribed),1941.03
+1851 South Club Solar,2024-11,opex,Professional / admin,Professional / admin (transcribed),4598.72
+1851 South Club Solar,2024-12,rev,Solar / energy income,Solar / energy income (transcribed),3035.46
+1851 South Club Solar,2025-01,rev,Solar / energy income,Solar / energy income (transcribed),8866.52
+1851 South Club Solar,2025-02,rev,Solar / energy income,Solar / energy income (transcribed),-20262.45
+1851 South Club Solar,2025-02,opex,Professional / admin,Professional / admin (transcribed),2827.06
+1851 South Club Solar,2025-03,rev,Solar / energy income,Solar / energy income (transcribed),1045.07
+1851 South Club Solar,2025-03,opex,Real estate & property tax,Real estate & property tax (transcribed),34322.46
+1851 South Club Solar,2025-03,opex,Professional / admin,Professional / admin (transcribed),6932.86
+1851 South Club Solar,2025-04,rev,Solar / energy income,Solar / energy income (transcribed),3805.99
+1851 South Club Solar,2025-04,opex,Repairs & maintenance,Repairs & maintenance (transcribed),16563.08
+1851 South Club Solar,2025-05,rev,Solar / energy income,Solar / energy income (transcribed),15247.36
+1851 South Club Solar,2025-05,opex,Repairs & maintenance,Repairs & maintenance (transcribed),8082.83
+1851 South Club Solar,2025-06,rev,Solar / energy income,Solar / energy income (transcribed),-10889.33
+1851 South Club Solar,2025-07,rev,Solar / energy income,Solar / energy income (transcribed),4912.85
+1851 South Club Solar,2025-07,opex,Insurance,Insurance (transcribed),11468.58
+1851 South Club Solar,2025-07,opex,Repairs & maintenance,Repairs & maintenance (transcribed),8262.79
+1851 South Club Solar,2025-07,opex,Professional / admin,Professional / admin (transcribed),1896.07
+1851 South Club Solar,2025-08,rev,Solar / energy income,Solar / energy income (transcribed),98883.55
+1851 South Club Solar,2025-09,rev,Solar / energy income,Solar / energy income (transcribed),17831.59
+1851 South Club Solar,2025-09,opex,Repairs & maintenance,Repairs & maintenance (transcribed),15589.9
+1851 South Club Solar,2025-10,rev,Solar / energy income,Solar / energy income (transcribed),3031.66
+1851 South Club Solar,2025-10,opex,Insurance,Insurance (transcribed),13167.64
+1851 South Club Solar,2025-10,opex,Repairs & maintenance,Repairs & maintenance (transcribed),8522.22
+1851 South Club Solar,2025-11,rev,Solar / energy income,Solar / energy income (transcribed),54739.38
+1851 South Club Solar,2025-12,rev,Solar / energy income,Solar / energy income (transcribed),26657.1
+1851 South Club Solar,2025-12,opex,Professional / admin,Professional / admin (transcribed),2099.55
+1851 South Club Solar,2026-01,rev,Solar / energy income,Solar / energy income (transcribed),2644.37
+1851 South Club Solar,2026-01,opex,Repairs & maintenance,Repairs & maintenance (transcribed),14348.1
+1851 South Club Solar,2026-02,rev,Solar / energy income,Solar / energy income (transcribed),1734.0
+1851 South Club Solar,2026-03,rev,Solar / energy income,Solar / energy income (transcribed),-3258.25
+1851 South Club Solar,2026-03,opex,Real estate & property tax,Real estate & property tax (transcribed),21146.61
+1851 South Club Solar,2026-03,opex,Repairs & maintenance,Repairs & maintenance (transcribed),18312.26
+1851 South Club Solar,2026-04,rev,Solar / energy income,Solar / energy income (transcribed),1648.5
+1851 South Club Solar,2026-04,opex,Insurance,Insurance (transcribed),9678.11
+1851 South Club Solar,2026-04,opex,Repairs & maintenance,Repairs & maintenance (transcribed),23713.87
+1851 South Club Solar,2026-05,rev,Solar / energy income,Solar / energy income (transcribed),1333.33
+1851 South Club Solar,2026-06,rev,Solar / energy income,Solar / energy income (transcribed),-9058.67
+1851 South Club Solar,2026-06,opex,Repairs & maintenance,Repairs & maintenance (transcribed),21193.41
+1851 South Club Solar,2026-07,rev,Solar / energy income,Solar / energy income (transcribed),56197.22
+1851 South Club Solar,2026-08,rev,Solar / energy income,Solar / energy income (transcribed),45628.83
+1851 South Club Solar,2026-09,rev,Solar / energy income,Solar / energy income (transcribed),46082.37
+1851 South Club Solar,2026-09,opex,Repairs & maintenance,Repairs & maintenance (transcribed),16646.57
