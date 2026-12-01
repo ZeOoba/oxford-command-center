@@ -1,8 +1,8 @@
 {
   "meta": {
     "title": "ORA Property Financials Normalized Dataset",
-    "version": "v03",
-    "generated": "2026-10-05",
+    "version": "v07",
+    "generated": "2026-11-30",
     "as_of": "2026-09-30",
     "basis": "cash",
     "units": "USD",
@@ -127,9 +127,7 @@
         "nonop"
       ]
     },
-    "excluded": [
-      "2203-2207 Northwood (pending)"
-    ],
+    "excluded": [],
     "noi_definition": "revenue (excl. security-deposit receipts and prepaid rent: AppFolio unallocated prepays and Yardi prepaid rental income alike) minus recurring opex",
     "history_note": "history[entity]: monthly(bool), yr[year] and ytd[year] (Jan-Sep) with br, rev, opex, noi, cats{opex category}, rc{revenue category}, n months; months{g,br,rv,ox,tx} monthly series; ev[] net base-rent steps; drv[period] account-level drivers with nature (recurring|lumpy|mixed|annual). Years with n<12 are partial."
   },
@@ -142,8 +140,8 @@
         "3540 E 5th",
         "9050 Red Branch",
         "FVC",
-        "55 New Plant (EGFLLC)",
-        "1851 South Club Solar"
+        "1851 South Club Solar",
+        "55 New Plant (EGFLLC)"
       ],
       "view": {
         "base_rent": {
@@ -157,18 +155,18 @@
           "pct": 0.03
         },
         "revenue": {
-          "prior": 5705131.48,
-          "current": 6698233.59,
-          "pct": 0.17
+          "prior": 5865043.28,
+          "current": 6906323.48,
+          "pct": 0.18
         },
         "opex": {
-          "prior": 1442088.95,
-          "current": 1518520.47,
+          "prior": 1505184.3,
+          "current": 1583989.03,
           "pct": 0.05
         },
         "noi": {
-          "prior": 4263042.53,
-          "current": 5179713.12,
+          "prior": 4359858.98,
+          "current": 5322334.45,
           "pct": 0.22
         },
         "capex": {
@@ -178,14 +176,14 @@
         },
         "opex_by": {
           "Real estate & property tax": {
-            "prior": 572787.83,
-            "current": 574504.5,
+            "prior": 602571.52,
+            "current": 604662.82,
             "pct": 0
           },
           "Insurance": {
-            "prior": 111814.69,
-            "current": 137735.34,
-            "pct": 0.23
+            "prior": 119249.66,
+            "current": 145119.76,
+            "pct": 0.22
           },
           "Management fees": {
             "prior": 148946.97,
@@ -203,8 +201,8 @@
             "pct": 0.62
           },
           "Repairs & maintenance": {
-            "prior": 291877.34,
-            "current": 312460.31,
+            "prior": 315555.78,
+            "current": 338104.45,
             "pct": 0.07
           },
           "Turnover / make-ready": {
@@ -213,8 +211,8 @@
             "pct": -0.41
           },
           "Professional / admin": {
-            "prior": 74354.11,
-            "current": 68046.42,
+            "prior": 76552.36,
+            "current": 70328.1,
             "pct": -0.08
           }
         }
@@ -472,7 +470,7 @@
         }
       }
     },
-    "note": "Same-store excludes lease-up and partial-history assets (9620 State 350, 3034 Westerville, 3875-3883 Livingston). FY view adds the two entity-level statements (55 New Plant, 1851 South Club Solar). TTM/YTD views use PM monthly exports only."
+    "note": "Same-store excludes lease-up and partial-history assets (9620 State 350, 3034 Westerville, 3875-3883 Livingston, 2203-2207 Northwood). FY view adds 55 New Plant (entity-level statement) and 1851 South Club Solar (transcribed QuickBooks monthly). TTM/YTD views use PM monthly exports only."
   },
   "properties": {
     "1100 Rarig": {
@@ -1104,8 +1102,8 @@
           "base_rent": 454088.45,
           "vacancy_waivers": -15116.46,
           "reimbursements": 77107.19,
-          "recoveries": 52239.16,
-          "utility_reimb": 24868.03,
+          "recoveries": 77107.19,
+          "utility_reimb": 0,
           "other_income": 17181.85,
           "energy_income": 0,
           "revenue": 533261.03,
@@ -1134,8 +1132,8 @@
           "base_rent": 489338.68,
           "vacancy_waivers": -13761.84,
           "reimbursements": 81511.24,
-          "recoveries": 63733.6,
-          "utility_reimb": 17777.64,
+          "recoveries": 81511.24,
+          "utility_reimb": 0,
           "other_income": 14347.92,
           "energy_income": 0,
           "revenue": 571436,
@@ -1164,8 +1162,8 @@
           "base_rent": 356313.04,
           "vacancy_waivers": -9936.04,
           "reimbursements": 61175.86,
-          "recoveries": 57970.14,
-          "utility_reimb": 3205.72,
+          "recoveries": 61175.86,
+          "utility_reimb": 0,
           "other_income": 7982.15,
           "energy_income": 0,
           "revenue": 415535.01,
@@ -1194,8 +1192,8 @@
           "base_rent": 388633.38,
           "vacancy_waivers": -14979.36,
           "reimbursements": 85638.86,
-          "recoveries": 74568.49,
-          "utility_reimb": 11070.37,
+          "recoveries": 85638.86,
+          "utility_reimb": 0,
           "other_income": 19404.16,
           "energy_income": 0,
           "revenue": 478697.04,
@@ -1224,8 +1222,8 @@
           "base_rent": 476494.83,
           "vacancy_waivers": -9936.04,
           "reimbursements": 80537.71,
-          "recoveries": 67886.93,
-          "utility_reimb": 12650.78,
+          "recoveries": 80537.71,
+          "utility_reimb": 0,
           "other_income": 11631.21,
           "energy_income": 0,
           "revenue": 558727.71,
@@ -1254,8 +1252,8 @@
           "base_rent": 521659.02,
           "vacancy_waivers": -18805.16,
           "reimbursements": 105974.24,
-          "recoveries": 94328.37,
-          "utility_reimb": 11645.87,
+          "recoveries": 105974.24,
+          "utility_reimb": 0,
           "other_income": 25769.93,
           "energy_income": 0,
           "revenue": 634598.03,
@@ -1444,8 +1442,8 @@
           "base_rent": 131592.96,
           "vacancy_waivers": 0,
           "reimbursements": 48957.99,
-          "recoveries": 44501.78,
-          "utility_reimb": 4456.21,
+          "recoveries": 48957.99,
+          "utility_reimb": 0,
           "other_income": 4487.97,
           "energy_income": 0,
           "revenue": 185038.92,
@@ -1474,8 +1472,8 @@
           "base_rent": 87728.64,
           "vacancy_waivers": 0,
           "reimbursements": 32223.85,
-          "recoveries": 25099.82,
-          "utility_reimb": 7124.03,
+          "recoveries": 32223.85,
+          "utility_reimb": 0,
           "other_income": 0,
           "energy_income": 0,
           "revenue": 119952.49,
@@ -1504,8 +1502,8 @@
           "base_rent": 139214.82,
           "vacancy_waivers": 0,
           "reimbursements": 51786.71,
-          "recoveries": 49134.66,
-          "utility_reimb": 2652.05,
+          "recoveries": 51786.71,
+          "utility_reimb": 0,
           "other_income": 4801.87,
           "energy_income": 0,
           "revenue": 195803.4,
@@ -1534,8 +1532,8 @@
           "base_rent": 116971.52,
           "vacancy_waivers": 0,
           "reimbursements": 32223.85,
-          "recoveries": 20584.75,
-          "utility_reimb": 11639.1,
+          "recoveries": 32223.85,
+          "utility_reimb": 0,
           "other_income": 0,
           "energy_income": 0,
           "revenue": 149195.37,
@@ -1564,8 +1562,8 @@
           "base_rent": 183079.14,
           "vacancy_waivers": 0,
           "reimbursements": 68520.85,
-          "recoveries": 47598.63,
-          "utility_reimb": 20922.22,
+          "recoveries": 68520.85,
+          "utility_reimb": 0,
           "other_income": 9289.84,
           "energy_income": 0,
           "revenue": 260889.83,
@@ -1654,8 +1652,8 @@
           "base_rent": 293656.04,
           "vacancy_waivers": 0,
           "reimbursements": 89433.55,
-          "recoveries": 61022.76,
-          "utility_reimb": 28410.79,
+          "recoveries": 89433.55,
+          "utility_reimb": 0,
           "other_income": 0,
           "energy_income": 0,
           "revenue": 383089.59,
@@ -1684,8 +1682,8 @@
           "base_rent": 287325.44,
           "vacancy_waivers": 0,
           "reimbursements": 88133.31,
-          "recoveries": 74491.22,
-          "utility_reimb": 13642.09,
+          "recoveries": 88133.31,
+          "utility_reimb": 0,
           "other_income": 0,
           "energy_income": 0,
           "revenue": 375458.75,
@@ -1714,8 +1712,8 @@
           "base_rent": 218446.76,
           "vacancy_waivers": 0,
           "reimbursements": 66665.16,
-          "recoveries": 62134.08,
-          "utility_reimb": 4531.08,
+          "recoveries": 66665.16,
+          "utility_reimb": 0,
           "other_income": 0,
           "energy_income": 0,
           "revenue": 285111.92,
@@ -1744,8 +1742,8 @@
           "base_rent": 206636.04,
           "vacancy_waivers": 0,
           "reimbursements": 101202.57,
-          "recoveries": 75051.74,
-          "utility_reimb": 26150.83,
+          "recoveries": 101202.57,
+          "utility_reimb": 0,
           "other_income": 0,
           "energy_income": 0,
           "revenue": 307838.61,
@@ -1774,8 +1772,8 @@
           "base_rent": 296183.48,
           "vacancy_waivers": 0,
           "reimbursements": 90326.74,
-          "recoveries": 82375.09,
-          "utility_reimb": 7951.65,
+          "recoveries": 90326.74,
+          "utility_reimb": 0,
           "other_income": 0,
           "energy_income": 0,
           "revenue": 386510.22,
@@ -1804,8 +1802,8 @@
           "base_rent": 275514.72,
           "vacancy_waivers": 0,
           "reimbursements": 122670.72,
-          "recoveries": 101025.7,
-          "utility_reimb": 21645.02,
+          "recoveries": 122670.72,
+          "utility_reimb": 0,
           "other_income": 0,
           "energy_income": 0,
           "revenue": 398185.44,
@@ -2170,8 +2168,8 @@
           "base_rent": 2140235.17,
           "vacancy_waivers": 0,
           "reimbursements": 119553.75,
-          "recoveries": 82823.19,
-          "utility_reimb": 36730.56,
+          "recoveries": 119553.75,
+          "utility_reimb": 0,
           "other_income": 34001.64,
           "energy_income": 0,
           "revenue": 2293790.56,
@@ -2260,8 +2258,8 @@
           "base_rent": 2576127.86,
           "vacancy_waivers": -29686.62,
           "reimbursements": 133138.26,
-          "recoveries": 85807.98,
-          "utility_reimb": 47330.28,
+          "recoveries": 133138.26,
+          "utility_reimb": 0,
           "other_income": 36601.3,
           "energy_income": 0,
           "revenue": 2716180.8,
@@ -2320,8 +2318,8 @@
           "base_rent": 3322499.96,
           "vacancy_waivers": -46504.06,
           "reimbursements": 168315.96,
-          "recoveries": 144228.96,
-          "utility_reimb": 24087,
+          "recoveries": 168315.96,
+          "utility_reimb": 0,
           "other_income": 44687.96,
           "energy_income": 0,
           "revenue": 3488999.82,
@@ -2478,8 +2476,8 @@
           "base_rent": 56092.46,
           "vacancy_waivers": -13742.51,
           "reimbursements": 94547.48,
-          "recoveries": 57050.15,
-          "utility_reimb": 37497.33,
+          "recoveries": 94547.48,
+          "utility_reimb": 0,
           "other_income": 0,
           "energy_income": 0,
           "revenue": 136897.43,
@@ -2508,8 +2506,8 @@
           "base_rent": 318013.04,
           "vacancy_waivers": 0,
           "reimbursements": 94633.06,
-          "recoveries": 83491,
-          "utility_reimb": 11142.06,
+          "recoveries": 94633.06,
+          "utility_reimb": 0,
           "other_income": 7519.99,
           "energy_income": 0,
           "revenue": 420166.09,
@@ -2538,8 +2536,8 @@
           "base_rent": 230583.93,
           "vacancy_waivers": 0,
           "reimbursements": 68185.8,
-          "recoveries": 54380.92,
-          "utility_reimb": 13804.88,
+          "recoveries": 68185.8,
+          "utility_reimb": 0,
           "other_income": 0,
           "energy_income": 0,
           "revenue": 298769.73,
@@ -2568,8 +2566,8 @@
           "base_rent": 253416.97,
           "vacancy_waivers": 0,
           "reimbursements": 97025.25,
-          "recoveries": 83572.44,
-          "utility_reimb": 13452.81,
+          "recoveries": 97025.25,
+          "utility_reimb": 0,
           "other_income": 8119.97,
           "energy_income": 0,
           "revenue": 358562.19,
@@ -2598,8 +2596,8 @@
           "base_rent": 286676.39,
           "vacancy_waivers": -13742.51,
           "reimbursements": 162733.28,
-          "recoveries": 113373.08,
-          "utility_reimb": 49360.2,
+          "recoveries": 162733.28,
+          "utility_reimb": 0,
           "other_income": 0,
           "energy_income": 0,
           "revenue": 435667.16,
@@ -2628,8 +2626,8 @@
           "base_rent": 340846.08,
           "vacancy_waivers": 0,
           "reimbursements": 123472.51,
-          "recoveries": 116672.02,
-          "utility_reimb": 6800.49,
+          "recoveries": 123472.51,
+          "utility_reimb": 0,
           "other_income": 15639.96,
           "energy_income": 0,
           "revenue": 479958.55,
@@ -3047,6 +3045,551 @@
       "leased_sf": 93697,
       "occupancy": 0.8545
     },
+    "2203-2207 Northwood": {
+      "id": "2203-2207 Northwood",
+      "label": "2203-2207 Northwood Dr",
+      "source": "QuickBooks monthly P&L, transcribed from a screenshot (config/transcribed-monthly.csv); AppFolio statements cross-check",
+      "kind": "monthly",
+      "first_month": "2024-11",
+      "last_month": "2026-09",
+      "missing_months_since_2024": [],
+      "periods": {
+        "FY2024": {
+          "base_rent": 62121.18,
+          "vacancy_waivers": 0,
+          "reimbursements": 154191.25,
+          "recoveries": 154191.25,
+          "utility_reimb": 0,
+          "other_income": 13035.22,
+          "energy_income": 0,
+          "revenue": 229347.65,
+          "opex": 199792.74,
+          "noi": 29554.91,
+          "noi_margin": 0.13,
+          "opex_ratio": 0.87,
+          "mgmt_fee_pct": 0.1,
+          "recovery_ratio": 0.87,
+          "pool": 176293.13,
+          "capex": -2935.14,
+          "dist": 0,
+          "opex_by": {
+            "Real estate & property tax": 96302.88,
+            "Insurance": 26651.82,
+            "Management fees": 22413.71,
+            "Utilities": 11757.1,
+            "Grounds / snow / lot": 0,
+            "Repairs & maintenance": 41581.33,
+            "Turnover / make-ready": 0,
+            "Professional / admin": 1085.9
+          },
+          "n_months": 2
+        },
+        "FY2025": {
+          "base_rent": 381249.98,
+          "vacancy_waivers": 0,
+          "reimbursements": 138993.44,
+          "recoveries": 138993.44,
+          "utility_reimb": 0,
+          "other_income": 11308.2,
+          "energy_income": 0,
+          "revenue": 531551.62,
+          "opex": 203530.62,
+          "noi": 328021,
+          "noi_margin": 0.62,
+          "opex_ratio": 0.38,
+          "mgmt_fee_pct": 0.04,
+          "recovery_ratio": 0.83,
+          "pool": 167758.39,
+          "capex": 70644.29,
+          "dist": 0,
+          "opex_by": {
+            "Real estate & property tax": 83871.47,
+            "Insurance": 12680.37,
+            "Management fees": 23114.19,
+            "Utilities": 12830.68,
+            "Grounds / snow / lot": 12080.03,
+            "Repairs & maintenance": 46295.84,
+            "Turnover / make-ready": 0,
+            "Professional / admin": 12658.04
+          },
+          "n_months": 12
+        },
+        "YTD25": {
+          "base_rent": 293539.76,
+          "vacancy_waivers": 0,
+          "reimbursements": 106015.94,
+          "recoveries": 106015.94,
+          "utility_reimb": 0,
+          "other_income": 8567.33,
+          "energy_income": 0,
+          "revenue": 408123.03,
+          "opex": 140505.39,
+          "noi": 267617.64,
+          "noi_margin": 0.66,
+          "opex_ratio": 0.34,
+          "mgmt_fee_pct": 0.04,
+          "recovery_ratio": 0.93,
+          "pool": 113591.59,
+          "capex": 40260.85,
+          "dist": 0,
+          "opex_by": {
+            "Real estate & property tax": 62724.39,
+            "Insurance": 0,
+            "Management fees": 17015.59,
+            "Utilities": 9447.29,
+            "Grounds / snow / lot": 7897.45,
+            "Repairs & maintenance": 33522.46,
+            "Turnover / make-ready": 0,
+            "Professional / admin": 9898.21
+          },
+          "n_months": 9
+        },
+        "YTD26": {
+          "base_rent": 296046.59,
+          "vacancy_waivers": 0,
+          "reimbursements": 149603.69,
+          "recoveries": 149603.69,
+          "utility_reimb": 0,
+          "other_income": 12025.47,
+          "energy_income": 0,
+          "revenue": 457675.75,
+          "opex": 176333.65,
+          "noi": 281342.1,
+          "noi_margin": 0.61,
+          "opex_ratio": 0.39,
+          "mgmt_fee_pct": 0.05,
+          "recovery_ratio": 1.08,
+          "pool": 138530.73,
+          "capex": 64792.46,
+          "dist": 0,
+          "opex_by": {
+            "Real estate & property tax": 95424.99,
+            "Insurance": -30834.87,
+            "Management fees": 24435.42,
+            "Utilities": 14394.95,
+            "Grounds / snow / lot": 15356.96,
+            "Repairs & maintenance": 44188.7,
+            "Turnover / make-ready": 0,
+            "Professional / admin": 13367.5
+          },
+          "n_months": 9
+        },
+        "TTM25": {
+          "base_rent": 355660.94,
+          "vacancy_waivers": 0,
+          "reimbursements": 260207.19,
+          "recoveries": 260207.19,
+          "utility_reimb": 0,
+          "other_income": 21602.55,
+          "energy_income": 0,
+          "revenue": 637470.68,
+          "opex": 340298.13,
+          "noi": 297172.55,
+          "noi_margin": 0.47,
+          "opex_ratio": 0.53,
+          "mgmt_fee_pct": 0.06,
+          "recovery_ratio": 0.9,
+          "pool": 289884.72,
+          "capex": 37325.71,
+          "dist": 0,
+          "opex_by": {
+            "Real estate & property tax": 159027.27,
+            "Insurance": 26651.82,
+            "Management fees": 39429.3,
+            "Utilities": 21204.39,
+            "Grounds / snow / lot": 7897.45,
+            "Repairs & maintenance": 75103.79,
+            "Turnover / make-ready": 0,
+            "Professional / admin": 10984.11
+          },
+          "n_months": 11
+        },
+        "TTM26": {
+          "base_rent": 383756.81,
+          "vacancy_waivers": 0,
+          "reimbursements": 182581.19,
+          "recoveries": 182581.19,
+          "utility_reimb": 0,
+          "other_income": 14766.34,
+          "energy_income": 0,
+          "revenue": 581104.34,
+          "opex": 239358.88,
+          "noi": 341745.46,
+          "noi_margin": 0.59,
+          "opex_ratio": 0.41,
+          "mgmt_fee_pct": 0.05,
+          "recovery_ratio": 0.95,
+          "pool": 192697.53,
+          "capex": 95175.9,
+          "dist": 0,
+          "opex_by": {
+            "Real estate & property tax": 116572.07,
+            "Insurance": -18154.5,
+            "Management fees": 30534.02,
+            "Utilities": 17778.34,
+            "Grounds / snow / lot": 19539.54,
+            "Repairs & maintenance": 56962.08,
+            "Turnover / make-ready": 0,
+            "Professional / admin": 16127.33
+          },
+          "n_months": 12
+        }
+      },
+      "yoy": {
+        "FY2025_vs_FY2024": null,
+        "TTM26_vs_TTM25": null,
+        "YTD26_vs_YTD25": {
+          "base_rent": 0.01,
+          "reimbursements": 0.41,
+          "revenue": 0.12,
+          "opex": 0.25,
+          "noi": 0.05,
+          "capex": 0.61,
+          "opex_by": {
+            "Real estate & property tax": 0.52,
+            "Insurance": null,
+            "Management fees": 0.44,
+            "Utilities": 0.52,
+            "Grounds / snow / lot": 0.94,
+            "Repairs & maintenance": 0.32,
+            "Turnover / make-ready": null,
+            "Professional / admin": 0.35
+          },
+          "opex_by_delta": {
+            "Real estate & property tax": 32700.6,
+            "Insurance": -30834.87,
+            "Management fees": 7419.83,
+            "Utilities": 4947.66,
+            "Grounds / snow / lot": 7459.51,
+            "Repairs & maintenance": 10666.24,
+            "Turnover / make-ready": 0,
+            "Professional / admin": 3469.29
+          },
+          "delta": {
+            "base_rent": 2506.83,
+            "reimbursements": 43587.75,
+            "revenue": 49552.72,
+            "opex": 35828.26,
+            "noi": 13724.46
+          }
+        }
+      },
+      "base_rent_runrate_q3": {
+        "q3_2024": null,
+        "q3_2025": 372250,
+        "q3_2026": 440690.52,
+        "yoy_2025": null,
+        "yoy_2026": 0.18
+      },
+      "sf": 53700,
+      "leased_sf": 49700,
+      "occupancy": 0.9325
+    },
+    "1851 South Club Solar": {
+      "id": "1851 South Club Solar",
+      "label": "1851 South Club Solar",
+      "source": "QuickBooks monthly P&L, transcribed from screenshots (config/transcribed-monthly.csv); annual P&Ls cross-check",
+      "kind": "monthly",
+      "first_month": "2024-01",
+      "last_month": "2026-09",
+      "missing_months_since_2024": [],
+      "periods": {
+        "FY2024": {
+          "base_rent": 0,
+          "vacancy_waivers": 0,
+          "reimbursements": 0,
+          "recoveries": 0,
+          "utility_reimb": 0,
+          "other_income": 0,
+          "energy_income": 167289.12,
+          "revenue": 167289.12,
+          "opex": 66651.39,
+          "noi": 100637.73,
+          "noi_margin": 0.6,
+          "opex_ratio": 0.4,
+          "mgmt_fee_pct": 0,
+          "recovery_ratio": 0,
+          "pool": 64314.08,
+          "capex": 0,
+          "dist": 0,
+          "opex_by": {
+            "Real estate & property tax": 31418.2,
+            "Insurance": 7861.94,
+            "Management fees": 0,
+            "Utilities": 0,
+            "Grounds / snow / lot": 0,
+            "Repairs & maintenance": 25033.94,
+            "Turnover / make-ready": 0,
+            "Professional / admin": 2337.31
+          },
+          "n_months": 12
+        },
+        "FY2025": {
+          "base_rent": 0,
+          "vacancy_waivers": 0,
+          "reimbursements": 0,
+          "recoveries": 0,
+          "utility_reimb": 0,
+          "other_income": 0,
+          "energy_income": 215895.09,
+          "revenue": 215895.09,
+          "opex": 70520.95,
+          "noi": 145374.14,
+          "noi_margin": 0.67,
+          "opex_ratio": 0.33,
+          "mgmt_fee_pct": 0,
+          "recovery_ratio": 0,
+          "pool": 68057.6,
+          "capex": 0,
+          "dist": 0,
+          "opex_by": {
+            "Real estate & property tax": 32600.16,
+            "Insurance": 7965.73,
+            "Management fees": 0,
+            "Utilities": 0,
+            "Grounds / snow / lot": 0,
+            "Repairs & maintenance": 27491.71,
+            "Turnover / make-ready": 0,
+            "Professional / admin": 2463.35
+          },
+          "n_months": 12
+        },
+        "YTD25": {
+          "base_rent": 0,
+          "vacancy_waivers": 0,
+          "reimbursements": 0,
+          "recoveries": 0,
+          "utility_reimb": 0,
+          "other_income": 0,
+          "energy_income": 135872.55,
+          "revenue": 135872.55,
+          "opex": 61434.15,
+          "noi": 74438.4,
+          "noi_margin": 0.55,
+          "opex_ratio": 0.45,
+          "mgmt_fee_pct": 0,
+          "recovery_ratio": 0,
+          "pool": 59507.87,
+          "capex": 0,
+          "dist": 0,
+          "opex_by": {
+            "Real estate & property tax": 32600.16,
+            "Insurance": 3717.44,
+            "Management fees": 0,
+            "Utilities": 0,
+            "Grounds / snow / lot": 0,
+            "Repairs & maintenance": 23190.27,
+            "Turnover / make-ready": 0,
+            "Professional / admin": 1926.28
+          },
+          "n_months": 9
+        },
+        "YTD26": {
+          "base_rent": 0,
+          "vacancy_waivers": 0,
+          "reimbursements": 0,
+          "recoveries": 0,
+          "utility_reimb": 0,
+          "other_income": 0,
+          "energy_income": 135855.27,
+          "revenue": 135855.27,
+          "opex": 65125.43,
+          "noi": 70729.84,
+          "noi_margin": 0.52,
+          "opex_ratio": 0.48,
+          "mgmt_fee_pct": 0,
+          "recovery_ratio": 0,
+          "pool": 65125.43,
+          "capex": 0,
+          "dist": 0,
+          "opex_by": {
+            "Real estate & property tax": 33397.94,
+            "Insurance": 7341.3,
+            "Management fees": 0,
+            "Utilities": 0,
+            "Grounds / snow / lot": 0,
+            "Repairs & maintenance": 24386.19,
+            "Turnover / make-ready": 0,
+            "Professional / admin": 0
+          },
+          "n_months": 9
+        },
+        "TTM25": {
+          "base_rent": 0,
+          "vacancy_waivers": 0,
+          "reimbursements": 0,
+          "recoveries": 0,
+          "utility_reimb": 0,
+          "other_income": 0,
+          "energy_income": 217591.91,
+          "revenue": 217591.91,
+          "opex": 62104.44,
+          "noi": 155487.47,
+          "noi_margin": 0.71,
+          "opex_ratio": 0.29,
+          "mgmt_fee_pct": 0,
+          "recovery_ratio": 0,
+          "pool": 59507.87,
+          "capex": 0,
+          "dist": 0,
+          "opex_by": {
+            "Real estate & property tax": 32600.16,
+            "Insurance": 3717.44,
+            "Management fees": 0,
+            "Utilities": 0,
+            "Grounds / snow / lot": 0,
+            "Repairs & maintenance": 23190.27,
+            "Turnover / make-ready": 0,
+            "Professional / admin": 2596.57
+          },
+          "n_months": 12
+        },
+        "TTM26": {
+          "base_rent": 0,
+          "vacancy_waivers": 0,
+          "reimbursements": 0,
+          "recoveries": 0,
+          "utility_reimb": 0,
+          "other_income": 0,
+          "energy_income": 215877.81,
+          "revenue": 215877.81,
+          "opex": 74212.23,
+          "noi": 141665.58,
+          "noi_margin": 0.66,
+          "opex_ratio": 0.34,
+          "mgmt_fee_pct": 0,
+          "recovery_ratio": 0,
+          "pool": 73675.16,
+          "capex": 0,
+          "dist": 0,
+          "opex_by": {
+            "Real estate & property tax": 33397.94,
+            "Insurance": 11589.59,
+            "Management fees": 0,
+            "Utilities": 0,
+            "Grounds / snow / lot": 0,
+            "Repairs & maintenance": 28687.63,
+            "Turnover / make-ready": 0,
+            "Professional / admin": 537.07
+          },
+          "n_months": 12
+        }
+      },
+      "yoy": {
+        "FY2025_vs_FY2024": {
+          "base_rent": null,
+          "reimbursements": null,
+          "revenue": 0.29,
+          "opex": 0.06,
+          "noi": 0.44,
+          "capex": null,
+          "opex_by": {
+            "Real estate & property tax": 0.04,
+            "Insurance": 0.01,
+            "Management fees": null,
+            "Utilities": null,
+            "Grounds / snow / lot": null,
+            "Repairs & maintenance": 0.1,
+            "Turnover / make-ready": null,
+            "Professional / admin": 0.05
+          },
+          "opex_by_delta": {
+            "Real estate & property tax": 1181.96,
+            "Insurance": 103.79,
+            "Management fees": 0,
+            "Utilities": 0,
+            "Grounds / snow / lot": 0,
+            "Repairs & maintenance": 2457.77,
+            "Turnover / make-ready": 0,
+            "Professional / admin": 126.04
+          },
+          "delta": {
+            "base_rent": 0,
+            "reimbursements": 0,
+            "revenue": 48605.97,
+            "opex": 3869.56,
+            "noi": 44736.41
+          }
+        },
+        "TTM26_vs_TTM25": {
+          "base_rent": null,
+          "reimbursements": null,
+          "revenue": -0.01,
+          "opex": 0.19,
+          "noi": -0.09,
+          "capex": null,
+          "opex_by": {
+            "Real estate & property tax": 0.02,
+            "Insurance": 2.12,
+            "Management fees": null,
+            "Utilities": null,
+            "Grounds / snow / lot": null,
+            "Repairs & maintenance": 0.24,
+            "Turnover / make-ready": null,
+            "Professional / admin": -0.79
+          },
+          "opex_by_delta": {
+            "Real estate & property tax": 797.78,
+            "Insurance": 7872.15,
+            "Management fees": 0,
+            "Utilities": 0,
+            "Grounds / snow / lot": 0,
+            "Repairs & maintenance": 5497.36,
+            "Turnover / make-ready": 0,
+            "Professional / admin": -2059.5
+          },
+          "delta": {
+            "base_rent": 0,
+            "reimbursements": 0,
+            "revenue": -1714.1,
+            "opex": 12107.79,
+            "noi": -13821.89
+          }
+        },
+        "YTD26_vs_YTD25": {
+          "base_rent": null,
+          "reimbursements": null,
+          "revenue": 0,
+          "opex": 0.06,
+          "noi": -0.05,
+          "capex": null,
+          "opex_by": {
+            "Real estate & property tax": 0.02,
+            "Insurance": 0.97,
+            "Management fees": null,
+            "Utilities": null,
+            "Grounds / snow / lot": null,
+            "Repairs & maintenance": 0.05,
+            "Turnover / make-ready": null,
+            "Professional / admin": -1
+          },
+          "opex_by_delta": {
+            "Real estate & property tax": 797.78,
+            "Insurance": 3623.86,
+            "Management fees": 0,
+            "Utilities": 0,
+            "Grounds / snow / lot": 0,
+            "Repairs & maintenance": 1195.92,
+            "Turnover / make-ready": 0,
+            "Professional / admin": -1926.28
+          },
+          "delta": {
+            "base_rent": 0,
+            "reimbursements": 0,
+            "revenue": -17.28,
+            "opex": 3691.28,
+            "noi": -3708.56
+          }
+        }
+      },
+      "base_rent_runrate_q3": {
+        "q3_2024": 0,
+        "q3_2025": 0,
+        "q3_2026": 0,
+        "yoy_2025": null,
+        "yoy_2026": null
+      }
+    },
     "55 New Plant (EGFLLC)": {
       "id": "55 New Plant (EGFLLC)",
       "label": "55 New Plant Ct (EGFLLC)",
@@ -3174,131 +3717,6 @@
       "sf": 34534,
       "leased_sf": 34534,
       "occupancy": 1
-    },
-    "1851 South Club Solar": {
-      "id": "1851 South Club Solar",
-      "label": "1851 South Club Solar",
-      "source": "Entity-level annual P&L (QuickBooks); no monthly detail in folder",
-      "kind": "annual",
-      "periods": {
-        "FY2024": {
-          "base_rent": 0,
-          "vacancy_waivers": 0,
-          "reimbursements": 0,
-          "recoveries": 0,
-          "utility_reimb": 0,
-          "other_income": 0,
-          "energy_income": 7377.32,
-          "revenue": 7377.32,
-          "opex": 3556.04,
-          "noi": 3821.28,
-          "noi_margin": 0.52,
-          "opex_ratio": 0.48,
-          "mgmt_fee_pct": 0,
-          "recovery_ratio": 0,
-          "pool": 3416.98,
-          "capex": 0,
-          "dist": 0,
-          "opex_by": {
-            "Real estate & property tax": 1634.51,
-            "Insurance": 426.97,
-            "Management fees": 0,
-            "Utilities": 0,
-            "Grounds / snow / lot": 0,
-            "Repairs & maintenance": 1355.5,
-            "Turnover / make-ready": 0,
-            "Professional / admin": 139.06
-          },
-          "n_months": 12
-        },
-        "FY2025": {
-          "base_rent": 0,
-          "vacancy_waivers": 0,
-          "reimbursements": 0,
-          "recoveries": 0,
-          "utility_reimb": 0,
-          "other_income": 0,
-          "energy_income": 7805.2,
-          "revenue": 7805.2,
-          "opex": 5052.39,
-          "noi": 2752.81,
-          "noi_margin": 0.35,
-          "opex_ratio": 0.65,
-          "mgmt_fee_pct": 0,
-          "recovery_ratio": 0,
-          "pool": 4870.72,
-          "capex": 0,
-          "dist": 0,
-          "opex_by": {
-            "Real estate & property tax": 2441.84,
-            "Insurance": 581.31,
-            "Management fees": 0,
-            "Utilities": 0,
-            "Grounds / snow / lot": 0,
-            "Repairs & maintenance": 1847.57,
-            "Turnover / make-ready": 0,
-            "Professional / admin": 181.67
-          },
-          "n_months": 12
-        },
-        "YTD26_partial_thru_2026-06-12": {
-          "base_rent": 0,
-          "vacancy_waivers": 0,
-          "reimbursements": 0,
-          "recoveries": 0,
-          "utility_reimb": 0,
-          "other_income": 0,
-          "energy_income": 3425.65,
-          "revenue": 3425.65,
-          "opex": 1692.74,
-          "noi": 1732.91,
-          "noi_margin": 0.51,
-          "opex_ratio": 0.49,
-          "mgmt_fee_pct": 0,
-          "recovery_ratio": 0,
-          "pool": 1692.74,
-          "capex": 0,
-          "dist": 0,
-          "opex_by": {
-            "Real estate & property tax": 808.67,
-            "Insurance": 228.64,
-            "Management fees": 0,
-            "Utilities": 0,
-            "Grounds / snow / lot": 0,
-            "Repairs & maintenance": 655.43,
-            "Turnover / make-ready": 0,
-            "Professional / admin": 0
-          },
-          "n_months": 5.4
-        }
-      },
-      "yoy": {
-        "FY2025_vs_FY2024": {
-          "base_rent": null,
-          "energy_income": 0.06,
-          "revenue": 0.06,
-          "opex": 0.42,
-          "noi": -0.28,
-          "delta": {
-            "revenue": 427.88,
-            "opex": 1496.35,
-            "noi": -1068.47
-          }
-        }
-      },
-      "nonop": {
-        "interest_income_2026ytd": 0,
-        "interest_expense": {
-          "2024": 0,
-          "2025": 0,
-          "2026": 0
-        },
-        "entity_income_tax": {
-          "2024": 5198.21,
-          "2025": 3299.08,
-          "2026": 1060.41
-        }
-      }
     }
   },
   "monthly": {
@@ -8559,6 +8977,1130 @@
           "Professional / admin": 7568.17
         }
       }
+    },
+    "2203-2207 Northwood": {
+      "2024-11": {
+        "base_rent": 31060.59,
+        "reimbursements": 84400.37,
+        "other_income": 6486.53,
+        "vacancy_waivers": 0,
+        "revenue": 121947.49,
+        "opex": 168062.56,
+        "noi": -46115.07,
+        "capex": 33826.88,
+        "opex_by": {
+          "Real estate & property tax": 96302.88,
+          "Insurance": 26651.82,
+          "Management fees": 10121.35,
+          "Utilities": 5672.79,
+          "Grounds / snow / lot": 0,
+          "Repairs & maintenance": 23178.82,
+          "Turnover / make-ready": 0,
+          "Professional / admin": 6134.9
+        }
+      },
+      "2024-12": {
+        "base_rent": 31060.59,
+        "reimbursements": 69790.88,
+        "other_income": 6548.69,
+        "vacancy_waivers": 0,
+        "revenue": 107400.16,
+        "opex": 31730.18,
+        "noi": 75669.98,
+        "capex": -36762.02,
+        "opex_by": {
+          "Real estate & property tax": 0,
+          "Insurance": 0,
+          "Management fees": 12292.36,
+          "Utilities": 6084.31,
+          "Grounds / snow / lot": 0,
+          "Repairs & maintenance": 18402.51,
+          "Turnover / make-ready": 0,
+          "Professional / admin": -5049
+        }
+      },
+      "2025-01": {
+        "base_rent": 31060.59,
+        "reimbursements": 13972.89,
+        "other_income": 902.63,
+        "vacancy_waivers": 0,
+        "revenue": 45936.11,
+        "opex": 9002.13,
+        "noi": 36933.98,
+        "capex": 0,
+        "opex_by": {
+          "Real estate & property tax": 0,
+          "Insurance": 0,
+          "Management fees": 1660.8,
+          "Utilities": 1000.93,
+          "Grounds / snow / lot": 2067.62,
+          "Repairs & maintenance": 3107.22,
+          "Turnover / make-ready": 0,
+          "Professional / admin": 1165.56
+        }
+      },
+      "2025-02": {
+        "base_rent": 31060.59,
+        "reimbursements": 10175.85,
+        "other_income": 1001.32,
+        "vacancy_waivers": 0,
+        "revenue": 42237.76,
+        "opex": 9947.8,
+        "noi": 32289.96,
+        "capex": 0,
+        "opex_by": {
+          "Real estate & property tax": 0,
+          "Insurance": 0,
+          "Management fees": 2174.19,
+          "Utilities": 976.45,
+          "Grounds / snow / lot": 1563.26,
+          "Repairs & maintenance": 4007.92,
+          "Turnover / make-ready": 0,
+          "Professional / admin": 1225.98
+        }
+      },
+      "2025-03": {
+        "base_rent": 34589.02,
+        "reimbursements": 11701.79,
+        "other_income": 882.44,
+        "vacancy_waivers": 0,
+        "revenue": 47173.25,
+        "opex": 34443.75,
+        "noi": 12729.5,
+        "capex": 0,
+        "opex_by": {
+          "Real estate & property tax": 24011.06,
+          "Insurance": 0,
+          "Management fees": 1756.16,
+          "Utilities": 1095.04,
+          "Grounds / snow / lot": 2255.23,
+          "Repairs & maintenance": 4320.25,
+          "Turnover / make-ready": 0,
+          "Professional / admin": 1006.01
+        }
+      },
+      "2025-04": {
+        "base_rent": 34589.02,
+        "reimbursements": 13292.32,
+        "other_income": 838.88,
+        "vacancy_waivers": 0,
+        "revenue": 48720.22,
+        "opex": 7066.51,
+        "noi": 41653.71,
+        "capex": 0,
+        "opex_by": {
+          "Real estate & property tax": 0,
+          "Insurance": 0,
+          "Management fees": 1719.26,
+          "Utilities": 992.49,
+          "Grounds / snow / lot": 0,
+          "Repairs & maintenance": 3360.77,
+          "Turnover / make-ready": 0,
+          "Professional / admin": 993.99
+        }
+      },
+      "2025-05": {
+        "base_rent": 34589.02,
+        "reimbursements": 10127.07,
+        "other_income": 828.94,
+        "vacancy_waivers": 0,
+        "revenue": 45545.03,
+        "opex": 10140.98,
+        "noi": 35404.05,
+        "capex": 0,
+        "opex_by": {
+          "Real estate & property tax": 0,
+          "Insurance": 0,
+          "Management fees": 1780.92,
+          "Utilities": 1192.61,
+          "Grounds / snow / lot": 2173.77,
+          "Repairs & maintenance": 3875.77,
+          "Turnover / make-ready": 0,
+          "Professional / admin": 1117.91
+        }
+      },
+      "2025-06": {
+        "base_rent": 34589.02,
+        "reimbursements": 11463.02,
+        "other_income": 1092.6,
+        "vacancy_waivers": 0,
+        "revenue": 47144.64,
+        "opex": 6316.12,
+        "noi": 40828.52,
+        "capex": 0,
+        "opex_by": {
+          "Real estate & property tax": 0,
+          "Insurance": 0,
+          "Management fees": 2034.32,
+          "Utilities": 959.56,
+          "Grounds / snow / lot": -2005.82,
+          "Repairs & maintenance": 4115.89,
+          "Turnover / make-ready": 0,
+          "Professional / admin": 1212.17
+        }
+      },
+      "2025-07": {
+        "base_rent": 34589.02,
+        "reimbursements": 11139.72,
+        "other_income": 966.85,
+        "vacancy_waivers": 0,
+        "revenue": 46695.59,
+        "opex": 7353.41,
+        "noi": 39342.18,
+        "capex": 40260.85,
+        "opex_by": {
+          "Real estate & property tax": 0,
+          "Insurance": 0,
+          "Management fees": 1796.77,
+          "Utilities": 1005.04,
+          "Grounds / snow / lot": 0,
+          "Repairs & maintenance": 3368.47,
+          "Turnover / make-ready": 0,
+          "Professional / admin": 1183.13
+        }
+      },
+      "2025-08": {
+        "base_rent": 29236.74,
+        "reimbursements": 12537.73,
+        "other_income": 1095.68,
+        "vacancy_waivers": 0,
+        "revenue": 42870.15,
+        "opex": 28398.82,
+        "noi": 14471.33,
+        "capex": 0,
+        "opex_by": {
+          "Real estate & property tax": 18642.27,
+          "Insurance": 0,
+          "Management fees": 1832.15,
+          "Utilities": 1257.72,
+          "Grounds / snow / lot": 1843.39,
+          "Repairs & maintenance": 3849.63,
+          "Turnover / make-ready": 0,
+          "Professional / admin": 973.66
+        }
+      },
+      "2025-09": {
+        "base_rent": 29236.74,
+        "reimbursements": 11605.55,
+        "other_income": 957.99,
+        "vacancy_waivers": 0,
+        "revenue": 41800.28,
+        "opex": 27835.87,
+        "noi": 13964.41,
+        "capex": 0,
+        "opex_by": {
+          "Real estate & property tax": 20071.06,
+          "Insurance": 0,
+          "Management fees": 2261.02,
+          "Utilities": 967.45,
+          "Grounds / snow / lot": 0,
+          "Repairs & maintenance": 3516.54,
+          "Turnover / make-ready": 0,
+          "Professional / admin": 1019.8
+        }
+      },
+      "2025-10": {
+        "base_rent": 29236.74,
+        "reimbursements": 10888.31,
+        "other_income": 864.59,
+        "vacancy_waivers": 0,
+        "revenue": 40989.64,
+        "opex": 75.1,
+        "noi": 40914.54,
+        "capex": 30383.44,
+        "opex_by": {
+          "Real estate & property tax": 0,
+          "Insurance": -8094.62,
+          "Management fees": 2043.47,
+          "Utilities": 1109.65,
+          "Grounds / snow / lot": 0,
+          "Repairs & maintenance": 4093.52,
+          "Turnover / make-ready": 0,
+          "Professional / admin": 923.08
+        }
+      },
+      "2025-11": {
+        "base_rent": 29236.74,
+        "reimbursements": 12093.61,
+        "other_income": 787.69,
+        "vacancy_waivers": 0,
+        "revenue": 42118.04,
+        "opex": 22084.32,
+        "noi": 20033.72,
+        "capex": 0,
+        "opex_by": {
+          "Real estate & property tax": 0,
+          "Insurance": 11790.46,
+          "Management fees": 1888.74,
+          "Utilities": 1007.44,
+          "Grounds / snow / lot": 2080.07,
+          "Repairs & maintenance": 4387.83,
+          "Turnover / make-ready": 0,
+          "Professional / admin": 929.78
+        }
+      },
+      "2025-12": {
+        "base_rent": 29236.74,
+        "reimbursements": 9995.58,
+        "other_income": 1088.59,
+        "vacancy_waivers": 0,
+        "revenue": 40320.91,
+        "opex": 40865.81,
+        "noi": -544.9,
+        "capex": 0,
+        "opex_by": {
+          "Real estate & property tax": 21147.08,
+          "Insurance": 8984.53,
+          "Management fees": 2166.39,
+          "Utilities": 1266.3,
+          "Grounds / snow / lot": 2102.51,
+          "Repairs & maintenance": 4292.03,
+          "Turnover / make-ready": 0,
+          "Professional / admin": 906.97
+        }
+      },
+      "2026-01": {
+        "base_rent": 29236.74,
+        "reimbursements": 19715.78,
+        "other_income": 1446.41,
+        "vacancy_waivers": 0,
+        "revenue": 50398.93,
+        "opex": -17703.55,
+        "noi": 68102.48,
+        "capex": 0,
+        "opex_by": {
+          "Real estate & property tax": 0,
+          "Insurance": -30834.87,
+          "Management fees": 2990.91,
+          "Utilities": 1420.05,
+          "Grounds / snow / lot": 2449.84,
+          "Repairs & maintenance": 4716.32,
+          "Turnover / make-ready": 0,
+          "Professional / admin": 1554.2
+        }
+      },
+      "2026-02": {
+        "base_rent": 29236.74,
+        "reimbursements": 17943.04,
+        "other_income": 1492.98,
+        "vacancy_waivers": 0,
+        "revenue": 48672.76,
+        "opex": 13794.24,
+        "noi": 34878.52,
+        "capex": 0,
+        "opex_by": {
+          "Real estate & property tax": 0,
+          "Insurance": 0,
+          "Management fees": 2628,
+          "Utilities": 1476.29,
+          "Grounds / snow / lot": 2187.97,
+          "Repairs & maintenance": 5912.12,
+          "Turnover / make-ready": 0,
+          "Professional / admin": 1589.86
+        }
+      },
+      "2026-03": {
+        "base_rent": 31850.12,
+        "reimbursements": 16390.66,
+        "other_income": 1157.73,
+        "vacancy_waivers": 0,
+        "revenue": 49398.51,
+        "opex": 46811.4,
+        "noi": 2587.11,
+        "capex": 0,
+        "opex_by": {
+          "Real estate & property tax": 34205.99,
+          "Insurance": 0,
+          "Management fees": 2618.96,
+          "Utilities": 1871.69,
+          "Grounds / snow / lot": 2243.5,
+          "Repairs & maintenance": 4572.58,
+          "Turnover / make-ready": 0,
+          "Professional / admin": 1298.68
+        }
+      },
+      "2026-04": {
+        "base_rent": 31850.12,
+        "reimbursements": 14304.02,
+        "other_income": 1448.91,
+        "vacancy_waivers": 0,
+        "revenue": 47603.05,
+        "opex": 12920.37,
+        "noi": 34682.68,
+        "capex": 0,
+        "opex_by": {
+          "Real estate & property tax": 0,
+          "Insurance": 0,
+          "Management fees": 2505.12,
+          "Utilities": 1457.38,
+          "Grounds / snow / lot": 2415.68,
+          "Repairs & maintenance": 5222.1,
+          "Turnover / make-ready": 0,
+          "Professional / admin": 1320.09
+        }
+      },
+      "2026-05": {
+        "base_rent": 31850.12,
+        "reimbursements": 13520.59,
+        "other_income": 1521.99,
+        "vacancy_waivers": 0,
+        "revenue": 46892.7,
+        "opex": 12309.32,
+        "noi": 34583.38,
+        "capex": 33592.74,
+        "opex_by": {
+          "Real estate & property tax": 0,
+          "Insurance": 0,
+          "Management fees": 2791.21,
+          "Utilities": 1747.01,
+          "Grounds / snow / lot": 1839.09,
+          "Repairs & maintenance": 4371.95,
+          "Turnover / make-ready": 0,
+          "Professional / admin": 1560.06
+        }
+      },
+      "2026-06": {
+        "base_rent": 31850.12,
+        "reimbursements": 15776.78,
+        "other_income": 1532.15,
+        "vacancy_waivers": 0,
+        "revenue": 49159.05,
+        "opex": 10732.17,
+        "noi": 38426.88,
+        "capex": 0,
+        "opex_by": {
+          "Real estate & property tax": 0,
+          "Insurance": 0,
+          "Management fees": 2256.25,
+          "Utilities": 1756.51,
+          "Grounds / snow / lot": 0,
+          "Repairs & maintenance": 5172.54,
+          "Turnover / make-ready": 0,
+          "Professional / admin": 1546.87
+        }
+      },
+      "2026-07": {
+        "base_rent": 36724.21,
+        "reimbursements": 14333.99,
+        "other_income": 1087.61,
+        "vacancy_waivers": 0,
+        "revenue": 52145.81,
+        "opex": 12254.86,
+        "noi": 39890.95,
+        "capex": 0,
+        "opex_by": {
+          "Real estate & property tax": 0,
+          "Insurance": 0,
+          "Management fees": 2764.36,
+          "Utilities": 1289.66,
+          "Grounds / snow / lot": 2195.65,
+          "Repairs & maintenance": 4758.53,
+          "Turnover / make-ready": 0,
+          "Professional / admin": 1246.66
+        }
+      },
+      "2026-08": {
+        "base_rent": 36724.21,
+        "reimbursements": 19535.15,
+        "other_income": 1108.57,
+        "vacancy_waivers": 0,
+        "revenue": 57367.93,
+        "opex": 44570.84,
+        "noi": 12797.09,
+        "capex": 0,
+        "opex_by": {
+          "Real estate & property tax": 33540.02,
+          "Insurance": 0,
+          "Management fees": 2736.54,
+          "Utilities": 1663.01,
+          "Grounds / snow / lot": 0,
+          "Repairs & maintenance": 4951.01,
+          "Turnover / make-ready": 0,
+          "Professional / admin": 1680.26
+        }
+      },
+      "2026-09": {
+        "base_rent": 36724.21,
+        "reimbursements": 18083.68,
+        "other_income": 1229.12,
+        "vacancy_waivers": 0,
+        "revenue": 56037.01,
+        "opex": 40644,
+        "noi": 15393.01,
+        "capex": 31199.72,
+        "opex_by": {
+          "Real estate & property tax": 27678.98,
+          "Insurance": 0,
+          "Management fees": 3144.07,
+          "Utilities": 1713.35,
+          "Grounds / snow / lot": 2025.23,
+          "Repairs & maintenance": 4511.55,
+          "Turnover / make-ready": 0,
+          "Professional / admin": 1570.82
+        }
+      }
+    },
+    "1851 South Club Solar": {
+      "2024-01": {
+        "base_rent": 0,
+        "reimbursements": 0,
+        "other_income": 0,
+        "vacancy_waivers": 0,
+        "revenue": 27592.2,
+        "opex": 619.57,
+        "noi": 26972.63,
+        "capex": 0,
+        "opex_by": {
+          "Real estate & property tax": 0,
+          "Insurance": 0,
+          "Management fees": 0,
+          "Utilities": 0,
+          "Grounds / snow / lot": 0,
+          "Repairs & maintenance": 0,
+          "Turnover / make-ready": 0,
+          "Professional / admin": 619.57
+        }
+      },
+      "2024-02": {
+        "base_rent": 0,
+        "reimbursements": 0,
+        "other_income": 0,
+        "vacancy_waivers": 0,
+        "revenue": 27426.19,
+        "opex": 11692.62,
+        "noi": 15733.57,
+        "capex": 0,
+        "opex_by": {
+          "Real estate & property tax": 0,
+          "Insurance": 0,
+          "Management fees": 0,
+          "Utilities": 0,
+          "Grounds / snow / lot": 0,
+          "Repairs & maintenance": 11692.62,
+          "Turnover / make-ready": 0,
+          "Professional / admin": 0
+        }
+      },
+      "2024-03": {
+        "base_rent": 0,
+        "reimbursements": 0,
+        "other_income": 0,
+        "vacancy_waivers": 0,
+        "revenue": -26529.35,
+        "opex": 31418.2,
+        "noi": -57947.55,
+        "capex": 0,
+        "opex_by": {
+          "Real estate & property tax": 31418.2,
+          "Insurance": 0,
+          "Management fees": 0,
+          "Utilities": 0,
+          "Grounds / snow / lot": 0,
+          "Repairs & maintenance": 0,
+          "Turnover / make-ready": 0,
+          "Professional / admin": 0
+        }
+      },
+      "2024-04": {
+        "base_rent": 0,
+        "reimbursements": 0,
+        "other_income": 0,
+        "vacancy_waivers": 0,
+        "revenue": 28302.13,
+        "opex": 521.78,
+        "noi": 27780.35,
+        "capex": 0,
+        "opex_by": {
+          "Real estate & property tax": 0,
+          "Insurance": 0,
+          "Management fees": 0,
+          "Utilities": 0,
+          "Grounds / snow / lot": 0,
+          "Repairs & maintenance": 0,
+          "Turnover / make-ready": 0,
+          "Professional / admin": 521.78
+        }
+      },
+      "2024-05": {
+        "base_rent": 0,
+        "reimbursements": 0,
+        "other_income": 0,
+        "vacancy_waivers": 0,
+        "revenue": -26315.65,
+        "opex": 7861.94,
+        "noi": -34177.59,
+        "capex": 0,
+        "opex_by": {
+          "Real estate & property tax": 0,
+          "Insurance": 7861.94,
+          "Management fees": 0,
+          "Utilities": 0,
+          "Grounds / snow / lot": 0,
+          "Repairs & maintenance": 0,
+          "Turnover / make-ready": 0,
+          "Professional / admin": 0
+        }
+      },
+      "2024-06": {
+        "base_rent": 0,
+        "reimbursements": 0,
+        "other_income": 0,
+        "vacancy_waivers": 0,
+        "revenue": 27455.82,
+        "opex": 0,
+        "noi": 27455.82,
+        "capex": 0,
+        "opex_by": {
+          "Real estate & property tax": 0,
+          "Insurance": 0,
+          "Management fees": 0,
+          "Utilities": 0,
+          "Grounds / snow / lot": 0,
+          "Repairs & maintenance": 0,
+          "Turnover / make-ready": 0,
+          "Professional / admin": 0
+        }
+      },
+      "2024-07": {
+        "base_rent": 0,
+        "reimbursements": 0,
+        "other_income": 0,
+        "vacancy_waivers": 0,
+        "revenue": 27554.95,
+        "opex": 13866.99,
+        "noi": 13687.96,
+        "capex": 0,
+        "opex_by": {
+          "Real estate & property tax": 0,
+          "Insurance": 0,
+          "Management fees": 0,
+          "Utilities": 0,
+          "Grounds / snow / lot": 0,
+          "Repairs & maintenance": 13341.32,
+          "Turnover / make-ready": 0,
+          "Professional / admin": 525.67
+        }
+      },
+      "2024-08": {
+        "base_rent": 0,
+        "reimbursements": 0,
+        "other_income": 0,
+        "vacancy_waivers": 0,
+        "revenue": 26592,
+        "opex": 0,
+        "noi": 26592,
+        "capex": 0,
+        "opex_by": {
+          "Real estate & property tax": 0,
+          "Insurance": 0,
+          "Management fees": 0,
+          "Utilities": 0,
+          "Grounds / snow / lot": 0,
+          "Repairs & maintenance": 0,
+          "Turnover / make-ready": 0,
+          "Professional / admin": 0
+        }
+      },
+      "2024-09": {
+        "base_rent": 0,
+        "reimbursements": 0,
+        "other_income": 0,
+        "vacancy_waivers": 0,
+        "revenue": -26508.53,
+        "opex": 0,
+        "noi": -26508.53,
+        "capex": 0,
+        "opex_by": {
+          "Real estate & property tax": 0,
+          "Insurance": 0,
+          "Management fees": 0,
+          "Utilities": 0,
+          "Grounds / snow / lot": 0,
+          "Repairs & maintenance": 0,
+          "Turnover / make-ready": 0,
+          "Professional / admin": 0
+        }
+      },
+      "2024-10": {
+        "base_rent": 0,
+        "reimbursements": 0,
+        "other_income": 0,
+        "vacancy_waivers": 0,
+        "revenue": 27715,
+        "opex": 0,
+        "noi": 27715,
+        "capex": 0,
+        "opex_by": {
+          "Real estate & property tax": 0,
+          "Insurance": 0,
+          "Management fees": 0,
+          "Utilities": 0,
+          "Grounds / snow / lot": 0,
+          "Repairs & maintenance": 0,
+          "Turnover / make-ready": 0,
+          "Professional / admin": 0
+        }
+      },
+      "2024-11": {
+        "base_rent": 0,
+        "reimbursements": 0,
+        "other_income": 0,
+        "vacancy_waivers": 0,
+        "revenue": 27030.32,
+        "opex": 670.29,
+        "noi": 26360.03,
+        "capex": 0,
+        "opex_by": {
+          "Real estate & property tax": 0,
+          "Insurance": 0,
+          "Management fees": 0,
+          "Utilities": 0,
+          "Grounds / snow / lot": 0,
+          "Repairs & maintenance": 0,
+          "Turnover / make-ready": 0,
+          "Professional / admin": 670.29
+        }
+      },
+      "2024-12": {
+        "base_rent": 0,
+        "reimbursements": 0,
+        "other_income": 0,
+        "vacancy_waivers": 0,
+        "revenue": 26974.04,
+        "opex": 0,
+        "noi": 26974.04,
+        "capex": 0,
+        "opex_by": {
+          "Real estate & property tax": 0,
+          "Insurance": 0,
+          "Management fees": 0,
+          "Utilities": 0,
+          "Grounds / snow / lot": 0,
+          "Repairs & maintenance": 0,
+          "Turnover / make-ready": 0,
+          "Professional / admin": 0
+        }
+      },
+      "2025-01": {
+        "base_rent": 0,
+        "reimbursements": 0,
+        "other_income": 0,
+        "vacancy_waivers": 0,
+        "revenue": 28207.44,
+        "opex": 0,
+        "noi": 28207.44,
+        "capex": 0,
+        "opex_by": {
+          "Real estate & property tax": 0,
+          "Insurance": 0,
+          "Management fees": 0,
+          "Utilities": 0,
+          "Grounds / snow / lot": 0,
+          "Repairs & maintenance": 0,
+          "Turnover / make-ready": 0,
+          "Professional / admin": 0
+        }
+      },
+      "2025-02": {
+        "base_rent": 0,
+        "reimbursements": 0,
+        "other_income": 0,
+        "vacancy_waivers": 0,
+        "revenue": -27789.26,
+        "opex": 698.46,
+        "noi": -28487.72,
+        "capex": 0,
+        "opex_by": {
+          "Real estate & property tax": 0,
+          "Insurance": 0,
+          "Management fees": 0,
+          "Utilities": 0,
+          "Grounds / snow / lot": 0,
+          "Repairs & maintenance": 0,
+          "Turnover / make-ready": 0,
+          "Professional / admin": 698.46
+        }
+      },
+      "2025-03": {
+        "base_rent": 0,
+        "reimbursements": 0,
+        "other_income": 0,
+        "vacancy_waivers": 0,
+        "revenue": 27246.43,
+        "opex": 33120.16,
+        "noi": -5873.73,
+        "capex": 0,
+        "opex_by": {
+          "Real estate & property tax": 32600.16,
+          "Insurance": 0,
+          "Management fees": 0,
+          "Utilities": 0,
+          "Grounds / snow / lot": 0,
+          "Repairs & maintenance": 0,
+          "Turnover / make-ready": 0,
+          "Professional / admin": 520
+        }
+      },
+      "2025-04": {
+        "base_rent": 0,
+        "reimbursements": 0,
+        "other_income": 0,
+        "vacancy_waivers": 0,
+        "revenue": 28159.25,
+        "opex": 5156.25,
+        "noi": 23003,
+        "capex": 0,
+        "opex_by": {
+          "Real estate & property tax": 0,
+          "Insurance": 0,
+          "Management fees": 0,
+          "Utilities": 0,
+          "Grounds / snow / lot": 0,
+          "Repairs & maintenance": 5156.25,
+          "Turnover / make-ready": 0,
+          "Professional / admin": 0
+        }
+      },
+      "2025-05": {
+        "base_rent": 0,
+        "reimbursements": 0,
+        "other_income": 0,
+        "vacancy_waivers": 0,
+        "revenue": 26157.5,
+        "opex": 6041.78,
+        "noi": 20115.72,
+        "capex": 0,
+        "opex_by": {
+          "Real estate & property tax": 0,
+          "Insurance": 0,
+          "Management fees": 0,
+          "Utilities": 0,
+          "Grounds / snow / lot": 0,
+          "Repairs & maintenance": 6041.78,
+          "Turnover / make-ready": 0,
+          "Professional / admin": 0
+        }
+      },
+      "2025-06": {
+        "base_rent": 0,
+        "reimbursements": 0,
+        "other_income": 0,
+        "vacancy_waivers": 0,
+        "revenue": -27512.05,
+        "opex": 0,
+        "noi": -27512.05,
+        "capex": 0,
+        "opex_by": {
+          "Real estate & property tax": 0,
+          "Insurance": 0,
+          "Management fees": 0,
+          "Utilities": 0,
+          "Grounds / snow / lot": 0,
+          "Repairs & maintenance": 0,
+          "Turnover / make-ready": 0,
+          "Professional / admin": 0
+        }
+      },
+      "2025-07": {
+        "base_rent": 0,
+        "reimbursements": 0,
+        "other_income": 0,
+        "vacancy_waivers": 0,
+        "revenue": 26662.97,
+        "opex": 10353.35,
+        "noi": 16309.62,
+        "capex": 0,
+        "opex_by": {
+          "Real estate & property tax": 0,
+          "Insurance": 3717.44,
+          "Management fees": 0,
+          "Utilities": 0,
+          "Grounds / snow / lot": 0,
+          "Repairs & maintenance": 5928.09,
+          "Turnover / make-ready": 0,
+          "Professional / admin": 707.82
+        }
+      },
+      "2025-08": {
+        "base_rent": 0,
+        "reimbursements": 0,
+        "other_income": 0,
+        "vacancy_waivers": 0,
+        "revenue": 27823.69,
+        "opex": 0,
+        "noi": 27823.69,
+        "capex": 0,
+        "opex_by": {
+          "Real estate & property tax": 0,
+          "Insurance": 0,
+          "Management fees": 0,
+          "Utilities": 0,
+          "Grounds / snow / lot": 0,
+          "Repairs & maintenance": 0,
+          "Turnover / make-ready": 0,
+          "Professional / admin": 0
+        }
+      },
+      "2025-09": {
+        "base_rent": 0,
+        "reimbursements": 0,
+        "other_income": 0,
+        "vacancy_waivers": 0,
+        "revenue": 26916.58,
+        "opex": 6064.15,
+        "noi": 20852.43,
+        "capex": 0,
+        "opex_by": {
+          "Real estate & property tax": 0,
+          "Insurance": 0,
+          "Management fees": 0,
+          "Utilities": 0,
+          "Grounds / snow / lot": 0,
+          "Repairs & maintenance": 6064.15,
+          "Turnover / make-ready": 0,
+          "Professional / admin": 0
+        }
+      },
+      "2025-10": {
+        "base_rent": 0,
+        "reimbursements": 0,
+        "other_income": 0,
+        "vacancy_waivers": 0,
+        "revenue": 27203.27,
+        "opex": 8549.73,
+        "noi": 18653.54,
+        "capex": 0,
+        "opex_by": {
+          "Real estate & property tax": 0,
+          "Insurance": 4248.29,
+          "Management fees": 0,
+          "Utilities": 0,
+          "Grounds / snow / lot": 0,
+          "Repairs & maintenance": 4301.44,
+          "Turnover / make-ready": 0,
+          "Professional / admin": 0
+        }
+      },
+      "2025-11": {
+        "base_rent": 0,
+        "reimbursements": 0,
+        "other_income": 0,
+        "vacancy_waivers": 0,
+        "revenue": 26640.39,
+        "opex": 0,
+        "noi": 26640.39,
+        "capex": 0,
+        "opex_by": {
+          "Real estate & property tax": 0,
+          "Insurance": 0,
+          "Management fees": 0,
+          "Utilities": 0,
+          "Grounds / snow / lot": 0,
+          "Repairs & maintenance": 0,
+          "Turnover / make-ready": 0,
+          "Professional / admin": 0
+        }
+      },
+      "2025-12": {
+        "base_rent": 0,
+        "reimbursements": 0,
+        "other_income": 0,
+        "vacancy_waivers": 0,
+        "revenue": 26178.88,
+        "opex": 537.07,
+        "noi": 25641.81,
+        "capex": 0,
+        "opex_by": {
+          "Real estate & property tax": 0,
+          "Insurance": 0,
+          "Management fees": 0,
+          "Utilities": 0,
+          "Grounds / snow / lot": 0,
+          "Repairs & maintenance": 0,
+          "Turnover / make-ready": 0,
+          "Professional / admin": 537.07
+        }
+      },
+      "2026-01": {
+        "base_rent": 0,
+        "reimbursements": 0,
+        "other_income": 0,
+        "vacancy_waivers": 0,
+        "revenue": 28039.05,
+        "opex": 5040.77,
+        "noi": 22998.28,
+        "capex": 0,
+        "opex_by": {
+          "Real estate & property tax": 0,
+          "Insurance": 0,
+          "Management fees": 0,
+          "Utilities": 0,
+          "Grounds / snow / lot": 0,
+          "Repairs & maintenance": 5040.77,
+          "Turnover / make-ready": 0,
+          "Professional / admin": 0
+        }
+      },
+      "2026-02": {
+        "base_rent": 0,
+        "reimbursements": 0,
+        "other_income": 0,
+        "vacancy_waivers": 0,
+        "revenue": 27265.01,
+        "opex": 0,
+        "noi": 27265.01,
+        "capex": 0,
+        "opex_by": {
+          "Real estate & property tax": 0,
+          "Insurance": 0,
+          "Management fees": 0,
+          "Utilities": 0,
+          "Grounds / snow / lot": 0,
+          "Repairs & maintenance": 0,
+          "Turnover / make-ready": 0,
+          "Professional / admin": 0
+        }
+      },
+      "2026-03": {
+        "base_rent": 0,
+        "reimbursements": 0,
+        "other_income": 0,
+        "vacancy_waivers": 0,
+        "revenue": -27510.69,
+        "opex": 38079.31,
+        "noi": -65590,
+        "capex": 0,
+        "opex_by": {
+          "Real estate & property tax": 33397.94,
+          "Insurance": 0,
+          "Management fees": 0,
+          "Utilities": 0,
+          "Grounds / snow / lot": 0,
+          "Repairs & maintenance": 4681.37,
+          "Turnover / make-ready": 0,
+          "Professional / admin": 0
+        }
+      },
+      "2026-04": {
+        "base_rent": 0,
+        "reimbursements": 0,
+        "other_income": 0,
+        "vacancy_waivers": 0,
+        "revenue": 27275.09,
+        "opex": 12488.94,
+        "noi": 14786.15,
+        "capex": 0,
+        "opex_by": {
+          "Real estate & property tax": 0,
+          "Insurance": 7341.3,
+          "Management fees": 0,
+          "Utilities": 0,
+          "Grounds / snow / lot": 0,
+          "Repairs & maintenance": 5147.64,
+          "Turnover / make-ready": 0,
+          "Professional / admin": 0
+        }
+      },
+      "2026-05": {
+        "base_rent": 0,
+        "reimbursements": 0,
+        "other_income": 0,
+        "vacancy_waivers": 0,
+        "revenue": 27065.06,
+        "opex": 0,
+        "noi": 27065.06,
+        "capex": 0,
+        "opex_by": {
+          "Real estate & property tax": 0,
+          "Insurance": 0,
+          "Management fees": 0,
+          "Utilities": 0,
+          "Grounds / snow / lot": 0,
+          "Repairs & maintenance": 0,
+          "Turnover / make-ready": 0,
+          "Professional / admin": 0
+        }
+      },
+      "2026-06": {
+        "base_rent": 0,
+        "reimbursements": 0,
+        "other_income": 0,
+        "vacancy_waivers": 0,
+        "revenue": -28174.28,
+        "opex": 4369.41,
+        "noi": -32543.69,
+        "capex": 0,
+        "opex_by": {
+          "Real estate & property tax": 0,
+          "Insurance": 0,
+          "Management fees": 0,
+          "Utilities": 0,
+          "Grounds / snow / lot": 0,
+          "Repairs & maintenance": 4369.41,
+          "Turnover / make-ready": 0,
+          "Professional / admin": 0
+        }
+      },
+      "2026-07": {
+        "base_rent": 0,
+        "reimbursements": 0,
+        "other_income": 0,
+        "vacancy_waivers": 0,
+        "revenue": 26670.76,
+        "opex": 0,
+        "noi": 26670.76,
+        "capex": 0,
+        "opex_by": {
+          "Real estate & property tax": 0,
+          "Insurance": 0,
+          "Management fees": 0,
+          "Utilities": 0,
+          "Grounds / snow / lot": 0,
+          "Repairs & maintenance": 0,
+          "Turnover / make-ready": 0,
+          "Professional / admin": 0
+        }
+      },
+      "2026-08": {
+        "base_rent": 0,
+        "reimbursements": 0,
+        "other_income": 0,
+        "vacancy_waivers": 0,
+        "revenue": 28327.55,
+        "opex": 0,
+        "noi": 28327.55,
+        "capex": 0,
+        "opex_by": {
+          "Real estate & property tax": 0,
+          "Insurance": 0,
+          "Management fees": 0,
+          "Utilities": 0,
+          "Grounds / snow / lot": 0,
+          "Repairs & maintenance": 0,
+          "Turnover / make-ready": 0,
+          "Professional / admin": 0
+        }
+      },
+      "2026-09": {
+        "base_rent": 0,
+        "reimbursements": 0,
+        "other_income": 0,
+        "vacancy_waivers": 0,
+        "revenue": 26897.72,
+        "opex": 5147,
+        "noi": 21750.72,
+        "capex": 0,
+        "opex_by": {
+          "Real estate & property tax": 0,
+          "Insurance": 0,
+          "Management fees": 0,
+          "Utilities": 0,
+          "Grounds / snow / lot": 0,
+          "Repairs & maintenance": 5147,
+          "Turnover / make-ready": 0,
+          "Professional / admin": 0
+        }
+      }
     }
   },
   "account_movers": {
@@ -9623,20 +11165,150 @@
           "pct": 0.11
         }
       ]
+    },
+    "2203-2207 Northwood": {
+      "YTD26_vs_YTD25": [
+        {
+          "category": "Utilities",
+          "account": "Utilities (transcribed)",
+          "prior": 7929.96,
+          "current": 8376.13,
+          "delta": 446.17,
+          "pct": 0.06
+        },
+        {
+          "category": "Professional / admin",
+          "account": "Professional / admin (transcribed)",
+          "prior": 5196.02,
+          "current": 5068.72,
+          "delta": -127.3,
+          "pct": -0.02
+        },
+        {
+          "category": "Real estate & property tax",
+          "account": "Real estate & property tax (transcribed)",
+          "prior": 43638.64,
+          "current": 48256.13,
+          "delta": 4617.49,
+          "pct": 0.11
+        },
+        {
+          "category": "Insurance",
+          "account": "Insurance (transcribed)",
+          "prior": 0,
+          "current": -21758.39,
+          "delta": -21758.39,
+          "pct": null
+        }
+      ],
+      "FY2025_vs_FY2024": [
+        {
+          "category": "Real estate & property tax",
+          "account": "Real estate & property tax (transcribed)",
+          "prior": 9261.87,
+          "current": 55190.69,
+          "delta": 45928.82,
+          "pct": 4.96
+        },
+        {
+          "category": "Utilities",
+          "account": "Utilities (transcribed)",
+          "prior": 1857.39,
+          "current": 11509.18,
+          "delta": 9651.79,
+          "pct": 5.2
+        },
+        {
+          "category": "Repairs & maintenance",
+          "account": "Repairs & maintenance (transcribed)",
+          "prior": 3085.39,
+          "current": 16909.25,
+          "delta": 13823.86,
+          "pct": 4.48
+        },
+        {
+          "category": "Management fees",
+          "account": "Management fees (transcribed)",
+          "prior": 1861.27,
+          "current": 10771.93,
+          "delta": 8910.66,
+          "pct": 4.79
+        },
+        {
+          "category": "Grounds / snow / lot",
+          "account": "Grounds / snow / lot (transcribed)",
+          "prior": 0,
+          "current": 9911.21,
+          "delta": 9911.21,
+          "pct": null
+        },
+        {
+          "category": "Professional / admin",
+          "account": "Professional / admin (transcribed)",
+          "prior": 1042.68,
+          "current": 7171.16,
+          "delta": 6128.48,
+          "pct": 5.88
+        }
+      ]
+    },
+    "1851 South Club Solar": {
+      "YTD26_vs_YTD25": [
+        {
+          "category": "Professional / admin",
+          "account": "Professional / admin (transcribed)",
+          "prior": 1088.09,
+          "current": 0,
+          "delta": -1088.09,
+          "pct": -1
+        },
+        {
+          "category": "Repairs & maintenance",
+          "account": "Repairs & maintenance (transcribed)",
+          "prior": 14256.53,
+          "current": 13498.3,
+          "delta": -758.23,
+          "pct": -0.05
+        }
+      ],
+      "FY2025_vs_FY2024": [
+        {
+          "category": "Professional / admin",
+          "account": "Professional / admin (transcribed)",
+          "prior": 1521.75,
+          "current": 1500.59,
+          "delta": -21.16,
+          "pct": -0.01
+        },
+        {
+          "category": "Repairs & maintenance",
+          "account": "Repairs & maintenance (transcribed)",
+          "prior": 17767.83,
+          "current": 19772.31,
+          "delta": 2004.48,
+          "pct": 0.11
+        }
+      ]
     }
   },
   "data_quality": [
     "All statements are cash basis. Real estate tax, insurance and snow are lumpy by payment date, so year-over-year category moves in a single period can be timing. Prefer FY and TTM views for tax and insurance.",
     "The consolidated 2026 YTD P&Ls in the folder end around 2026-06-12 (three are labeled 12/31/26). The monthly PM exports run through 2026-09-30 and are the basis for all 2026 numbers here.",
-    "Monthly data reconciles to the annual P&Ls to the dollar for Rarig, Broadway, Info Lane, 3540 E 5th, Red Branch and FVC (FY2024, FY2025). Livingston FY2025 differs by $153,033 of opex (July 2025 export missing). 9620 FY2025 revenue now ties to the annual file ($3,821); the $727 gap (monthly $759) came from the single-month 2025-09 recap, whose expense lines were read as revenue, and was corrected on 2026-10-05. 9620 FY2025 opex ties except management fees, $2,418 above the annual file (monthly $5,110 against $221,046).",
+    "Monthly data reconciles to the annual P&Ls to the dollar for Rarig, Broadway, Info Lane, 3540 E 5th, Red Branch and FVC (FY2024, FY2025). Livingston FY2025 differs by $153,033 of opex (July 2025 export missing). 9620 FY2025 revenue differs by $3,821 between the monthly and annual file.",
     "FVC is an all-properties aggregate (Sepich portfolio). Property-level and unit-level results are not available from the files.",
     "Missing monthly exports: Westerville 2024-01 to 2024-08 and 2024-10; Livingston 2024-01 to 2025-05 and 2025-07; 9620 2024-01 to 2024-08 (pre-ownership).",
-    "55 New Plant (EGFLLC) and 1851 South Club Solar are entity-level annual QuickBooks statements with no monthly detail. Their 2026 figures end about 2026-06-12.",
-    "NOI here is normalized: revenue less recurring operating cost. Capital items, leasing commissions, tenant improvements, owner distributions, debt service, interest, depreciation and entity income tax are excluded. Security deposit receipts and prepaid rent are excluded from revenue, with one treatment for every statement layout: AppFolio unallocated prepays and the Yardi cash-flow Prepaid Rental Income line (Broadway, Red Branch) are both excluded (ruling 2026-10-06; until then the Yardi line was counted as contra-revenue). PM-reported NOI differs: for example FVC reported NOI nets $1,067 of owner distributions and $14,061 of replacements in FY2025.",
-    "2203-2207 Northwood is excluded as instructed. Its P&Ls are in the folder but were not used.",
-    "Square footage, lease expiration dates and tenant rolls are not in the P&L files. $/SF metrics need the Master Workbook or Notion tenant data. Only the six leases above provide SF.",
+    "55 New Plant (EGFLLC) is an entity-level annual QuickBooks statement with no monthly detail; its 2026 figures end about 2026-06-12. 1851 South Club Solar now has monthly QuickBooks data from Jan 2021 to Sep 2026 (supplied as screenshots and transcribed by hand): every row total, the net income total of $726.73, and FY2024 and FY2025 against the annual statements all tie. Two truncated cells were checked against QuickBooks transactions on 2026-10-05 and tie: Feb 2024 electricity income of $758.92 is a $2,418.12 Vendor 29 payout plus invoice #148 ($5,110.01) less $221,046.01 of journal entries, and repairs of $1,066.75 is check #874 to SYN019 Solar. The 'Electricity Income -- PS' account holds Vendor 30 invoices plus Vendor 29's annual excess-energy payouts, so year-over-year comparisons follow payout timing; the full-year 2025 ledger is not on file. Solar income is lumpy: SREC income posts quarterly, so use FY and TTM views.",
+    "NOI here is normalized: revenue less recurring operating cost. Capital items, leasing commissions, tenant improvements, owner distributions, debt service, interest, depreciation and entity income tax are excluded. Security deposit receipts and unallocated prepays are excluded from revenue. PM-reported NOI differs: for example FVC reported NOI nets $14,061 of owner distributions and $159,605 of replacements in FY2025.",
+    "9050 Red Branch Yardi update (30 Nov 2026): cash-basis Cash Flow Statements for 2021 to 2025 and Jan-Nov 2026, at 3% (ORA share 19%). Every year ties to Yardi NOI except 2026, where the $6,444 replacement-reserve deposit is moved below NOI. FY2024 and FY2025 tie to this dataset. Tax and insurance lines are Vendor 21 escrow deposits, not bills. HVAC/boiler, tenant improvements net of reimbursements, commissions, consultant, building improvements and major repairs are below NOI. 2026E adds an Oct-Nov average month of rent and the September escrow deposits, annualizes recurring lines, and keeps prior-year CAM recaptures, waivers, snow, roof and HVAC repairs at actual.",
+    "1900 N Broadway Yardi update (30 Nov 2026): cash-basis Cash Flow Statements for 2021 to 2025 and Jan-Nov 2026 tie to Yardi NOI every year and to this dataset for FY2024 and FY2025 to the cent. Yardi posts commissions and a consultant fee ($4,498 in 2024) and building improvements ($1,159 in 2022, $156,521 in 2025) below NOI, consistent with this page; bad debt (-$7,918, 2023) is netted in revenue; the 2023 tax line includes a $15,044 refund. 2026E annualizes recurring lines, keeps PY recaptures, waivers, insurance and snow at actual, and adds the December tax installment ($110,708, the September 2026 amount). Oct-Nov 2026 rent is the Jan-Nov export less the Jan-Sep months here.",
+    "FVC / Sepich Rent Manager update (30 Nov 2026): five all-properties P&Ls were supplied. FY2024 and FY2025 tie to this dataset to the cent (NOI $19,551.89 and $80,676.49). The file labeled 2023 covers December 2023 only and the 2022 file starts with the February 2022 monthly history, so neither is a full year; a full-year 2023 export is still needed. Oct-Nov 2026 is the Jan-Nov export less the Jan-Sep months here (other income nets to -$1,691, a small reclass). The architect fee is capital, consistent with Rarig. 2026E normalizes real estate tax to the FY2025 levy ($19,323) because 2026 tax was paid at the Firm 03 closing and may now be escrowed; owner distributions ($14,121) and the Mortgage Payment line ($19,315) are below NOI.",
+    "Rarig Rent Manager update (30 Nov 2026): the FY2025 P&L ties to this dataset to the cent (revenue $17,438.64, opex $34,241.88, capital $25,589.36). Jan-Nov 2025 is FY2025 less the December 2025 month; Oct-Nov 2026 is the Jan-Nov 2026 export less the Jan-Sep 2026 months already here, so the like-for-like comparison uses one source. Unallocated prepays (-$570), the $19,039 deposit refund and owner distributions ($47,036) are excluded from NOI; the architect fee ($1,590) is capital. Forward run-rate NOI (about $28,187) annualizes Oct-Nov rent, uses a $131,689 tax levy and annualizes other lines; it is an ESTIMATE, not a budget.",
+    "Northwood AppFolio update (30 Nov 2026): the PM cash-flow exports for FY2025 and Jan to Nov 2026 cover all three buildings (nbc-a 2207, nbc-b 2205, nbc-c 2203 Marvel Rd). Normalized FY2025 from AppFolio is revenue $2,209, opex $10,566 and NOI $185,044, against the QuickBooks series at $215,999, $224,419 and $98,024 (within 5.0%). AppFolio 2025 carried interest of $7,599 and an owner transfer of $587 inside expense; 2026 carries neither and owner draws rose to $1,024, so PM-reported NOI ($1,587 to 59,130) is not comparable and is not used. Security deposit forfeitures, leasing commissions and the HVAC replacement are outside NOI. Non-Rec Electric Service is classed as utilities. The AppFolio files have no monthly detail before November 2026, so the monthly series and TTM views still end in September; the AppFolio comparison is shown at the foot of the Properties tab, with 2026E annualizing recurring lines only (tax, insurance, snow and one-offs at actual).",
+    "2203-2207 Northwood is included from a monthly QuickBooks P&L (Nov 2024 to Sep 2026) supplied as a screenshot and transcribed by hand; every line total and every monthly subtotal ties to the screenshot. The property closed 2024-10-03: Nov-Dec 2024 contain closing entries (title insurance, transfer tax and recording fee reverse to zero; depreciation of $724 is excluded as non-cash). Oct 2024 is missing, so TTM25 is an 11-month period and no TTM comparison is shown. One account label ('Court Seq', $19,037 in Jan 2025) is unclear in the image and is classed Professional / admin. Interest expense of $137,786 is excluded from NOI (internal EGFLLC loan).",
+    "Square footage and occupancy come from the Master Excel Template (Property NOI and Master Tenant Rent Roll, 2026-10-02). FVC and the Sepich portfolio are the same asset group (109,657 SF), confirmed by Syn073 2026-10-05. Leased SF counts rent-roll rows classed Occupied (notice-given and expired space counted vacant). Per-SF figures use current total SF for every period.",
     "The Sepich all-properties HTML export (2015 to 2026-09-30) was not used. It is one cumulative period.",
-    "Owner distribution and contribution signs differ between PM report layouts. Treat the dist field as net owner cash out as reported, not as a control total."
+    "Owner distribution and contribution signs differ between PM report layouts. Treat the dist field as net owner cash out as reported, not as a control total.",
+    "Source-document check (retrieval run 2026-10-05): the live Master Workbook was not reachable and the latest copy found is dated April 27, 2026 (stale). No PM monthly exports were found in SharePoint or Outlook, so the 2026 figures for FVC and Livingston are not tied to a rent roll or tenant ledger. Items REV-01, REV-02 and REV-09 were rewritten from lease, ledger and email evidence; anything labeled ESTIMATE or CLAIM still needs the documents listed in its next step."
   ],
   "history": {
     "1100 Rarig": {
@@ -10411,8 +12083,8 @@
             "Base rent": 312249.89,
             "Recoveries (CAM/tax/ins)": 43022.51,
             "Utility reimbursements": 4461.78,
-            "Vacancy / waivers / bad debt": -14777.13,
-            "Other income": 0
+            "Other income": 0,
+            "Vacancy / waivers / bad debt": -14777.13
           },
           "noi": 235378.08,
           "n": 12,
@@ -17019,9 +18691,9 @@
           "rc": {
             "Base rent": 2140235.17,
             "Other income": 34001.64,
-            "Recoveries (CAM/tax/ins)": 82823.19,
-            "Vacancy / waivers / bad debt": 0,
-            "Utility reimbursements": 36730.56
+            "Recoveries (CAM/tax/ins)": 119553.75,
+            "Utility reimbursements": 0,
+            "Vacancy / waivers / bad debt": 0
           },
           "noi": 1878624.18,
           "n": 12,
@@ -19718,9 +21390,9 @@
             "lt": "rev",
             "c": "Utility reimbursements",
             "a": "Utility Income",
-            "p": 36731,
+            "p": 0,
             "n": 23892,
-            "d": -12839,
+            "d": 23892,
             "pct": null,
             "nat": "lumpy",
             "nm": 1,
@@ -21696,100 +23368,734 @@
         }
       ]
     },
+    "2203-2207 Northwood": {
+      "monthly": true,
+      "yr": {
+        "2024": {
+          "br": 62121.18,
+          "rev": 229347.65,
+          "opex": 199792.74,
+          "cats": {
+            "Insurance": 26651.82,
+            "Management fees": 22413.71,
+            "Professional / admin": 1085.9,
+            "Real estate & property tax": 96302.88,
+            "Repairs & maintenance": 41581.33,
+            "Utilities": 11757.1
+          },
+          "rc": {
+            "Base rent": 62121.18,
+            "Other income": 13035.22,
+            "Recoveries (CAM/tax/ins)": 154191.25
+          },
+          "noi": 29554.91,
+          "n": 2,
+          "partial": false
+        },
+        "2025": {
+          "br": 381249.98,
+          "rev": 531551.62,
+          "opex": 203530.62,
+          "cats": {
+            "Grounds / snow / lot": 12080.03,
+            "Management fees": 23114.19,
+            "Professional / admin": 12658.04,
+            "Repairs & maintenance": 46295.84,
+            "Utilities": 12830.68,
+            "Real estate & property tax": 83871.47,
+            "Insurance": 12680.37
+          },
+          "rc": {
+            "Base rent": 381249.98,
+            "Other income": 11308.2,
+            "Recoveries (CAM/tax/ins)": 138993.44
+          },
+          "noi": 328021,
+          "n": 12,
+          "partial": false
+        },
+        "2026": {
+          "br": 296046.59,
+          "rev": 457675.75,
+          "opex": 176333.65,
+          "cats": {
+            "Grounds / snow / lot": 15356.96,
+            "Insurance": -30834.87,
+            "Management fees": 24435.42,
+            "Professional / admin": 13367.5,
+            "Repairs & maintenance": 44188.7,
+            "Utilities": 14394.95,
+            "Real estate & property tax": 95424.99
+          },
+          "rc": {
+            "Base rent": 296046.59,
+            "Other income": 12025.47,
+            "Recoveries (CAM/tax/ins)": 149603.69
+          },
+          "noi": 281342.1,
+          "n": 9,
+          "partial": false
+        }
+      },
+      "ytd": {
+        "2024": {
+          "br": 0,
+          "rev": 0,
+          "opex": 0,
+          "cats": {},
+          "rc": {},
+          "noi": 0,
+          "n": 0
+        },
+        "2025": {
+          "br": 293539.76,
+          "rev": 408123.03,
+          "opex": 140505.39,
+          "cats": {
+            "Grounds / snow / lot": 7897.45,
+            "Management fees": 17015.59,
+            "Professional / admin": 9898.21,
+            "Repairs & maintenance": 33522.46,
+            "Utilities": 9447.29,
+            "Real estate & property tax": 62724.39
+          },
+          "rc": {
+            "Base rent": 293539.76,
+            "Other income": 8567.33,
+            "Recoveries (CAM/tax/ins)": 106015.94
+          },
+          "noi": 267617.64,
+          "n": 9
+        },
+        "2026": {
+          "br": 296046.59,
+          "rev": 457675.75,
+          "opex": 176333.65,
+          "cats": {
+            "Grounds / snow / lot": 15356.96,
+            "Insurance": -30834.87,
+            "Management fees": 24435.42,
+            "Professional / admin": 13367.5,
+            "Repairs & maintenance": 44188.7,
+            "Utilities": 14394.95,
+            "Real estate & property tax": 95424.99
+          },
+          "rc": {
+            "Base rent": 296046.59,
+            "Other income": 12025.47,
+            "Recoveries (CAM/tax/ins)": 149603.69
+          },
+          "noi": 281342.1,
+          "n": 9
+        }
+      },
+      "months": {
+        "g": [
+          "2024-11",
+          "2024-12",
+          "2025-01",
+          "2025-02",
+          "2025-03",
+          "2025-04",
+          "2025-05",
+          "2025-06",
+          "2025-07",
+          "2025-08",
+          "2025-09",
+          "2025-10",
+          "2025-11",
+          "2025-12",
+          "2026-01",
+          "2026-02",
+          "2026-03",
+          "2026-04",
+          "2026-05",
+          "2026-06",
+          "2026-07",
+          "2026-08",
+          "2026-09"
+        ],
+        "br": [
+          31060.59,
+          31060.59,
+          31060.59,
+          31060.59,
+          34589.02,
+          34589.02,
+          34589.02,
+          34589.02,
+          34589.02,
+          29236.74,
+          29236.74,
+          29236.74,
+          29236.74,
+          29236.74,
+          29236.74,
+          29236.74,
+          31850.12,
+          31850.12,
+          31850.12,
+          31850.12,
+          36724.21,
+          36724.21,
+          36724.21
+        ],
+        "rv": [
+          44459.69,
+          43668.34,
+          45289.07,
+          46123.33,
+          46703.93,
+          48474.42,
+          46987.2,
+          47232.15,
+          48879.03,
+          42576.36,
+          43043.02,
+          43914.7,
+          44254.15,
+          41821.78,
+          43168.98,
+          42503.68,
+          46344.65,
+          45120.6,
+          44551.35,
+          43694.26,
+          49952.47,
+          48329.79,
+          51042.61
+        ],
+        "ox": [
+          131844.4,
+          105081.77,
+          17246.84,
+          19681.85,
+          19982.1,
+          22087.67,
+          16661.63,
+          19077.08,
+          22175.4,
+          20482.32,
+          18452,
+          17009.53,
+          23390.02,
+          22560.66,
+          27400.62,
+          22773.64,
+          22754.44,
+          23041.04,
+          25252.91,
+          23172.47,
+          26563.85,
+          32579.87,
+          22663.62
+        ],
+        "tx": [
+          68999.06,
+          0,
+          0,
+          0,
+          20990.41,
+          0,
+          0,
+          0,
+          0,
+          21880.73,
+          17166.74,
+          0,
+          0,
+          18642.17,
+          0,
+          0,
+          31469.3,
+          0,
+          0,
+          0,
+          0,
+          28658.63,
+          33335.81
+        ]
+      },
+      "drv": {
+        "YTD26": [
+          {
+            "lt": "opex",
+            "c": "Utilities",
+            "a": "Utilities (transcribed)",
+            "p": 9447,
+            "n": 14395,
+            "d": 4948,
+            "pct": 0.524,
+            "nat": "recurring",
+            "nm": 9,
+            "top": "2026-03",
+            "conc": 0.16
+          },
+          {
+            "lt": "opex",
+            "c": "Professional / admin",
+            "a": "Professional / admin (transcribed)",
+            "p": 9898,
+            "n": 13368,
+            "d": 3470,
+            "pct": 0.351,
+            "nat": "recurring",
+            "nm": 9,
+            "top": "2026-08",
+            "conc": 0.31
+          },
+          {
+            "lt": "rev",
+            "c": "Recoveries (CAM/tax/ins)",
+            "a": "Recoveries (CAM/tax/ins) (transcribed)",
+            "p": 106016,
+            "n": 149604,
+            "d": 43588,
+            "pct": 0.411,
+            "nat": "recurring",
+            "nm": 9,
+            "top": "2026-04",
+            "conc": 0.31
+          },
+          {
+            "lt": "opex",
+            "c": "Real estate & property tax",
+            "a": "Real estate & property tax (transcribed)",
+            "p": 62724,
+            "n": 95425,
+            "d": 32701,
+            "pct": 0.521,
+            "nat": "lumpy",
+            "nm": 3,
+            "top": "2026-09",
+            "conc": 0.56
+          },
+          {
+            "lt": "opex",
+            "c": "Insurance",
+            "a": "Insurance (transcribed)",
+            "p": 0,
+            "n": -30835,
+            "d": -30835,
+            "pct": null,
+            "nat": "lumpy",
+            "nm": 1,
+            "top": "2026-01",
+            "conc": 1
+          },
+          {
+            "lt": "opex",
+            "c": "Grounds / snow / lot",
+            "a": "Grounds / snow / lot (transcribed)",
+            "p": 7897,
+            "n": 15357,
+            "d": 7460,
+            "pct": 0.945,
+            "nat": "recurring",
+            "nm": 7,
+            "top": "2026-02",
+            "conc": 0.43
+          },
+          {
+            "lt": "opex",
+            "c": "Repairs & maintenance",
+            "a": "Repairs & maintenance (transcribed)",
+            "p": 33522,
+            "n": 44189,
+            "d": 10667,
+            "pct": 0.318,
+            "nat": "recurring",
+            "nm": 9,
+            "top": "2026-09",
+            "conc": 0.72
+          },
+          {
+            "lt": "rev",
+            "c": "Base rent",
+            "a": "Base rent (transcribed)",
+            "p": 293540,
+            "n": 296047,
+            "d": 2507,
+            "pct": 0.009,
+            "nat": "recurring",
+            "nm": 9,
+            "top": "2026-06",
+            "conc": 0.13
+          }
+        ]
+      },
+      "ev": [
+        {
+          "m": "2025-03",
+          "a": 31060.59,
+          "b": 34589.02,
+          "pct": 0.1136
+        },
+        {
+          "m": "2025-08",
+          "a": 34589.02,
+          "b": 29236.74,
+          "pct": -0.1547
+        },
+        {
+          "m": "2026-03",
+          "a": 29236.74,
+          "b": 31850.12,
+          "pct": 0.0894
+        },
+        {
+          "m": "2026-07",
+          "a": 31850.12,
+          "b": 36724.21,
+          "pct": 0.153
+        }
+      ]
+    },
     "1851 South Club Solar": {
-      "monthly": false,
+      "monthly": true,
       "yr": {
         "2024": {
           "br": 0,
-          "rev": 7377.32,
-          "opex": 3556.04,
+          "rev": 167289.12,
+          "opex": 66651.39,
           "cats": {
-            "Insurance": 426.97,
-            "Professional / admin": 139.06,
-            "Real estate & property tax": 1634.51,
-            "Repairs & maintenance": 1355.5
+            "Professional / admin": 2337.31,
+            "Repairs & maintenance": 25033.94,
+            "Real estate & property tax": 31418.2,
+            "Insurance": 7861.94
           },
           "rc": {
-            "Solar / energy income": 7377.32
+            "Solar / energy income": 167289.12
           },
-          "noi": 3821.28,
-          "n": 1,
+          "noi": 100637.73,
+          "n": 12,
           "partial": false
         },
         "2025": {
           "br": 0,
-          "rev": 7805.2,
-          "opex": 5052.39,
+          "rev": 215895.09,
+          "opex": 70520.95,
           "cats": {
-            "Insurance": 581.31,
-            "Professional / admin": 181.67,
-            "Real estate & property tax": 2441.84,
-            "Repairs & maintenance": 1847.57
+            "Professional / admin": 2463.35,
+            "Real estate & property tax": 32600.16,
+            "Repairs & maintenance": 27491.71,
+            "Insurance": 7965.73
           },
           "rc": {
-            "Solar / energy income": 7805.2
+            "Solar / energy income": 215895.09
           },
-          "noi": 2752.81,
-          "n": 1,
+          "noi": 145374.14,
+          "n": 12,
           "partial": false
         },
         "2026": {
           "br": 0,
-          "rev": 646.43,
-          "opex": 279.08,
+          "rev": 135855.27,
+          "opex": 65125.43,
           "cats": {
-            "Insurance": 35.5,
-            "Professional / admin": 0,
-            "Real estate & property tax": 142.54,
-            "Repairs & maintenance": 101.04
+            "Repairs & maintenance": 24386.19,
+            "Real estate & property tax": 33397.94,
+            "Insurance": 7341.3
           },
           "rc": {
-            "Solar / energy income": 646.43
+            "Solar / energy income": 135855.27
           },
-          "noi": 367.35,
-          "n": 1,
-          "partial": true
+          "noi": 70729.84,
+          "n": 9,
+          "partial": false
         }
       },
-      "ytd": {},
-      "months": null,
+      "ytd": {
+        "2024": {
+          "br": 0,
+          "rev": 5502.02,
+          "opex": 2325.13,
+          "cats": {
+            "Professional / admin": 93.01,
+            "Repairs & maintenance": 846.75,
+            "Real estate & property tax": 1072.1,
+            "Insurance": 313.27
+          },
+          "rc": {
+            "Solar / energy income": 5502.02
+          },
+          "noi": 3176.89,
+          "n": 9
+        },
+        "2025": {
+          "br": 0,
+          "rev": 135872.55,
+          "opex": 61434.15,
+          "cats": {
+            "Professional / admin": 1926.28,
+            "Real estate & property tax": 32600.16,
+            "Repairs & maintenance": 23190.27,
+            "Insurance": 3717.44
+          },
+          "rc": {
+            "Solar / energy income": 135872.55
+          },
+          "noi": 74438.4,
+          "n": 9
+        },
+        "2026": {
+          "br": 0,
+          "rev": 135855.27,
+          "opex": 65125.43,
+          "cats": {
+            "Repairs & maintenance": 24386.19,
+            "Real estate & property tax": 33397.94,
+            "Insurance": 7341.3
+          },
+          "rc": {
+            "Solar / energy income": 135855.27
+          },
+          "noi": 70729.84,
+          "n": 9
+        }
+      },
+      "months": {
+        "g": [
+          "2024-01",
+          "2024-02",
+          "2024-03",
+          "2024-04",
+          "2024-05",
+          "2024-06",
+          "2024-07",
+          "2024-08",
+          "2024-09",
+          "2024-10",
+          "2024-11",
+          "2024-12",
+          "2025-01",
+          "2025-02",
+          "2025-03",
+          "2025-04",
+          "2025-05",
+          "2025-06",
+          "2025-07",
+          "2025-08",
+          "2025-09",
+          "2025-10",
+          "2025-11",
+          "2025-12",
+          "2026-01",
+          "2026-02",
+          "2026-03",
+          "2026-04",
+          "2026-05",
+          "2026-06",
+          "2026-07",
+          "2026-08",
+          "2026-09"
+        ],
+        "br": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "rv": [
+          26909.9,
+          27380.82,
+          -26451.35,
+          27073.79,
+          -27455.86,
+          26264.28,
+          26433.97,
+          27920.54,
+          -28047.45,
+          26478.24,
+          26582.44,
+          27484.3,
+          27169.22,
+          -26380,
+          26511.79,
+          26807.62,
+          27501.7,
+          -26710.73,
+          27654.08,
+          26485.58,
+          28163.84,
+          26970.92,
+          27725.93,
+          28048.43,
+          26392.79,
+          26830.44,
+          -26478.76,
+          26611.98,
+          28011.01,
+          -27577.93,
+          26469.77,
+          27862.64,
+          26394.67
+        ],
+        "ox": [
+          12461.8,
+          14580.35,
+          16230.62,
+          15742.73,
+          15671.22,
+          0,
+          13393.37,
+          0,
+          0,
+          0,
+          13521.43,
+          0,
+          0,
+          13818.72,
+          13843.47,
+          12130.27,
+          12005.48,
+          0,
+          12616.22,
+          0,
+          15666.5,
+          15975.12,
+          0,
+          13575.48,
+          25968.15,
+          0,
+          20122.17,
+          22139.24,
+          0,
+          19082.31,
+          0,
+          0,
+          21656.6
+        ],
+        "tx": [
+          0,
+          0,
+          28642.31,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          35802.15,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          29803.11,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
       "drv": {
         "2025": [
           {
             "lt": "rev",
             "c": "Solar / energy income",
-            "a": "Electricity Income -- PS",
-            "p": 5214,
-            "n": 4918,
-            "d": -296,
-            "pct": -0.057,
-            "nat": "annual",
-            "nm": 0,
-            "top": null,
-            "conc": 0
-          },
-          {
-            "lt": "rev",
-            "c": "Solar / energy income",
-            "a": "SREC Income",
-            "p": 3901,
-            "n": 3510,
-            "d": -391,
-            "pct": -0.1,
-            "nat": "annual",
-            "nm": 0,
-            "top": null,
-            "conc": 0
+            "a": "Solar / energy income (transcribed)",
+            "p": 167289,
+            "n": 215895,
+            "d": 48606,
+            "pct": 0.291,
+            "nat": "recurring",
+            "nm": 12,
+            "top": "2025-07",
+            "conc": 0.27
           },
           {
             "lt": "opex",
             "c": "Professional / admin",
-            "a": "Professional Fees",
-            "p": 2113,
-            "n": 2376,
-            "d": 263,
-            "pct": 0.124,
-            "nat": "annual",
+            "a": "Professional / admin (transcribed)",
+            "p": 2337,
+            "n": 2463,
+            "d": 126,
+            "pct": 0.054,
+            "nat": "lumpy",
+            "nm": 4,
+            "top": "2025-02",
+            "conc": 0.78
+          },
+          {
+            "lt": "opex",
+            "c": "Repairs & maintenance",
+            "a": "Repairs & maintenance (transcribed)",
+            "p": 25034,
+            "n": 27492,
+            "d": 2458,
+            "pct": 0.098,
+            "nat": "mixed",
+            "nm": 5,
+            "top": "2025-09",
+            "conc": 0.44
+          }
+        ],
+        "YTD26": [
+          {
+            "lt": "rev",
+            "c": "Solar / energy income",
+            "a": "Solar / energy income (transcribed)",
+            "p": 135873,
+            "n": 135855,
+            "d": -18,
+            "pct": 0,
+            "nat": "recurring",
+            "nm": 9,
+            "top": "2026-07",
+            "conc": 0.39
+          },
+          {
+            "lt": "opex",
+            "c": "Professional / admin",
+            "a": "Professional / admin (transcribed)",
+            "p": 1926,
+            "n": 0,
+            "d": -1926,
+            "pct": -1,
+            "nat": "lumpy",
             "nm": 0,
             "top": null,
             "conc": 0
@@ -21797,15 +24103,28 @@
           {
             "lt": "opex",
             "c": "Repairs & maintenance",
-            "a": "Repairs and Maintenance",
-            "p": 1356,
-            "n": 1848,
-            "d": 492,
-            "pct": 0.363,
-            "nat": "annual",
-            "nm": 0,
-            "top": null,
-            "conc": 0
+            "a": "Repairs & maintenance (transcribed)",
+            "p": 23190,
+            "n": 24386,
+            "d": 1196,
+            "pct": 0.052,
+            "nat": "mixed",
+            "nm": 5,
+            "top": "2026-01",
+            "conc": 0.34
+          },
+          {
+            "lt": "opex",
+            "c": "Insurance",
+            "a": "Insurance (transcribed)",
+            "p": 3717,
+            "n": 7341,
+            "d": 3624,
+            "pct": 0.975,
+            "nat": "lumpy",
+            "nm": 1,
+            "top": "2026-04",
+            "conc": 1
           }
         ]
       },
@@ -21988,7 +24307,19 @@
       "occ": 0.8545,
       "tenants": 38,
       "source": "Master Excel Template Company Wide -- Oxford.xlsx: Property NOI (SF) and Master Tenant Rent Roll as of 2026-10-02 (leased SF = Active tenants)",
-      "note": "Mapped to the Sepich portfolio (Banwick 24,000 + Morrison 31,200 + Zettler 47,056 + 4595 E 5th 4,140 + 4601 E 5th 3,261 = 109,657 SF; 41 tenants). Inferred by reconciliation: rent roll annualized rent $159,605 vs FVC TTM Sep-26 base rent $6,444 (+3%). Confirm. Leased SF = rent-roll rows classed \"Occupied\" (excludes vacant, notice-given and expired)."
+      "note": "Mapped to the Sepich portfolio (Banwick 24,000 + Morrison 31,200 + Zettler 47,056 + 4595 E 5th 4,140 + 4601 E 5th 3,261 = 109,657 SF; 41 tenants). Inferred by reconciliation: rent roll annualized rent $1,518 vs FVC TTM Sep-26 base rent $26,689 (+3%). Confirm. Leased SF = rent-roll rows classed \"Occupied\" (excludes vacant, notice-given and expired)."
+    },
+    "2203-2207 Northwood": {
+      "sf": 53700,
+      "leased_sf": 49700,
+      "occ": 0.9325,
+      "tenants": 29,
+      "source": "Master Excel Template Company Wide -- Oxford.xlsx: Property NOI (SF 53,700) and Master Tenant Rent Roll as of 2026-10-02 (rent roll lists \"2207 Northwood\")",
+      "note": "Rent roll SF excluding common area totals 53,300; Property NOI carries 53,700. Leased SF = rent-roll rows classed \"Occupied\"."
+    },
+    "1851 South Club Solar": {
+      "sf": null,
+      "note": "Solar entity: not applicable"
     },
     "55 New Plant (EGFLLC)": {
       "sf": 34534,
@@ -21997,23 +24328,629 @@
       "tenants": 1,
       "source": "Master Excel Template Company Wide -- Oxford.xlsx: Property NOI (SF) and Master Tenant Rent Roll as of 2026-10-02 (leased SF = Active tenants)",
       "note": "Leased SF = rent-roll rows classed \"Occupied\" (excludes vacant, notice-given and expired)."
-    },
-    "1851 South Club Solar": {
-      "sf": null,
-      "note": "Solar entity: not applicable"
     }
   },
   "insights": [
     {
-      "id": "REV-09",
+      "id": "NP-01",
       "severity": "High",
-      "type": "Revenue",
-      "property": "1851 South Club Solar",
+      "type": "Lease",
+      "property": "55 New Plant",
       "title": "Synthetic insight title 001.",
       "finding": "Synthetic finding 001.",
       "action": "Synthetic action 001. [confirm]",
       "annual_impact_usd": -65696,
-      "impact_basis": "FY25 vs FY24 energy income [ACTUAL YoY]",
+      "impact_basis": "2027 contract rent at risk from 2028 [LEASE]",
+      "tags": [
+        "expiry",
+        "renewal option"
+      ],
+      "evidence": {}
+    },
+    {
+      "id": "NP-02",
+      "severity": "Medium",
+      "type": "Expense",
+      "property": "55 New Plant",
+      "title": "Synthetic insight title 002.",
+      "finding": "Synthetic finding 002.",
+      "action": "Synthetic action 002.",
+      "annual_impact_usd": -8073,
+      "impact_basis": "2026 lease-based [FORECAST]",
+      "tags": [
+        "insurance",
+        "NNN leakage"
+      ],
+      "evidence": {}
+    },
+    {
+      "id": "NP-03",
+      "severity": "Low",
+      "type": "Capital",
+      "property": "55 New Plant",
+      "title": "Synthetic insight title 003.",
+      "finding": "Synthetic finding 003.",
+      "action": "Synthetic action 003.",
+      "annual_impact_usd": 0,
+      "impact_basis": "contingent",
+      "tags": [
+        "HVAC",
+        "capital"
+      ],
+      "evidence": {}
+    },
+    {
+      "id": "E5-01",
+      "severity": "Medium",
+      "type": "Expense",
+      "property": "3540 E 5th",
+      "title": "Synthetic insight title 004.",
+      "finding": "Synthetic finding 004.",
+      "action": "Synthetic action 004.",
+      "annual_impact_usd": 0,
+      "impact_basis": "not yet quantified",
+      "tags": [
+        "environmental",
+        "non-recoverable"
+      ],
+      "evidence": {}
+    },
+    {
+      "id": "E5-02",
+      "severity": "Low",
+      "type": "Lease",
+      "property": "3540 E 5th",
+      "title": "Synthetic insight title 005.",
+      "finding": "Synthetic finding 005.",
+      "action": "Synthetic action 005.",
+      "annual_impact_usd": 0,
+      "impact_basis": "2033 [LEASE]",
+      "tags": [
+        "renewal",
+        "market rent"
+      ],
+      "evidence": {}
+    },
+    {
+      "id": "FI-01",
+      "severity": "Medium",
+      "type": "Capital",
+      "property": "7658 Fishel",
+      "title": "Synthetic insight title 006.",
+      "finding": "Synthetic finding 006.",
+      "action": "Synthetic action 006.",
+      "annual_impact_usd": -3344,
+      "impact_basis": "$31,143.53/SF reserve 2026; HVAC and paving extra",
+      "tags": [
+        "capital",
+        "HVAC",
+        "paving"
+      ],
+      "evidence": {}
+    },
+    {
+      "id": "SU-01",
+      "severity": "Medium",
+      "type": "Tax",
+      "property": "401 Sunburst",
+      "title": "Synthetic insight title 007.",
+      "finding": "Synthetic finding 007.",
+      "action": "Synthetic action 007.",
+      "annual_impact_usd": 0,
+      "impact_basis": "contingent",
+      "tags": [
+        "tax",
+        "credit"
+      ],
+      "evidence": {}
+    },
+    {
+      "id": "SU-02",
+      "severity": "Low",
+      "type": "Revenue",
+      "property": "401 Sunburst",
+      "title": "Synthetic insight title 008.",
+      "finding": "Synthetic finding 008.",
+      "action": "Synthetic action 008. [confirm]",
+      "annual_impact_usd": 38817,
+      "impact_basis": "step from 4/1/2028 [LEASE]",
+      "tags": [
+        "rent step"
+      ],
+      "evidence": {}
+    },
+    {
+      "id": "LV-01",
+      "severity": "Medium",
+      "type": "Revenue",
+      "property": "3883 Livingston",
+      "title": "Synthetic insight title 009.",
+      "finding": "Synthetic finding 009.",
+      "action": "Synthetic action 009.",
+      "annual_impact_usd": -2462,
+      "impact_basis": "2027 lease-based vs TTM Sep-26 [FORECAST]",
+      "tags": [
+        "NNN conversion"
+      ],
+      "evidence": {}
+    },
+    {
+      "id": "WV-01",
+      "severity": "Medium",
+      "type": "Revenue",
+      "property": "3034 Westerville",
+      "title": "Synthetic insight title 010.",
+      "finding": "Synthetic finding 010.",
+      "action": "Synthetic action 010.",
+      "annual_impact_usd": 6418,
+      "impact_basis": "2% of both panels sold 12 months (1553 at its Oct-Nov 2025 rate) less the year-one $508.92 [SPECULATIVE]",
+      "tags": [
+        "billboard",
+        "other-income"
+      ],
+      "evidence": {}
+    },
+    {
+      "id": "WV-02",
+      "severity": "Medium",
+      "type": "Recovery",
+      "property": "3034 Westerville",
+      "title": "Synthetic insight title 011.",
+      "finding": "Synthetic finding 011.",
+      "action": "Synthetic action 011.",
+      "annual_impact_usd": 47779,
+      "impact_basis": "Management fee if recoverable [VERIFY lease reading]",
+      "tags": [
+        "nnn",
+        "reconciliation"
+      ],
+      "evidence": {}
+    },
+    {
+      "id": "WV-03",
+      "severity": "Medium",
+      "type": "Revenue",
+      "property": "3034 Westerville",
+      "title": "Synthetic insight title 012.",
+      "finding": "Synthetic finding 012.",
+      "action": "Synthetic action 012.",
+      "annual_impact_usd": null,
+      "impact_basis": null,
+      "tags": [
+        "lease",
+        "rollover",
+        "credit"
+      ],
+      "evidence": {}
+    },
+    {
+      "id": "ST-01",
+      "severity": "Medium",
+      "type": "Revenue",
+      "property": "9620 State 350",
+      "title": "Synthetic insight title 013.",
+      "finding": "Synthetic finding 013.",
+      "action": "Synthetic action 013. [confirm]",
+      "annual_impact_usd": 13254,
+      "impact_basis": "Contractual rent at 100% vs 2026E rent [ESTIMATE]",
+      "tags": [
+        "lease-up",
+        "rent"
+      ],
+      "evidence": {}
+    },
+    {
+      "id": "ST-02",
+      "severity": "High",
+      "type": "Expense",
+      "property": "9620 State 350",
+      "title": "Synthetic insight title 014.",
+      "finding": "Synthetic finding 014.",
+      "action": "Synthetic action 014.",
+      "annual_impact_usd": 33762,
+      "impact_basis": "Undescribed repairs and miscellaneous expense, Jan-Nov 2026 [ACTUAL]",
+      "tags": [
+        "repairs",
+        "verify"
+      ],
+      "evidence": {}
+    },
+    {
+      "id": "ST-03",
+      "severity": "Medium",
+      "type": "Expense",
+      "property": "9620 State 350",
+      "title": "Synthetic insight title 015.",
+      "finding": "Synthetic finding 015.",
+      "action": "Synthetic action 015. [confirm]",
+      "annual_impact_usd": null,
+      "impact_basis": null,
+      "tags": [
+        "tax",
+        "insurance",
+        "cam"
+      ],
+      "evidence": {}
+    },
+    {
+      "id": "IL-01",
+      "severity": "High",
+      "type": "Expense",
+      "property": "29000 Info Lane",
+      "title": "Synthetic insight title 016.",
+      "finding": "Synthetic finding 016.",
+      "action": "Synthetic action 016. [confirm]",
+      "annual_impact_usd": 22681,
+      "impact_basis": "2026 tax paid vs FY2025 [ACTUAL]",
+      "tags": [
+        "tax",
+        "appeal"
+      ],
+      "evidence": {}
+    },
+    {
+      "id": "IL-02",
+      "severity": "High",
+      "type": "Revenue",
+      "property": "29000 Info Lane",
+      "title": "Synthetic insight title 017.",
+      "finding": "Synthetic finding 017.",
+      "action": "Synthetic action 017.",
+      "annual_impact_usd": -10449,
+      "impact_basis": "2026 bad debt written off [ACTUAL]",
+      "tags": [
+        "collections",
+        "bad-debt"
+      ],
+      "evidence": {}
+    },
+    {
+      "id": "IL-03",
+      "severity": "Low",
+      "type": "Revenue",
+      "property": "29000 Info Lane",
+      "title": "Synthetic insight title 018.",
+      "finding": "Synthetic finding 018.",
+      "action": "Synthetic action 018. [confirm]",
+      "annual_impact_usd": null,
+      "impact_basis": null,
+      "tags": [
+        "noi",
+        "debt"
+      ],
+      "evidence": {}
+    },
+    {
+      "id": "FV-05",
+      "severity": "Medium",
+      "type": "Revenue",
+      "property": "FVC",
+      "title": "Synthetic insight title 019.",
+      "finding": "Synthetic finding 019.",
+      "action": "Synthetic action 019.",
+      "annual_impact_usd": -113396,
+      "impact_basis": "2012 Zettler NOI, TTM Sep-26 vs FY2025 [ACTUAL]",
+      "tags": [
+        "rent",
+        "building",
+        "sepich"
+      ],
+      "evidence": {}
+    },
+    {
+      "id": "RB-02",
+      "severity": "High",
+      "type": "Expense",
+      "property": "9050 Red Branch",
+      "title": "Synthetic insight title 020.",
+      "finding": "Synthetic finding 020.",
+      "action": "Synthetic action 020.",
+      "annual_impact_usd": null,
+      "impact_basis": null,
+      "tags": [
+        "tax",
+        "escrow",
+        "cam"
+      ],
+      "evidence": {}
+    },
+    {
+      "id": "RB-03",
+      "severity": "Medium",
+      "type": "Recovery",
+      "property": "9050 Red Branch",
+      "title": "Synthetic insight title 021.",
+      "finding": "Synthetic finding 021.",
+      "action": "Synthetic action 021. [confirm]",
+      "annual_impact_usd": 5645,
+      "impact_basis": "2025 utility rebilling less 2026 [ESTIMATE; depends on lease structure]",
+      "tags": [
+        "utilities",
+        "recovery"
+      ],
+      "evidence": {}
+    },
+    {
+      "id": "RB-04",
+      "severity": "Low",
+      "type": "Revenue",
+      "property": "9050 Red Branch",
+      "title": "Synthetic insight title 022.",
+      "finding": "Synthetic finding 022.",
+      "action": "Synthetic action 022.",
+      "annual_impact_usd": null,
+      "impact_basis": null,
+      "tags": [
+        "noi",
+        "debt",
+        "capex"
+      ],
+      "evidence": {}
+    },
+    {
+      "id": "BW-02",
+      "severity": "High",
+      "type": "Revenue",
+      "property": "1900 Broadway",
+      "title": "Synthetic insight title 023.",
+      "finding": "Synthetic finding 023.",
+      "action": "Synthetic action 023.",
+      "annual_impact_usd": -30463,
+      "impact_basis": "Oct-Nov 2026 shortfall vs the Jan-Sep monthly average [ACTUAL, cash basis]",
+      "tags": [
+        "rent",
+        "collections",
+        "sale"
+      ],
+      "evidence": {
+        "jan_sep_mo": 1587.28,
+        "oct_nov_mo": 1391.62
+      }
+    },
+    {
+      "id": "BW-03",
+      "severity": "Medium",
+      "type": "Expense",
+      "property": "1900 Broadway",
+      "title": "Synthetic insight title 024.",
+      "finding": "Synthetic finding 024.",
+      "action": "Synthetic action 024.",
+      "annual_impact_usd": null,
+      "impact_basis": null,
+      "tags": [
+        "noi",
+        "tax",
+        "insurance",
+        "sale"
+      ],
+      "evidence": {}
+    },
+    {
+      "id": "FV-01",
+      "severity": "High",
+      "type": "Expense",
+      "property": "FVC",
+      "title": "Synthetic insight title 025.",
+      "finding": "Synthetic finding 025.",
+      "action": "Synthetic action 025. [confirm]",
+      "annual_impact_usd": -29747,
+      "impact_basis": "FY2025 levy less 2026 PM-book tax [ESTIMATE of NOI overstatement, not a cash loss]",
+      "tags": [
+        "tax",
+        "escrow",
+        "data"
+      ],
+      "evidence": {
+        "tax_2024": 2884.23,
+        "tax_2025": 17122.22,
+        "tax_2026_pm": 37702.68,
+        "mortgage_2026": 1121.98
+      }
+    },
+    {
+      "id": "FV-02",
+      "severity": "High",
+      "type": "Revenue",
+      "property": "FVC",
+      "title": "Synthetic insight title 026.",
+      "finding": "Synthetic finding 026.",
+      "action": "Synthetic action 026.",
+      "annual_impact_usd": -65370,
+      "impact_basis": "Oct-Nov 2026 monthly rent vs FY2025 average, annualized [ESTIMATE]",
+      "tags": [
+        "rent",
+        "vacancy",
+        "leasing"
+      ],
+      "evidence": {
+        "fy2025_mo": 19000.87,
+        "jan_sep_26_mo": 5564.73,
+        "oct_nov_26_mo": 1230.91
+      }
+    },
+    {
+      "id": "FV-03",
+      "severity": "Medium",
+      "type": "Expense",
+      "property": "FVC",
+      "title": "Synthetic insight title 027.",
+      "finding": "Synthetic finding 027.",
+      "action": "Synthetic action 027.",
+      "annual_impact_usd": 47308,
+      "impact_basis": "Increase in net unrecovered utilities, 2026 annualized vs FY2025 [ACTUAL]",
+      "tags": [
+        "utilities",
+        "submeter",
+        "recovery"
+      ],
+      "evidence": {}
+    },
+    {
+      "id": "FV-04",
+      "severity": "Medium",
+      "type": "Expense",
+      "property": "FVC",
+      "title": "Synthetic insight title 028.",
+      "finding": "Synthetic finding 028.",
+      "action": "Synthetic action 028.",
+      "annual_impact_usd": 5429,
+      "impact_basis": "FY2025 plumbing and drain-clog spend [ACTUAL]",
+      "tags": [
+        "repairs",
+        "capex",
+        "plumbing"
+      ],
+      "evidence": {}
+    },
+    {
+      "id": "RG-02",
+      "severity": "High",
+      "type": "Revenue",
+      "property": "1100 Rarig",
+      "title": "Synthetic insight title 029.",
+      "finding": "Synthetic finding 029.",
+      "action": "Synthetic action 029. [confirm]",
+      "annual_impact_usd": -66514,
+      "impact_basis": "Contractual rent, 2 Oct vs 30 Nov 2026 rent roll [ACTUAL, rent roll]",
+      "tags": [
+        "rent",
+        "vacancy",
+        "collections"
+      ],
+      "evidence": {
+        "jan_sep_avg": 75843.01,
+        "oct_nov_avg": 43606.96
+      }
+    },
+    {
+      "id": "RG-03",
+      "severity": "Low",
+      "type": "Recovery",
+      "property": "1100 Rarig",
+      "title": "Synthetic insight title 030.",
+      "finding": "Synthetic finding 030.",
+      "action": "Synthetic action 030. [confirm]",
+      "annual_impact_usd": 31163,
+      "impact_basis": "Unrecovered water and meter reading, Jan-Nov 2026 annualized [ACTUAL]",
+      "tags": [
+        "utilities",
+        "recovery",
+        "cam"
+      ],
+      "evidence": {}
+    },
+    {
+      "id": "NW-01",
+      "severity": "High",
+      "type": "Recovery",
+      "property": "2203-2207 Northwood",
+      "title": "Synthetic insight title 031.",
+      "finding": "Synthetic finding 031.",
+      "action": "Synthetic action 031. [confirm]",
+      "annual_impact_usd": 12625,
+      "impact_basis": "FY2025 CAM less 2026 annualized [ESTIMATE; depends on lease terms]",
+      "tags": [
+        "cam",
+        "reconciliation"
+      ],
+      "evidence": {
+        "fy2025": 1015.04,
+        "ytd_nov_2026": 4313.45
+      }
+    },
+    {
+      "id": "NW-02",
+      "severity": "High",
+      "type": "Expense",
+      "property": "2203-2207 Northwood",
+      "title": "Synthetic insight title 032.",
+      "finding": "Synthetic finding 032.",
+      "action": "Synthetic action 032. [confirm]",
+      "annual_impact_usd": 13564,
+      "impact_basis": "Net unrecovered electricity, Jan-Nov 2026 annualized [UPPER BOUND]",
+      "tags": [
+        "utilities",
+        "submeter",
+        "recovery"
+      ],
+      "evidence": {}
+    },
+    {
+      "id": "NW-05",
+      "severity": "Medium",
+      "type": "Revenue",
+      "property": "2203-2207 Northwood",
+      "title": "Synthetic insight title 033.",
+      "finding": "Synthetic finding 033.",
+      "action": "Synthetic action 033.",
+      "annual_impact_usd": 3030,
+      "impact_basis": "November rent run-rate vs FY2025 rent [ESTIMATE]",
+      "tags": [
+        "rent",
+        "leasing",
+        "capex"
+      ],
+      "evidence": {}
+    },
+    {
+      "id": "NW-03",
+      "severity": "Medium",
+      "type": "Expense",
+      "property": "2203-2207 Northwood",
+      "title": "Synthetic insight title 034.",
+      "finding": "Synthetic finding 034.",
+      "action": "Synthetic action 034.",
+      "annual_impact_usd": 3155,
+      "impact_basis": "2026 tax paid vs FY2025 [ACTUAL]",
+      "tags": [
+        "tax",
+        "appeal"
+      ],
+      "evidence": {}
+    },
+    {
+      "id": "NW-04",
+      "severity": "Medium",
+      "type": "Expense",
+      "property": "2203-2207 Northwood",
+      "title": "Synthetic insight title 035.",
+      "finding": "Synthetic finding 035.",
+      "action": "Synthetic action 035. [confirm]",
+      "annual_impact_usd": null,
+      "impact_basis": null,
+      "tags": [
+        "insurance",
+        "verify"
+      ],
+      "evidence": {}
+    },
+    {
+      "id": "NW-06",
+      "severity": "Low",
+      "type": "Expense",
+      "property": "2203-2207 Northwood",
+      "title": "Synthetic insight title 036.",
+      "finding": "Synthetic finding 036.",
+      "action": "Synthetic action 036.",
+      "annual_impact_usd": 3978,
+      "impact_basis": "November Non-Rec Maintenance [ACTUAL, one-time]",
+      "tags": [
+        "repairs",
+        "grounds",
+        "verify"
+      ],
+      "evidence": {}
+    },
+    {
+      "id": "REV-09",
+      "severity": "Medium",
+      "type": "Revenue",
+      "property": "1851 South Club Solar",
+      "title": "Synthetic insight title 037. [UNVERIFIED]",
+      "finding": "Synthetic finding 037.",
+      "action": "Synthetic action 037. [confirm]",
+      "annual_impact_usd": 2058,
+      "impact_basis": "Open outage claim against Vendor 30 [CLAIM, one-time]; the 2025 income swing is unverified",
       "tags": [
         "solar",
         "production"
@@ -22022,14 +24959,14 @@
     },
     {
       "id": "REV-01",
-      "severity": "High",
+      "severity": "Medium",
       "type": "Revenue",
       "property": "FVC",
-      "title": "Synthetic insight title 002.",
-      "finding": "Synthetic finding 002.",
-      "action": "Synthetic action 002.",
-      "annual_impact_usd": -8073,
-      "impact_basis": "Q3-26 vs Q3-25 annualized base rent [ESTIMATE]",
+      "title": "Synthetic insight title 038. [UNVERIFIED]",
+      "finding": "Synthetic finding 038.",
+      "action": "Synthetic action 038.",
+      "annual_impact_usd": -25291,
+      "impact_basis": "Q3-26 vs Q3-25 annualized base rent [ESTIMATE, not yet tied to a rent roll]",
       "tags": [
         "rent",
         "vacancy"
@@ -22041,22 +24978,22 @@
     },
     {
       "id": "REV-02",
-      "severity": "High",
+      "severity": "Medium",
       "type": "Revenue",
       "property": "3883 Livingston",
-      "title": "Synthetic insight title 003.",
-      "finding": "Synthetic finding 003.",
-      "action": "Synthetic action 003. [confirm]",
-      "annual_impact_usd": -8168,
-      "impact_basis": "Prior $587/mo vs new $1,023.87/mo base rent x 12 [ESTIMATE; depends on whether prior rent was gross]",
+      "title": "Synthetic insight title 039. [confirm]",
+      "finding": "Synthetic finding 039.",
+      "action": "Synthetic action 039. [confirm]",
+      "annual_impact_usd": 5919,
+      "impact_basis": "NNN estimate to be billed, $14,304.59 x 12 [ACTUAL per lease]; July to September unbilled is about $19,208",
       "tags": [
         "lease",
         "rolldown",
         "collections"
       ],
       "evidence": {
-        "prior_monthly": 8004.04,
-        "new_monthly": 5709.58,
+        "prior_monthly": 6519.09,
+        "new_monthly": 5709.64,
         "sf": 10950
       }
     },
@@ -22065,11 +25002,11 @@
       "severity": "High",
       "type": "Expense",
       "property": "1900 Broadway",
-      "title": "Synthetic insight title 004.",
-      "finding": "Synthetic finding 004.",
-      "action": "Synthetic action 004.",
-      "annual_impact_usd": 3179,
-      "impact_basis": "Annualized 2026 water vs FY2025 [ESTIMATE]",
+      "title": "Synthetic insight title 040.",
+      "finding": "Synthetic finding 040.",
+      "action": "Synthetic action 040. [confirm]",
+      "annual_impact_usd": 96774,
+      "impact_basis": "2026 utility cost at the 2021-2025 average rebilling rate (58%) less amount billed [ESTIMATE]",
       "tags": [
         "utilities",
         "audit",
@@ -22082,10 +25019,10 @@
       "severity": "High",
       "type": "Expense",
       "property": "9050 Red Branch",
-      "title": "Synthetic insight title 005.",
-      "finding": "Synthetic finding 005.",
-      "action": "Synthetic action 005.",
-      "annual_impact_usd": 14447,
+      "title": "Synthetic insight title 041.",
+      "finding": "Synthetic finding 041.",
+      "action": "Synthetic action 041.",
+      "annual_impact_usd": 4966,
       "impact_basis": "YTD26 vs YTD25 R&M plus grounds/snow increase [ACTUAL, 9 months]",
       "tags": [
         "repairs",
@@ -22096,13 +25033,13 @@
     },
     {
       "id": "REV-05",
-      "severity": "High",
+      "severity": "Low",
       "type": "Revenue",
       "property": "9050 Red Branch",
-      "title": "Synthetic insight title 006.",
-      "finding": "Synthetic finding 006.",
-      "action": "Synthetic action 006.",
-      "annual_impact_usd": 3344,
+      "title": "Synthetic insight title 042.",
+      "finding": "Synthetic finding 042.",
+      "action": "Synthetic action 042.",
+      "annual_impact_usd": 15617,
       "impact_basis": "TTM contra-revenue at Red Branch [UPPER BOUND of what is recoverable]",
       "tags": [
         "vacancy",
@@ -22116,10 +25053,10 @@
       "severity": "High",
       "type": "Recovery",
       "property": "FVC",
-      "title": "Synthetic insight title 007.",
-      "finding": "Synthetic finding 007.",
-      "action": "Synthetic action 007. [confirm]",
-      "annual_impact_usd": 77421,
+      "title": "Synthetic insight title 043.",
+      "finding": "Synthetic finding 043.",
+      "action": "Synthetic action 043. [confirm]",
+      "annual_impact_usd": 2611,
       "impact_basis": "Each +10 points of recovery on the FVC pool [SENSITIVITY]",
       "tags": [
         "nnn",
@@ -22132,9 +25069,9 @@
       "severity": "High",
       "type": "Expense",
       "property": "Portfolio",
-      "title": "Synthetic insight title 008.",
-      "finding": "Synthetic finding 008.",
-      "action": "Synthetic action 008.",
+      "title": "Synthetic insight title 044.",
+      "finding": "Synthetic finding 044.",
+      "action": "Synthetic action 044.",
       "annual_impact_usd": 36452,
       "impact_basis": "5% reduction across FY2025 tax [SENSITIVITY]",
       "tags": [
@@ -22148,10 +25085,10 @@
       "severity": "High",
       "type": "Recovery",
       "property": "9620 State 350",
-      "title": "Synthetic insight title 009.",
-      "finding": "Synthetic finding 009.",
-      "action": "Synthetic action 009. [confirm]",
-      "annual_impact_usd": 2462,
+      "title": "Synthetic insight title 045.",
+      "finding": "Synthetic finding 045.",
+      "action": "Synthetic action 045. [confirm]",
+      "annual_impact_usd": 5979,
       "impact_basis": "Each +10 points of recovery on the 9620 pool [SENSITIVITY]",
       "tags": [
         "cam",
@@ -22164,10 +25101,10 @@
       "severity": "High",
       "type": "Expense",
       "property": "FVC",
-      "title": "Synthetic insight title 010.",
-      "finding": "Synthetic finding 010.",
-      "action": "Synthetic action 010. [confirm]",
-      "annual_impact_usd": 6418,
+      "title": "Synthetic insight title 046.",
+      "finding": "Synthetic finding 046.",
+      "action": "Synthetic action 046. [confirm]",
+      "annual_impact_usd": 104580,
       "impact_basis": "Increase in net unrecovered utilities YTD [ACTUAL, 9 months]",
       "tags": [
         "utilities",
@@ -22181,9 +25118,9 @@
       "severity": "Medium",
       "type": "Expense",
       "property": "Portfolio",
-      "title": "Synthetic insight title 011.",
-      "finding": "Synthetic finding 011.",
-      "action": "Synthetic action 011.",
+      "title": "Synthetic insight title 047.",
+      "finding": "Synthetic finding 047.",
+      "action": "Synthetic action 047.",
       "annual_impact_usd": 41887,
       "impact_basis": "Each 50 bps of fee on trailing revenue [SENSITIVITY]",
       "tags": [
@@ -22197,9 +25134,9 @@
       "severity": "Medium",
       "type": "Expense",
       "property": "Portfolio",
-      "title": "Synthetic insight title 012.",
-      "finding": "Synthetic finding 012.",
-      "action": "Synthetic action 012.",
+      "title": "Synthetic insight title 048.",
+      "finding": "Synthetic finding 048.",
+      "action": "Synthetic action 048.",
       "annual_impact_usd": 13396,
       "impact_basis": "10% savings on grounds/snow [SENSITIVITY]",
       "tags": [
@@ -22213,10 +25150,10 @@
       "severity": "Medium",
       "type": "Recovery",
       "property": "3540 E 5th",
-      "title": "Synthetic insight title 013.",
-      "finding": "Synthetic finding 013.",
-      "action": "Synthetic action 013. [confirm]",
-      "annual_impact_usd": 13254,
+      "title": "Synthetic insight title 049.",
+      "finding": "Synthetic finding 049.",
+      "action": "Synthetic action 049. [confirm]",
+      "annual_impact_usd": 2900,
       "impact_basis": "TTM recoveries minus total opex [ESTIMATE of possible over-recovery]",
       "tags": [
         "recoveries",
@@ -22229,10 +25166,10 @@
       "severity": "Medium",
       "type": "Revenue",
       "property": "1900 Broadway",
-      "title": "Synthetic insight title 014.",
-      "finding": "Synthetic finding 014.",
-      "action": "Synthetic action 014.",
-      "annual_impact_usd": 33762,
+      "title": "Synthetic insight title 050.",
+      "finding": "Synthetic finding 050.",
+      "action": "Synthetic action 050.",
+      "annual_impact_usd": 50990,
       "impact_basis": "Each +1 point of annual rent growth [SENSITIVITY]",
       "tags": [
         "rent",
@@ -22245,10 +25182,10 @@
       "severity": "Medium",
       "type": "Expense",
       "property": "9620 State 350",
-      "title": "Synthetic insight title 015.",
-      "finding": "Synthetic finding 015.",
-      "action": "Synthetic action 015. [confirm]",
-      "annual_impact_usd": 4561,
+      "title": "Synthetic insight title 051.",
+      "finding": "Synthetic finding 051.",
+      "action": "Synthetic action 051. [confirm]",
+      "annual_impact_usd": 2532,
       "impact_basis": "25% of the premium increase through a rebid [SPECULATIVE]",
       "tags": [
         "insurance",
@@ -22261,10 +25198,10 @@
       "severity": "Medium",
       "type": "Expense",
       "property": "29000 Info Lane",
-      "title": "Synthetic insight title 016.",
-      "finding": "Synthetic finding 016.",
-      "action": "Synthetic action 016.",
-      "annual_impact_usd": 22681,
+      "title": "Synthetic insight title 052.",
+      "finding": "Synthetic finding 052.",
+      "action": "Synthetic action 052.",
+      "annual_impact_usd": 5698,
       "impact_basis": "10% tax reduction [SENSITIVITY]",
       "tags": [
         "tax",
@@ -22275,14 +25212,14 @@
     },
     {
       "id": "EXP-06",
-      "severity": "Medium",
+      "severity": "High",
       "type": "Expense",
       "property": "1100 Rarig",
-      "title": "Synthetic insight title 017.",
-      "finding": "Synthetic finding 017.",
-      "action": "Synthetic action 017.",
-      "annual_impact_usd": 10449,
-      "impact_basis": "10% tax reduction [SENSITIVITY]",
+      "title": "Synthetic insight title 053.",
+      "finding": "Synthetic finding 053.",
+      "action": "Synthetic action 053. [confirm]",
+      "annual_impact_usd": 52813,
+      "impact_basis": "Levy step-up, about $944 vs $2,263 a year [ESTIMATE; verify against bill]",
       "tags": [
         "tax"
       ],
@@ -22290,12 +25227,12 @@
     },
     {
       "id": "REV-03",
-      "severity": "Medium",
+      "severity": "Low",
       "type": "Revenue",
       "property": "3034 Westerville",
-      "title": "Synthetic insight title 018.",
-      "finding": "Synthetic finding 018.",
-      "action": "Synthetic action 018. [confirm]",
+      "title": "Synthetic insight title 054.",
+      "finding": "Synthetic finding 054.",
+      "action": "Synthetic action 054. [confirm]",
       "annual_impact_usd": null,
       "impact_basis": null,
       "tags": [
@@ -22309,9 +25246,9 @@
       "severity": "Medium",
       "type": "Revenue",
       "property": "7658 Fishel",
-      "title": "Synthetic insight title 019.",
-      "finding": "Synthetic finding 019.",
-      "action": "Synthetic action 019.",
+      "title": "Synthetic insight title 055.",
+      "finding": "Synthetic finding 055.",
+      "action": "Synthetic action 055.",
       "annual_impact_usd": null,
       "impact_basis": null,
       "tags": [
@@ -22325,9 +25262,9 @@
       "severity": "Medium",
       "type": "Revenue",
       "property": "55 New Plant",
-      "title": "Synthetic insight title 020.",
-      "finding": "Synthetic finding 020.",
-      "action": "Synthetic action 020. [OCR]",
+      "title": "Synthetic insight title 056.",
+      "finding": "Synthetic finding 056.",
+      "action": "Synthetic action 056. [OCR]",
       "annual_impact_usd": null,
       "impact_basis": null,
       "tags": [
@@ -22342,9 +25279,9 @@
       "severity": "Low",
       "type": "Expense",
       "property": "Portfolio",
-      "title": "Synthetic insight title 021.",
-      "finding": "Synthetic finding 021.",
-      "action": "Synthetic action 021.",
+      "title": "Synthetic insight title 057.",
+      "finding": "Synthetic finding 057.",
+      "action": "Synthetic action 057.",
       "annual_impact_usd": 21577,
       "impact_basis": "8% savings through blanket rebid [SPECULATIVE]",
       "tags": [
@@ -22471,7 +25408,7 @@
           14094.56
         ]
       ],
-      "second_renewal": "5 years: $4,161.59 rising to $1,923.93",
+      "second_renewal": "5 years: $4,372.50 rising to $230,743.90",
       "source": "Lease -- 7658 Fishel (no P&L in folder) Tenant 153 LLC.pdf",
       "confidence": "text layer"
     },

@@ -145,7 +145,18 @@ export function toneClass(x: number | null, invert = false): string {
   return (invert ? x < 0 : x > 0) ? 'pf-pos' : 'pf-neg';
 }
 
-/** Display tone of an impact figure: an expense increase or a revenue loss reads negative. */
+/** Insight types the Expense watchlist lists (cost side; v07 adds Tax and Capital). Routing only: the
+ *  impact SIGN convention is per type, see impactTone. */
+export const COST_INSIGHT_TYPES: ReadonlySet<PfInsight['type']> = new Set(['Expense', 'Tax', 'Capital']);
+
+/** Insight types the Levers view lists (income side; v07 adds Lease). */
+export const LEVER_INSIGHT_TYPES: ReadonlySet<PfInsight['type']> = new Set(['Revenue', 'Recovery', 'Lease']);
+
+/**
+ * Display tone of an impact figure. Only Expense items state impact as a cost amount (positive = money
+ * out); every other type, Tax and Capital included, states it as a signed NOI effect (negative =
+ * unfavorable: the v07 Capital reserve need is negative). Same rule as the reference artifact.
+ */
 export function impactTone(i: PfInsight): 'pos' | 'neg' | 'mut' {
   const v = i.annual_impact_usd;
   if (v === null) return 'mut';
@@ -391,8 +402,20 @@ const noiMarginOf = (periodId: RatioPeriod, f: PfPeriodFigures) => periodRatio(p
 const opexRatioOf = (periodId: RatioPeriod, f: PfPeriodFigures) => periodRatio(periodId, f, (x) => x.opex, (x) => x.revenue, NO_REVENUE);
 const mgmtFeeOf = (periodId: RatioPeriod, f: PfPeriodFigures) => periodRatio(periodId, f, (x) => x.opex_by['Management fees'], (x) => x.revenue, NO_REVENUE);
 
+/**
+ * Whether the entity is a leased building (has building SF). The solar entity (monthly since v07) is
+ * not: it has no rent, recovery or management-fee line, so every view that grades or prices those
+ * (scorecard, evaluation, run-rate, Explorer) must skip it rather than read its $0 as a measured 0%.
+ */
+export function hasBuilding(d: PfDataset, id: PfEntityId): boolean {
+  return d.sf[id].sf !== null;
+}
+
+export const NO_BUILDING_LINES = 'no building SF (not a leased building), so no recovery or management-fee line';
+
 /** Scorecard table rows in dataset order (PM monthly entities, then annual entity statements). */
 export function scorecardRows(d: PfDataset): ScorecardRow[] {
+  const noLine = (id: PfEntityId): MetricResult | null => (hasBuilding(d, id) ? null : notMeaningful(NO_BUILDING_LINES));
   return (Object.keys(d.properties) as PfEntityId[]).map((id) => {
     const p = d.properties[id];
     const flags = insightsForEntity(d.insights, id).length;
@@ -403,15 +426,18 @@ export function scorecardRows(d: PfDataset): ScorecardRow[] {
         id,
         label: p.label,
         kind: p.kind,
-        sourceNote: `PM monthly, ${fmtMonth(p.first_month)} to ${fmtMonth(p.last_month)}`,
+        // Transcribed entities (v07: Northwood, the solar entity) say so: no PM export backs them.
+        sourceNote: `${/transcribed/i.test(p.source) ? 'QuickBooks monthly (transcribed)' : 'PM monthly'}, ${fmtMonth(p.first_month)} to ${fmtMonth(p.last_month)}`,
         noiFy24: noi('FY2024'),
         noiFy25: noi('FY2025'),
         noiTtm: periodValue('TTM26', t, (f) => f.noi, 'no figure'),
         margin: noiMarginOf('TTM26', t),
         runRateYoy: runRateQ3Table(d.monthly[p.id]).yoy_2026,
         opexRatio: opexRatioOf('TTM26', t),
-        mgmtFee: mgmtFeeOf('TTM26', t),
-        recovery: refusePartial('TTM26', t, recoveryRatio(t)),
+        // The solar entity (no building SF) has no management-fee or recovery line: a $0 there is
+        // absence, not a measured 0%. Northwood's transcribed series does carry both lines.
+        mgmtFee: noLine(id) ?? mgmtFeeOf('TTM26', t),
+        recovery: noLine(id) ?? refusePartial('TTM26', t, recoveryRatio(t)),
         flags,
         ratioPeriod: 'TTM26',
       };
@@ -447,9 +473,9 @@ export function cubeMonths(d: PfDataset, entities: readonly string[]): string[] 
 // Rent & NOI levers (plan T6)
 // -------------------------------------------------------------------------------------------------
 
-/** Revenue and recovery review items for the Levers view, severity then |impact|. */
+/** Revenue, recovery and lease review items for the Levers view, severity then |impact|. */
 export function leverInsights(insights: readonly PfInsight[]): PfInsight[] {
-  return sortInsights(insights.filter((i) => i.type === 'Revenue' || i.type === 'Recovery'));
+  return sortInsights(insights.filter((i) => LEVER_INSIGHT_TYPES.has(i.type)));
 }
 
 export const RUN_RATE_YEARS = [2024, 2025, 2026] as const;
@@ -466,7 +492,9 @@ export interface RunRateRow {
 
 /** Base-rent run-rate by PM asset, computed from the monthly cube (exact, not the dataset's 2-dp yoy). */
 export function runRateRows(d: PfDataset): RunRateRow[] {
-  return PF_MONTHLY_ENTITY_IDS.map((id) => {
+  // Buildings only: the solar entity (monthly since v07, no building SF) has no base rent, so a $0
+  // run-rate would read as a real figure.
+  return PF_MONTHLY_ENTITY_IDS.filter((id) => hasBuilding(d, id)).map((id) => {
     const cube = d.monthly[id];
     const q3 = Object.fromEntries(
       RUN_RATE_YEARS.map((y) => {
@@ -486,9 +514,9 @@ export function runRateRows(d: PfDataset): RunRateRow[] {
 /** The "no filter" option value of both watchlist selects. */
 export const WATCHLIST_ALL = 'All';
 
-/** Property filter options: All, then each Expense item's property once, in dataset order. */
+/** Property filter options: All, then each cost item's property once, in dataset order. */
 export function watchlistPropertyOptions(insights: readonly PfInsight[]): string[] {
-  return [WATCHLIST_ALL, ...new Set(insights.filter((i) => i.type === 'Expense').map((i) => i.property))];
+  return [WATCHLIST_ALL, ...new Set(insights.filter((i) => COST_INSIGHT_TYPES.has(i.type)).map((i) => i.property))];
 }
 
 export interface WatchlistFilter {
@@ -496,10 +524,10 @@ export interface WatchlistFilter {
   readonly severity: string;
 }
 
-/** Expense items matching both filters, severity then |annual impact| (unknown impact last in band). */
+/** Cost items (Expense, Tax, Capital) matching both filters, severity then |annual impact| (unknown impact last in band). */
 export function filterWatchlist(insights: readonly PfInsight[], f: WatchlistFilter): PfInsight[] {
   return sortInsights(
-    insights.filter((i) => i.type === 'Expense' && (f.property === WATCHLIST_ALL || i.property === f.property) && (f.severity === WATCHLIST_ALL || i.severity === f.severity)),
+    insights.filter((i) => COST_INSIGHT_TYPES.has(i.type) && (f.property === WATCHLIST_ALL || i.property === f.property) && (f.severity === WATCHLIST_ALL || i.severity === f.severity)),
   );
 }
 
@@ -542,9 +570,11 @@ export interface MoverExclusion {
 
 export interface OpexMovers {
   readonly rows: readonly MoverRow[];
-  /** PM assets left out because a side of the comparison is partial, in dataset order. */
+  /** Monthly entities left out (transcribed category-level series, or a partial comparison side), in dataset order. */
   readonly excluded: readonly MoverExclusion[];
 }
+
+export const TRANSCRIBED_MOVERS_REASON = 'transcribed category-level series, no account detail';
 
 /** Operating-expense account movers across every PM asset with complete comparison periods, largest |delta| first. */
 export function topOpexMovers(
@@ -555,6 +585,12 @@ export function topOpexMovers(
   const rows: MoverRow[] = [];
   const excluded: MoverExclusion[] = [];
   for (const id of PF_MONTHLY_ENTITY_IDS) {
+    // A transcribed series is category-level: one "mover" is a whole category total, which would outrank
+    // single GL accounts of the same economic size and crowd them out of the top N. Listed as left out.
+    if (/transcribed/i.test(d.properties[id].source)) {
+      excluded.push({ entity: id, label: d.properties[id].label, reason: TRANSCRIBED_MOVERS_REASON });
+      continue;
+    }
     const partial = moverComparisonPartial(d, id, rules.comparison);
     if (partial !== null) {
       excluded.push({ entity: id, label: d.properties[id].label, reason: partial });
@@ -584,7 +620,9 @@ export interface EvaluationRow {
 
 /** Eight tests x every PM asset; status ONLY via ragStatus over the given thresholds. */
 export function evaluationMatrix(d: PfDataset, thresholds: Readonly<Record<EvaluationTestId, EvaluationThreshold>> = THRESHOLDS): EvaluationRow[] {
-  return PF_MONTHLY_ENTITY_IDS.map((id) => {
+  // Every building with a monthly series (the reference artifact's PM list: v07 adds Northwood). The solar
+  // entity (monthly since v07, no building SF) has no rent, recoveries or occupancy to grade.
+  return PF_MONTHLY_ENTITY_IDS.filter((id) => hasBuilding(d, id)).map((id) => {
     const p = d.properties[id];
     if (p.kind !== 'monthly') throw new Error(`${id} is not a monthly entity`);
     const res = evaluationResults(p, d.monthly[id], thresholds);

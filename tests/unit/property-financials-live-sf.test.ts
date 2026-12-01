@@ -184,10 +184,13 @@ describe('M2: one occupancy basis per entity', () => {
   it('common area is not leasable: 1900 Broadway static 27,171 of 27,671 SF with 500 SF common = 100%, no conflict', () => {
     const b = occupancyBasis(D.sf['1900 Broadway'])!;
     expect(b).toMatchObject({ leased: 27171, leasable: 27171, occ: 1, unleased: 0, conflict: null });
+    // v07: Northwood's on-file occupancy is leased / 53,300 rent-roll SF (common area out) while its SF is
+    // the Property NOI 53,700 — a genuine basis disagreement the module flags, never hides.
     for (const id of PF_ENTITY_IDS) {
       const x = occupancyBasis(D.sf[id]);
-      if (x) expect(x.conflict, id).toBeNull();
+      if (x && id !== '2203-2207 Northwood') expect(x.conflict, id).toBeNull();
     }
+    expect(occupancyBasis(D.sf['2203-2207 Northwood'])!.conflict).toEqual({ otherOcc: D.sf['2203-2207 Northwood'].occ, source: 'occupancy on file' });
     expect(occupancyBasis(D.sf['1851 South Club Solar'])).toBeNull();
   });
 
@@ -195,7 +198,7 @@ describe('M2: one occupancy basis per entity', () => {
     const block = contradictory();
     const row = sfProvenance(D, block).find((r) => r.entity === '1100 Rarig')!;
     expect(row).toMatchObject({ leasedSf: 21000, occupancy: 1, occupancyConflict: { otherOcc: 0.857, source: 'Property NOI occupancy (Spine A)' } });
-    expect(sfProvenance(D, null).every((r) => r.occupancyConflict === null)).toBe(true);
+    expect(sfProvenance(D, null).filter((r) => r.occupancyConflict !== null).map((r) => r.entity)).toEqual(['2203-2207 Northwood']);
   });
 });
 

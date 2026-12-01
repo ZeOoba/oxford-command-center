@@ -52,7 +52,7 @@ import { fmtResult, pct, pctLevel, usd } from '@analytics/property-financials/fo
 import { liveSfUsable, occupancyBasis, type OccupancyBasis, type PfLiveSfBlock } from '@analytics/property-financials/live-sf';
 import { computeLevers, describeLeverRate, LEVERS } from '@analytics/property-financials/levers';
 import type { ScheduleStep } from '@/charts/kit/geometry';
-import { countWord, fmtMonth, insightsForEntity, leaseForEntity, monthRangeLabel, OPEX_SHORT_LABEL } from './model';
+import { countWord, fmtMonth, hasBuilding, insightsForEntity, leaseForEntity, monthRangeLabel, OPEX_SHORT_LABEL } from './model';
 
 const RE_TAX: OpexCategory = 'Real estate & property tax';
 const money = (v: number) => usd(v, 'f');
@@ -1102,9 +1102,9 @@ export function explorerInsights(d: PfDataset, id: PfEntityId, rules: ExplorerRu
     }
   }
 
-  // Recovery
+  // Recovery (leased buildings only: the solar entity has no tenants to recover from; see hasBuilding)
   const pool = recoveryPool(lr.cats);
-  if (h.monthly && pool > rules.recovery.minPool) {
+  if (h.monthly && hasBuilding(d, id) && pool > rules.recovery.minPool) {
     const rec = (lr.rc['Recoveries (CAM/tax/ins)'] ?? 0) + (lr.rc['Utility reimbursements'] ?? 0);
     const rr = recoveryRatio({ recoveries: lr.rc['Recoveries (CAM/tax/ins)'] ?? 0, utility_reimb: lr.rc['Utility reimbursements'] ?? 0, opex_by: lr.cats });
     if (rr.value !== null) {
@@ -1122,7 +1122,7 @@ export function explorerInsights(d: PfDataset, id: PfEntityId, rules: ExplorerRu
   // Management fee
   const mf = lr.cats['Management fees'] ?? 0;
   const feePct = ratio(mf, lr.rev);
-  if (mf > 0 && feePct.value !== null) {
+  if (hasBuilding(d, id) && mf > 0 && feePct.value !== null) {
     const cap = leaseForEntity(d.leases, id)?.mgmt_fee_cap;
     L.push({
       heading: 'Management fee',

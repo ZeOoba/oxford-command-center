@@ -72,7 +72,19 @@
       "occ": 0.8545,
       "tenants": 38,
       "source": "Master Excel Template Company Wide -- Oxford.xlsx: Property NOI (SF) and Master Tenant Rent Roll as of 2026-10-02 (leased SF = Active tenants)",
-      "note": "Mapped to the Sepich portfolio (Banwick 24,000 + Morrison 31,200 + Zettler 47,056 + 4595 E 5th 4,140 + 4601 E 5th 3,261 = 109,657 SF; 41 tenants). Inferred by reconciliation: rent roll annualized rent $159,605 vs FVC TTM Sep-26 base rent $6,444 (+3%). Confirm. Leased SF = rent-roll rows classed \"Occupied\" (excludes vacant, notice-given and expired)."
+      "note": "Mapped to the Sepich portfolio (Banwick 24,000 + Morrison 31,200 + Zettler 47,056 + 4595 E 5th 4,140 + 4601 E 5th 3,261 = 109,657 SF; 41 tenants). Inferred by reconciliation: rent roll annualized rent $1,518 vs FVC TTM Sep-26 base rent $26,689 (+3%). Confirm. Leased SF = rent-roll rows classed \"Occupied\" (excludes vacant, notice-given and expired)."
+    },
+    "2203-2207 Northwood": {
+      "sf": 53700,
+      "leased_sf": 49700,
+      "occ": 0.9325,
+      "tenants": 29,
+      "source": "Master Excel Template Company Wide -- Oxford.xlsx: Property NOI (SF 53,700) and Master Tenant Rent Roll as of 2026-10-02 (rent roll lists \"2207 Northwood\")",
+      "note": "Rent roll SF excluding common area totals 53,300; Property NOI carries 53,700. Leased SF = rent-roll rows classed \"Occupied\"."
+    },
+    "1851 South Club Solar": {
+      "sf": null,
+      "note": "Solar entity: not applicable"
     },
     "55 New Plant (EGFLLC)": {
       "sf": 34534,
@@ -81,10 +93,6 @@
       "tenants": 1,
       "source": "Master Excel Template Company Wide -- Oxford.xlsx: Property NOI (SF) and Master Tenant Rent Roll as of 2026-10-02 (leased SF = Active tenants)",
       "note": "Leased SF = rent-roll rows classed \"Occupied\" (excludes vacant, notice-given and expired)."
-    },
-    "1851 South Club Solar": {
-      "sf": null,
-      "note": "Solar entity: not applicable"
     }
   }
 }

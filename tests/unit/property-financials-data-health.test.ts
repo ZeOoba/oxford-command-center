@@ -31,9 +31,9 @@ const FVC_AGG = dq('all-properties aggregate');
 const ANNUAL = dq('entity-level annual QuickBooks');
 const PM_NOI = dq('PM-reported NOI differs');
 const SEPICH_HTML = dq('Sepich all-properties HTML export');
-const NORTHWOOD = dq('Northwood');
+const NORTHWOOD = dq('Northwood is included from a monthly');
 
-describe('gapsForEntity — data_quality matcher over the 11 entities', () => {
+describe('gapsForEntity — data_quality matcher over the 12 entities', () => {
   it('Westerville, Livingston and 9620 carry the missing-months item', () => {
     for (const id of ['3034 Westerville', '3883 Livingston', '9620 State 350'] as const) expect(texts(id)).toContain(MISSING);
     for (const id of ['1100 Rarig', '1900 Broadway', '29000 Info Lane', '3540 E 5th', '9050 Red Branch', 'FVC'] as const) {
@@ -92,11 +92,10 @@ describe('gapsForEntity — data_quality matcher over the 11 entities', () => {
     expect(gapsForEntity(D, '3883 Livingston').some((x) => x.source === 'lease')).toBe(false);
   });
 
-  it('nothing is inferred outside FVC, no entity is handed the Northwood item, every entity resolves', () => {
+  it('nothing is inferred outside FVC; Northwood (v07) carries its own transcription item', () => {
+    expect(texts('2203-2207 Northwood')).toContain(NORTHWOOD);
     for (const id of PF_ENTITY_IDS) {
       const g = gapsForEntity(D, id);
-      expect(g.map((x) => x.text)).not.toContain(NORTHWOOD);
-      for (const x of g) expect(x.text).not.toMatch(/northwood/i);
       if (id !== 'FVC') expect(g.filter((x) => x.inferred)).toEqual([]);
     }
   });
@@ -104,19 +103,20 @@ describe('gapsForEntity — data_quality matcher over the 11 entities', () => {
   it('pins the full per-entity source mix (counts per entity)', () => {
     const shape = Object.fromEntries(PF_ENTITY_IDS.map((id) => [id, gapsForEntity(D, id).map((x) => x.source)]));
     expect(shape).toEqual({
-      '1100 Rarig': ['data_quality'],
-      // v03.2 (prepaid-rent ruling 2026-10-06): the NOI-definition note now names Broadway and Red Branch
-      // (their Yardi Prepaid Rental Income is excluded), so each gains that note — was ['data_quality'].
+      // v07 (2026-11-30): the per-PM "update (30 Nov 2026)" notes attach by mention, so Rarig also
+      // receives the FVC note ("consistent with Rarig") and 55 New Plant the Northwood note ("EGFLLC loan").
+      '1100 Rarig': ['data_quality', 'data_quality', 'data_quality'],
       '1900 Broadway': ['data_quality', 'data_quality'],
       '29000 Info Lane': ['data_quality'],
       '3034 Westerville': ['data_quality'],
       '3540 E 5th': ['data_quality', 'lease'],
-      '3883 Livingston': ['data_quality', 'data_quality'],
+      '3883 Livingston': ['data_quality', 'data_quality', 'data_quality'],
       '9050 Red Branch': ['data_quality', 'data_quality'],
       '9620 State 350': ['data_quality', 'data_quality'],
-      FVC: ['data_quality', 'data_quality', 'data_quality', 'data_quality', 'mapping'],
-      '55 New Plant (EGFLLC)': ['data_quality', 'lease'],
+      FVC: ['data_quality', 'data_quality', 'data_quality', 'data_quality', 'data_quality', 'data_quality', 'data_quality', 'mapping'],
+      '2203-2207 Northwood': ['data_quality', 'data_quality'],
       '1851 South Club Solar': ['data_quality'],
+      '55 New Plant (EGFLLC)': ['data_quality', 'data_quality', 'lease'],
     });
   });
 });
@@ -132,9 +132,12 @@ describe('unattachedLeaseGaps', () => {
 
 describe('exclusions + helpers', () => {
   it('excluded names come from meta.excluded without the parenthetical', () => {
-    expect(excludedNames(D.meta.excluded)).toEqual(['2203-2207 Northwood']);
-    expect(mentionsExcluded(NORTHWOOD, D.meta.excluded)).toBe(true);
-    expect(mentionsExcluded(MISSING, D.meta.excluded)).toBe(false);
+    // v07 excludes nothing; the helpers still work on any exclusion list.
+    expect(excludedNames(D.meta.excluded)).toEqual([]);
+    const pending = ['2203-2207 Northwood (pending)'];
+    expect(excludedNames(pending)).toEqual(['2203-2207 Northwood']);
+    expect(mentionsExcluded(NORTHWOOD, pending)).toBe(true);
+    expect(mentionsExcluded(MISSING, pending)).toBe(false);
   });
 
   it('shortSha keeps 12 hex chars; null stays null', () => {

@@ -43,12 +43,12 @@ function expectThrowsSanitized(raw: unknown, pathFragment: string): void {
 }
 
 describe('property-financials contract: constants', () => {
-  it('declares the 11 entity ids (9 monthly + 2 annual) with no Northwood', () => {
-    expect(PF_ENTITY_IDS).toHaveLength(11);
-    expect(PF_MONTHLY_ENTITY_IDS).toHaveLength(9);
-    expect(PF_ANNUAL_ENTITY_IDS).toEqual(['55 New Plant (EGFLLC)', '1851 South Club Solar']);
+  it('declares the 12 entity ids (11 monthly + 1 annual): Northwood joined and Solar went monthly in v07', () => {
+    expect(PF_ENTITY_IDS).toHaveLength(12);
+    expect(PF_MONTHLY_ENTITY_IDS).toHaveLength(11);
+    expect(PF_MONTHLY_ENTITY_IDS.slice(-2)).toEqual(['2203-2207 Northwood', '1851 South Club Solar']);
+    expect(PF_ANNUAL_ENTITY_IDS).toEqual(['55 New Plant (EGFLLC)']);
     expect([...PF_MONTHLY_ENTITY_IDS, ...PF_ANNUAL_ENTITY_IDS]).toEqual([...PF_ENTITY_IDS]);
-    for (const id of PF_ENTITY_IDS) expect(id).not.toMatch(/northwood/i);
   });
 
   it('pins the opex categories in their fixed display order and the revenue categories', () => {
@@ -74,11 +74,12 @@ describe('property-financials contract: constants', () => {
 
   it('pins the same-store set and the lease-up exclusions as disjoint subsets of the monthly ids', () => {
     expect(SAME_STORE).toEqual(['1100 Rarig', '1900 Broadway', '29000 Info Lane', '3540 E 5th', '9050 Red Branch', 'FVC']);
-    expect(LEASE_UP_EXCLUDED).toEqual(['9620 State 350', '3034 Westerville', '3883 Livingston']);
+    expect(LEASE_UP_EXCLUDED).toEqual(['9620 State 350', '3034 Westerville', '3883 Livingston', '2203-2207 Northwood']);
     const monthly = new Set<string>(PF_MONTHLY_ENTITY_IDS);
     for (const id of [...SAME_STORE, ...LEASE_UP_EXCLUDED]) expect(monthly.has(id)).toBe(true);
     expect(SAME_STORE.some((id) => (LEASE_UP_EXCLUDED as readonly string[]).includes(id))).toBe(false);
-    expect([...SAME_STORE, ...LEASE_UP_EXCLUDED].sort()).toEqual([...PF_MONTHLY_ENTITY_IDS].sort());
+    // Every monthly entity is same-store or lease-up, except the solar entity (no PM export, FY view only).
+    expect([...SAME_STORE, ...LEASE_UP_EXCLUDED, '1851 South Club Solar'].sort()).toEqual([...PF_MONTHLY_ENTITY_IDS].sort());
   });
 
   it('pins the period ids', () => {
@@ -102,7 +103,7 @@ describe('property-financials contract: the committed dataset', () => {
     expect(Object.keys(parsed.account_movers).sort()).toEqual([...PF_MONTHLY_ENTITY_IDS].sort());
     expect(Object.keys(parsed.history).sort()).toEqual([...PF_ENTITY_IDS].sort());
     expect(Object.keys(parsed.sf).sort()).toEqual([...PF_ENTITY_IDS].sort());
-    expect(parsed.meta.version).toBe('v03');
+    expect(parsed.meta.version).toBe('v07');
     expect(parsed.insights.length).toBeGreaterThan(0);
     expect(parsed.leases.length).toBeGreaterThan(0);
     expect(parsed.data_quality.length).toBeGreaterThan(0);
@@ -127,18 +128,17 @@ describe('property-financials contract: the committed dataset', () => {
     }
   });
 
-  it('contains no Northwood entity anywhere in the keyed blocks (meta.excluded may name it)', () => {
-    const keyed = [
-      ...Object.keys(parsed.properties),
-      ...Object.keys(parsed.monthly),
-      ...Object.keys(parsed.account_movers),
-      ...Object.keys(parsed.history),
-      ...Object.keys(parsed.sf),
-      ...Object.values(parsed.properties).map((p) => p.id),
-      ...Object.values(parsed.properties).map((p) => p.label),
-    ];
-    for (const k of keyed) expect(k).not.toMatch(/northwood/i);
-    expect(parsed.meta.excluded.join(' ')).toMatch(/Northwood/);
+  it('carries 2203-2207 Northwood in every keyed block and excludes nothing (v07)', () => {
+    for (const block of [parsed.properties, parsed.monthly, parsed.account_movers, parsed.history, parsed.sf]) {
+      expect(Object.keys(block)).toContain('2203-2207 Northwood');
+    }
+    expect(parsed.meta.excluded).toEqual([]);
+  });
+
+  it('the solar entity is monthly with no building SF; every building carries SF', () => {
+    expect(parsed.properties['1851 South Club Solar'].sf).toBeUndefined();
+    expect(parsed.sf['1851 South Club Solar'].sf).toBeNull();
+    for (const id of PF_ENTITY_IDS) if (id !== '1851 South Club Solar') expect(parsed.sf[id].sf, id).toBeGreaterThan(0);
   });
 
   it('history months series are parallel arrays and rent-step events are well-formed', () => {
@@ -188,11 +188,21 @@ describe('property-financials contract: fails loudly', () => {
     expectThrowsSanitized(nested, 'properties.1900 Broadway.periods.FY2025');
   });
 
-  it('rejects an unknown entity key in properties (a stray Northwood block would fail here)', () => {
+  it('rejects an unknown entity key in properties (a stray entity block would fail here)', () => {
     const raw = freshRaw();
     const props = raw.properties as Record<string, unknown>;
-    props['2203-2207 Northwood'] = props['1100 Rarig'];
-    expectThrowsSanitized(raw, '2203-2207 Northwood');
+    props['7658 Fishel'] = props['1100 Rarig'];
+    expectThrowsSanitized(raw, '7658 Fishel');
+  });
+
+  it('accepts the v07 insight types and digit-bearing id prefixes; still rejects an unknown type', () => {
+    const raw = freshRaw();
+    const ins = (raw.insights as Record<string, unknown>[])[0]!;
+    ins.type = 'Lease';
+    ins.id = 'E5-01';
+    expect(PfDataset.safeParse(raw).success).toBe(true);
+    ins.type = 'Gossip';
+    expectThrowsSanitized(raw, 'insights.0.type');
   });
 
   it('rejects a period figure holding NaN or Infinity', () => {

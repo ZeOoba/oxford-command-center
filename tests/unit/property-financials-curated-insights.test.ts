@@ -15,7 +15,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { PF_MONTHLY_ENTITY_IDS, type OpexCategory, type PfDataset, type PfInsight, type PfPeriodFigures, type StandardPeriodId } from '@contracts/property-financials';
-import { computeLevers } from '@analytics/property-financials/levers';
+import { computeLevers, pmAssetIds } from '@analytics/property-financials/levers';
 import { pct } from '@analytics/property-financials/format';
 import { partialReason } from '@analytics/property-financials/periods';
 import { loadDataset } from './property-financials-helpers';
@@ -111,7 +111,7 @@ describe('curated insights: portfolio YoY recomputed from complete members', () 
 
 describe('curated insights: mechanically-derived impacts recomputed', () => {
   const lever = (id: string) => computeLevers(D).find((l) => l.id === id)!.value.value!;
-  const pmFy2025Tax = PF_MONTHLY_ENTITY_IDS.reduce((a, id) => {
+  const pmFy2025Tax = pmAssetIds(D).reduce((a, id) => {
     const p = D.properties[id];
     return a + (p.kind === 'monthly' ? (p.periods.FY2025.opex_by['Real estate & property tax'] ?? 0) : 0);
   }, 0);
@@ -131,7 +131,9 @@ describe('curated insights: mechanically-derived impacts recomputed', () => {
   });
 
   it('EXP-07 after v03.2: the management-fee lever is 0.5% of TTM26 revenue across the PM properties', () => {
-    const ttmRevenue = PF_MONTHLY_ENTITY_IDS.reduce((a, id) => a + (figures(id)?.TTM26?.revenue ?? 0), 0);
+    // PM assets = PM-export entities: the transcribed v07 entities (Northwood, solar) are not in the base.
+    expect(pmAssetIds(D)).toHaveLength(9);
+    const ttmRevenue = pmAssetIds(D).reduce((a, id) => a + (figures(id)?.TTM26?.revenue ?? 0), 0);
     expect(lever('mgmtFee')).toBeCloseTo(0.005 * ttmRevenue, 1);
     expect(lever('mgmtFee')).toBeCloseTo(pfGolden().locks.exp07Lever, 2); // value lock
     expect(shipped('EXP-07').annual_impact_usd).toBe(Math.round(lever('mgmtFee')));

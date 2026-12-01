@@ -56,7 +56,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { slug } from '../../src/contracts/common';
 import { canonicalAttribute } from '../../src/analytics/building-specs';
 import { rentStepEvents } from '../../src/analytics/property-financials/metrics';
-import { computeLevers } from '../../src/analytics/property-financials/levers';
+import { computeLevers, pmAssetIds } from '../../src/analytics/property-financials/levers';
 import {
   DEFAULT_SF,
   SYNTH_SEED,
@@ -1495,11 +1495,19 @@ function fixPfSums(real: Obj, syn: Obj): void {
             }
           }
         }
+        // The cube carries no energy_income (a month's revenue IS its energy income for the solar entity,
+        // monthly since v07): where the real period's energy_income was the revenue residual, keep it so,
+        // or the period revenue re-derived from its lines below would drift from the months.
+        const otherRev = (x: Obj): number => sumKeys(x, ['base_rent', 'vacancy_waivers', 'reimbursements', 'other_income']);
+        if ((num(r['energy_income']) ?? 0) !== 0 && held(num(r['energy_income']), (num(r['revenue']) ?? NaN) - otherRev(r), tol) && num(o['revenue']) !== null) {
+          o['energy_income'] = roundTo(num(o['revenue'])! - otherRev(o), 2);
+        }
         // period-only split (the months carry no recoveries): a drawn share of the period's own
         // drawn reimbursements, so utility_reimb (derived below) keeps its sign
         const sRe = num(o['reimbursements']);
         if ((num(r['recoveries']) ?? 0) > 0 && (num(r['reimbursements']) ?? 0) > 0 && sRe !== null && sRe > 0) {
-          o['recoveries'] = roundTo(sRe * uniform(`pf/${id}/${per}/recoveries-share`, 0.6, 0.95), 2);
+          // a real exact-zero utility part stays zero (zeros are kept): recoveries ARE the reimbursements
+          o['recoveries'] = num(r['utility_reimb']) === 0 ? sRe : roundTo(sRe * uniform(`pf/${id}/${per}/recoveries-share`, 0.6, 0.95), 2);
         }
       }
       const fromMonths = rp['kind'] === 'monthly' && months.length > 0;
@@ -1893,9 +1901,9 @@ function leverValue(d: Obj, id: string): number | null {
 }
 function pmTax(d: Obj): number {
   let t = 0;
-  for (const p of Object.values((d['properties'] as Obj | undefined) ?? {})) {
-    const e = p as Obj;
-    if (e['kind'] !== 'monthly') continue;
+  // the same PM-asset set as the levers (transcribed v07 entities excluded)
+  for (const id of pmAssetIds(d as never)) {
+    const e = ((d['properties'] as Obj)[id] as Obj | undefined) ?? {};
     t += num((((e['periods'] as Obj)['FY2025'] as Obj)['opex_by'] as Obj)['Real estate & property tax']) ?? 0;
   }
   return 0.05 * t;
@@ -1985,17 +1993,31 @@ function transformDataset(ctx: Ctx, d: Obj): Obj {
  *  block gets the same per-entity treatment as dataset.json; every other line is kept text. */
 function transformArtifact(ctx: Ctx, html: string): string {
   const ENTITY = new Set(['props', 'cube', 'movers', 'sf', 'ex', 'properties', 'monthly', 'history', 'account_movers']);
+  // Page script outside the data block can hardcode figures too (v07's "Latest P&Ls" specs: `var N={cats:
+  // [['rev','Base rent',801488,...` ). Every numeric literal of magnitude >= 1,000 on a kept line is a seeded
+  // draw keyed by its line and position; a bare 4-digit year (19xx / 20xx) is kept.
+  const scrubNumbers = (line: string, ln: number): string => {
+    let i = 0;
+    return line.replace(/\d[\d,]*(?:\.\d+)?/g, (tok) => {
+      const v = Number(tok.replace(/,/g, ''));
+      if (!Number.isFinite(v) || Math.abs(v) < 1000 || /^(19|20)\d\d$/.test(tok)) return tok;
+      return String(Math.abs(ctx.money(v, `art/line${ln}/${i++}`, '')));
+    });
+  };
   return html
     .split('\n')
-    .map((line) => {
+    .map((line, ln) => {
       const m = /^(<script type="application\/json" id="data">)(.*)(<\/script>\s*)$/.exec(line);
-      if (!m) return ctx.t(line) ?? line;
+      if (!m) return scrubNumbers(ctx.t(line) ?? line, ln);
       const d = JSON.parse(m[2]!) as Obj;
       const out: Obj = {};
       // A design reference with no consumer in code or tests: every amount is a plain banded draw
       // keyed by its location (no P&L structure needed).
       const leaf: PfLeaf = (path, field, v) => ctx.money(v, `art/${path.join('/')}`, field);
       for (const [k, v] of Object.entries(d)) {
+        // `xt` (dataset v04+: rent-roll tenant roster, lenders, carriers, account bid board) is real-data
+        // identity with no consumer here; the stand-in omits the block rather than alias every field.
+        if (k === 'xt') continue;
         if (ENTITY.has(k) && v && typeof v === 'object' && !Array.isArray(v)) {
           const block: Obj = {};
           for (const [id, x] of Object.entries(v)) {
@@ -2026,7 +2048,9 @@ function transformArtifact(ctx: Ctx, html: string): string {
     .join('\n');
 }
 
-function transformAnnualCsv(ctx: Ctx, text: string): string {
+/** A hand-normalised monthly-long CSV under scripts/property-financials/config/ (annual-statements.csv,
+ *  transcribed-monthly.csv): every amount a seeded draw keyed by `<name>/<row>`, free text replaced. */
+function transformAnnualCsv(ctx: Ctx, text: string, name = 'annual-statements'): string {
   const lines = text.replace(/\r\n/g, '\n').split('\n');
   const header = lines[0]!;
   const cols = header.split(',');
@@ -2037,9 +2061,9 @@ function transformAnnualCsv(ctx: Ctx, text: string): string {
     if (!line) return;
     // Fields are simple (no quoted commas) in this export; assert rather than guess.
     const f = line.split(',');
-    if (f.length !== cols.length || amountIdx < 0) throw new Error('annual-statements.csv: unexpected field count');
+    if (f.length !== cols.length || amountIdx < 0) throw new Error(`${name}.csv: unexpected field count`);
     // keyed by row; banded by the row's category (a per-SF opex band at the default SF, or generic)
-    const scaled = ctx.money(Number(f[amountIdx]), `csv/annual-statements/${row}`, catIdx >= 0 ? (f[catIdx] ?? '') : '');
+    const scaled = ctx.money(Number(f[amountIdx]), `csv/${name}/${row}`, catIdx >= 0 ? (f[catIdx] ?? '') : '');
     f[amountIdx] = Number.isInteger(scaled) ? `${scaled}.0` : String(scaled);
     out.push(f.map((x, i) => (i === amountIdx ? x : (ctx.t(x) ?? x))).join(','));
   });
@@ -2626,6 +2650,10 @@ export async function build(
   if (have('scripts/property-financials/config/annual-statements.csv')) {
     const csv = transformAnnualCsv(ctx, readFileSync(join(root, 'scripts/property-financials/config/annual-statements.csv'), 'utf8'));
     outputs.push(['scripts/property-financials/config/annual-statements.csv', () => csv]);
+  }
+  if (have('scripts/property-financials/config/transcribed-monthly.csv')) {
+    const csv = transformAnnualCsv(ctx, readFileSync(join(root, 'scripts/property-financials/config/transcribed-monthly.csv'), 'utf8'), 'transcribed-monthly');
+    outputs.push(['scripts/property-financials/config/transcribed-monthly.csv', () => csv]);
   }
   const artifactRel = 'tests/fixtures/property-financials/reference-artifact.html';
   if (have(artifactRel)) {

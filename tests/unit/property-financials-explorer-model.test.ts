@@ -30,6 +30,7 @@ import {
 import { applyLiveSf, type PfLiveSfBlock } from '@analytics/property-financials/live-sf';
 import { computeLevers, describeLeverRate, LEVERS } from '@analytics/property-financials/levers';
 import { periodLabel } from '@analytics/property-financials/periods';
+import { entityForInsight } from '../../src/modules/property-financials/model';
 import { loadDataset } from './property-financials-helpers';
 import { pfGolden } from './golden-helpers';
 
@@ -144,7 +145,7 @@ describe('property cards', () => {
     const latest: Record<PfEntityId, string> = {
       '1100 Rarig': '2025', '1900 Broadway': '2025', '29000 Info Lane': '2025', '3034 Westerville': '2025', '3540 E 5th': '2025',
       '3883 Livingston': '2026 (9 mo)', '9050 Red Branch': '2025', '9620 State 350': '2025', FVC: '2025',
-      '55 New Plant (EGFLLC)': '2025', '1851 South Club Solar': '2025',
+      '2203-2207 Northwood': '2025', '1851 South Club Solar': '2025', '55 New Plant (EGFLLC)': '2025',
     };
     for (const c of cards) {
       const label = latest[c.id];
@@ -254,7 +255,9 @@ describe('buildExplorer: every property', () => {
   });
 
   it('annual-only entities: no monthly series, honest note, no rent-step events', () => {
-    for (const id of ['55 New Plant (EGFLLC)', '1851 South Club Solar'] as const) {
+    // v07: the solar entity is monthly; 55 New Plant is the one annual-only entity.
+    expect(models['1851 South Club Solar'].monthly).toBe(true);
+    for (const id of ['55 New Plant (EGFLLC)'] as const) {
       const m = models[id];
       expect(m.monthly).toBe(false);
       expect(m.annualOnlyNote).toMatch(/annual/i);
@@ -276,7 +279,9 @@ describe('buildExplorer: every property', () => {
   });
 
   it('open portfolio-review items per property', () => {
-    expect(models.FVC.openItems.map((i) => i.id).sort()).toEqual(['EXP-04', 'REC-01', 'REV-01']);
+    const ids = models.FVC.openItems.map((i) => i.id);
+    expect(ids).toEqual(expect.arrayContaining(['EXP-04', 'REC-01', 'REV-01', 'FV-01']));
+    expect(ids.sort()).toEqual(D.insights.filter((i) => entityForInsight(i) === 'FVC').map((i) => i.id).sort());
   });
 
   it('category table: revenue then opex sections, totals tie to the period row', () => {
@@ -508,7 +513,7 @@ describe('What changed and why', () => {
   });
 
   it('annual entities: nature "annual" and the annual-only text', () => {
-    const w = whyView(D, '1851 South Club Solar');
+    const w = whyView(D, '55 New Plant (EGFLLC)');
     expect(w.pairs.map((p) => p.key)).toEqual(['2025']);
     const d0 = w.pairs[0]!.drivers[0]!;
     expect(d0.natureLabel).toBe('Annual');
@@ -531,7 +536,8 @@ describe('timeline + rent-step markers', () => {
   it('markers only for steps of at least the configured dollars a month, inside the window', () => {
     const all = timelineSeries(D, '9050 Red Branch', 'all')!;
     for (const m of all.markers) expect(Math.abs(m.event.b - m.event.a)).toBeGreaterThanOrEqual(EXPLORER_RULES.rentStepMinDollars);
-    expect(timelineSeries(D, '1851 South Club Solar', 'all')).toBeNull();
+    expect(timelineSeries(D, '55 New Plant (EGFLLC)', 'all')).toBeNull();
+    expect(timelineSeries(D, '1851 South Club Solar', 'all')).not.toBeNull(); // monthly since v07
   });
 });
 
@@ -697,5 +703,17 @@ describe('L1: recovery "+10 points" sensitivity is ONE number per entity', () =>
     const tenPoints = D.properties['29000 Info Lane'].periods.FY2025.pool * 0.1;
     expect(tenPoints).toBeCloseTo(L.pool29000TenPoints, 2); // value lock
     expect(text).toContain(`Each 10 points recovered is worth ${usd(tenPoints, 'f')} a year on the 2025 pool.`);
+  });
+});
+
+describe('Explorer: no recovery or management-fee reading on a non-building entity', () => {
+  it('every entity with no building SF (the solar entity) gets no Recovery or Management fee insight', () => {
+    const noBuilding = PF_ENTITY_IDS.filter((id) => D.sf[id].sf === null);
+    expect(noBuilding).toContain('1851 South Club Solar');
+    for (const id of noBuilding) {
+      const headings = explorerInsights(D, id).map((i) => i.heading);
+      expect(headings, id).not.toContain('Recovery');
+      expect(headings, id).not.toContain('Management fee');
+    }
   });
 });

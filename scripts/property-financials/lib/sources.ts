@@ -42,6 +42,9 @@ export interface SourcesConfig {
   readonly entityStatements: { readonly pattern: string; readonly entityGroup: number };
   readonly readableExtensions: readonly string[];
   readonly convertRequiredExtensions: readonly string[];
+  /** Source-relative paths ('/'-separated) never opened: files in a source folder that are not
+   *  statements this pipeline reads (e.g. a per-building trailing-12 summary). Reported as unsupported. */
+  readonly ignoredFiles: ReadonlyArray<{ readonly file: string; readonly reason: string }>;
 }
 
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -79,6 +82,18 @@ export function parseSourcesConfig(json: unknown): SourcesConfig {
     if (!Array.isArray(v) || v.some((x) => typeof x !== 'string' || !x.startsWith('.'))) throw new Error(`${where}: ${k} must be a list of ".ext" strings`);
     return v as string[];
   };
+  const ig = json.ignoredFiles ?? [];
+  if (!Array.isArray(ig)) throw new Error(`${where}: ignoredFiles must be an array`);
+  const ignoredFiles = ig.map((x, i) => {
+    const w = `${where} ignoredFiles[${i}]`;
+    if (!isRecord(x)) throw new Error(`${w}: must be an object`);
+    return { file: needString(x, 'file', w), reason: needString(x, 'reason', w) };
+  });
+  const seenIgnored = new Set<string>();
+  for (const { file } of ignoredFiles) {
+    if (seenIgnored.has(file)) throw new Error(`${where}: ignoredFiles lists "${file}" twice`);
+    seenIgnored.add(file);
+  }
   return {
     version: needString(json, 'version', where),
     sourceDirEnv: needString(json, 'sourceDirEnv', where),
@@ -88,6 +103,7 @@ export function parseSourcesConfig(json: unknown): SourcesConfig {
     entityStatements: { pattern, entityGroup: es.entityGroup },
     readableExtensions: list('readableExtensions').map((e) => e.toLowerCase()),
     convertRequiredExtensions: list('convertRequiredExtensions').map((e) => e.toLowerCase()),
+    ignoredFiles,
   };
 }
 
@@ -248,7 +264,15 @@ export async function collectSourceRecords(cfg: SourcesConfig, opts: CollectOpti
     coverage.set(`${role}\u0001${parsed.entity}`, cov);
   };
 
+  const ignored = new Map(cfg.ignoredFiles.map((x) => [x.file, x.reason]));
+  const ignoredHit = new Set<string>();
   const parseOne = async (path: string, entity: string, layout: StatementLayout | undefined, role: SourceRole): Promise<void> => {
+    const ignoreReason = ignored.get(rel(path));
+    if (ignoreReason !== undefined) {
+      ignoredHit.add(rel(path));
+      unsupported.push({ file: rel(path), reason: `ignored (sources.json ignoredFiles): ${ignoreReason}` });
+      return;
+    }
     const ext = extname(path).toLowerCase();
     let readFrom = path;
     if (cfg.convertRequiredExtensions.includes(ext)) {
@@ -320,6 +344,12 @@ export async function collectSourceRecords(cfg: SourcesConfig, opts: CollectOpti
     const kind = kinds.get(entity);
     if (kind === undefined) throw new Error(`${rel(f)} names entity "${entity}", which is not in config/entities.json (and matches no excludedEntities pattern)`);
     await parseOne(f, entity, undefined, kind === 'annual' ? 'dataset' : 'crosscheck');
+  }
+
+  // A stale ignoredFiles entry (file renamed or removed) would silently stop ignoring its successor.
+  // (A listed file that exists but sits under an excluded entity is never parsed, so is not stale.)
+  for (const { file } of cfg.ignoredFiles) {
+    if (!ignoredHit.has(file) && !existsSync(join(opts.sourceDir, file))) unsupported.push({ file, reason: 'sources.json ignoredFiles entry matched no source file (stale entry: remove it)' });
   }
 
   const coverageList: EntityCoverage[] = [...coverage.entries()]

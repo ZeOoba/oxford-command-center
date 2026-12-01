@@ -389,7 +389,12 @@ export function evaluationResults(p: PfMonthlyProperty, monthly?: MonthlyBaseRen
     opexExTaxRatio: onTtm(ratioOf(t.opex - t.opex_by[RE_TAX], t.revenue, noRevenue)),
     recoveryRatio: onTtm(recoveryRatio(t)),
     mgmtFeePct: onTtm(ratioOf(t.opex_by['Management fees'], t.revenue, noRevenue)),
-    contraRevenue: onTtm(ratioOf(Math.abs(t.vacancy_waivers), t.base_rent, 'no base rent in the period')),
+    // A transcribed category-level series (v07: Northwood) has no vacancy / waivers / bad-debt line: a
+    // zero there is a missing category, not a clean pass, so it is n/m rather than a green 0%.
+    contraRevenue:
+      /transcribed/i.test(p.source) && t.vacancy_waivers === 0
+        ? notMeaningful('transcribed category-level series carries no contra-revenue line')
+        : onTtm(ratioOf(Math.abs(t.vacancy_waivers), t.base_rent, 'no base rent in the period')),
     rentRunRateGrowth: runRate,
     utilityGrowth: growthWithFloor(...ytd('Utilities'), thresholds.utilityGrowth.minPriorBase ?? 0),
     repairsGrowth: growthWithFloor(...ytd('Repairs & maintenance'), thresholds.repairsGrowth.minPriorBase ?? 0),

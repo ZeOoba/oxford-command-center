@@ -15,7 +15,11 @@ import { EVALUATION_TEST_IDS, RAG_LABEL, THRESHOLDS, thresholdText, type Evaluat
 import { PropertyFinancialsModule } from '../../src/modules/property-financials/PropertyFinancialsModule';
 import { EvaluationView } from '../../src/modules/property-financials/EvaluationView';
 import { PF_KEYS } from '../../src/modules/property-financials/hooks';
-import { evaluationMatrix, filterWatchlist, topOpexMovers, WATCHLIST_ALL } from '../../src/modules/property-financials/model';
+import { evaluationMatrix, filterWatchlist, topOpexMovers, WATCHLIST_ALL, watchlistPropertyOptions } from '../../src/modules/property-financials/model';
+import { pmAssetIds } from '@analytics/property-financials/levers';
+
+/** Severity pill icons (components.tsx): High = filled circle, Medium = diamond, Low = hollow circle. */
+const SHAPE_BY_SEVERITY = { High: 'filled circle', Medium: 'diamond', Low: 'hollow circle' } as const;
 import type { PfDatasetResponse, PfInsightStatusResponse } from '../../src/modules/property-financials/types';
 import { loadDataset, loadDatasetText } from './property-financials-helpers';
 import { pfGolden } from './golden-helpers';
@@ -76,44 +80,47 @@ describe('Rent & NOI levers', () => {
     const rows = within(sens).getAllByRole('row').slice(1);
     expect(rows).toHaveLength(11);
     let util = 0;
-    for (const id of Object.keys(RAW.properties)) if (RAW.properties[id]!.kind === 'monthly') util += RAW.properties[id]!.periods.TTM26!.opex_by.Utilities!;
+    for (const id of pmAssetIds(D)) util += RAW.properties[id]!.periods.TTM26!.opex_by.Utilities!;
     const utilRow = rows.find((r) => r.textContent!.includes('Utilities: 10% reduction'))!;
     expect(utilRow.textContent).toContain(usd(util * 0.1, 'f'));
     const fishel = rows.find((r) => r.textContent!.includes('Fishel'))!;
     expect(fishel.textContent).toContain('$24,000');
     // the lease source cited in the basis (read from the dataset: synthetic in CI, ruling 2026-11-10)
     expect(fishel.textContent).toContain(D.leases.find((l) => l.property.startsWith('7658 Fishel'))!.source);
-    expect(within(p).getByText(/\[SPECULATIVE\]/)).toBeTruthy();
+    // the lever note is [SPECULATIVE]; v07 insight cards on the same page may carry the tag too
+    expect(within(p).getAllByText(/\[SPECULATIVE\]/).length).toBeGreaterThan(0);
     allTablesScrollInside(p);
   });
 
-  it('revenue + recovery cards: pill icon+label, id/type/property, Next step, impact or verify, workflow control', () => {
+  it('revenue + recovery + lease cards: pill icon+label, id/type/property, Next step, impact or verify, workflow control', () => {
     renderView('levers');
     const p = panel();
-    const want = D.insights.filter((i) => i.type === 'Revenue' || i.type === 'Recovery');
+    const want = D.insights.filter((i) => i.type === 'Revenue' || i.type === 'Recovery' || i.type === 'Lease');
     const cards = p.querySelectorAll('article[data-insight]');
     expect([...cards].map((c) => c.getAttribute('data-insight')).sort()).toEqual(want.map((i) => i.id).sort());
     const rev09 = p.querySelector('article[data-insight="REV-09"]') as HTMLElement;
     const pill = rev09.querySelector('.pf-pill')!;
-    expect(pill.textContent).toBe('High');
-    expect(pill.getAttribute('data-icon')).toBe('filled circle');
+    const sev09 = D.insights.find((i) => i.id === 'REV-09')!.severity;
+    expect(pill.textContent).toBe(sev09);
+    expect(pill.getAttribute('data-icon')).toBe(SHAPE_BY_SEVERITY[sev09]);
     expect(within(rev09).getByText('REV-09')).toBeTruthy();
     expect(within(rev09).getByText('1851 South Club Solar')).toBeTruthy();
     expect(within(rev09).getByText('Next step')).toBeTruthy();
     const rev09Impact = D.insights.find((i) => i.id === 'REV-09')!.annual_impact_usd!;
     expect(rev09Impact).toBe(pfGolden().locks.rev09Impact); // value lock (not read back from the same file)
-    expect(rev09Impact).toBeLessThan(0);
-    expect(within(rev09).getByTestId('pf-impact').textContent).toContain(`-${usd(Math.abs(rev09Impact), 'k')}`);
+    // v07 rewrote REV-09 as a one-time outage claim (positive); the card shows the sign as stored
+    expect(within(rev09).getByTestId('pf-impact').textContent).toContain(`${rev09Impact < 0 ? '-' : ''}${usd(Math.abs(rev09Impact), 'k')}`);
     const rev06 = p.querySelector('article[data-insight="REV-06"]') as HTMLElement;
     expect(within(rev06).getByTestId('pf-impact').textContent).toMatch(/verify.*No dollar estimate/);
     expect(within(rev06).getByRole('button', { name: 'Update status' })).toBeTruthy();
   });
 
-  it('base-rent run-rate table: nine rows; lease-up gaps are n/m with a reason', () => {
+  it('base-rent run-rate table: one row per building (solar excluded); lease-up gaps are n/m with a reason', () => {
     renderView('levers');
     const t = within(panel()).getByTestId('pf-runrate');
     const rows = within(t).getAllByRole('row').slice(1);
-    expect(rows).toHaveLength(PF_MONTHLY_ENTITY_IDS.length);
+    expect(rows).toHaveLength(PF_MONTHLY_ENTITY_IDS.length - 1);
+    expect(rows.some((r) => r.textContent!.includes('Solar'))).toBe(false);
     const liv = rows.find((r) => r.textContent!.includes('Livingston'))!;
     const nms = within(liv).getAllByLabelText(/^not meaningful: /);
     expect(nms.length).toBeGreaterThanOrEqual(4);
@@ -178,7 +185,8 @@ describe('Expense watchlist', () => {
     expect(ids(p)).toEqual(filterWatchlist(D.insights, { property: WATCHLIST_ALL, severity: 'High' }).map((i) => i.id));
     fireEvent.change(within(p).getByLabelText('Property'), { target: { value: 'Portfolio' } });
     expect(ids(p)).toEqual(filterWatchlist(D.insights, { property: 'Portfolio', severity: 'High' }).map((i) => i.id));
-    fireEvent.change(within(p).getByLabelText('Property'), { target: { value: '1100 Rarig' } });
+    const none = watchlistPropertyOptions(D.insights).slice(1).find((x) => filterWatchlist(D.insights, { property: x, severity: 'High' }).length === 0)!;
+    fireEvent.change(within(p).getByLabelText('Property'), { target: { value: none } });
     expect(ids(p)).toEqual([]);
     expect(within(p).getByText('No items match.')).toBeTruthy();
     expect(within(p).getByRole('status').textContent).toMatch(/0 items/);
@@ -215,9 +223,15 @@ describe('Expense watchlist', () => {
     const { rows: want, excluded } = topOpexMovers(D);
     expect(rows).toHaveLength(want.length);
     expect(rows.some((r) => r.textContent!.includes('Livingston'))).toBe(false);
-    expect(excluded.map((e) => e.entity)).toEqual(['3883 Livingston']);
+    const out = ['3883 Livingston', '2203-2207 Northwood', '1851 South Club Solar'] as const;
+    expect(excluded.map((e) => e.entity)).toEqual([...out].sort((a, b) => PF_MONTHLY_ENTITY_IDS.indexOf(a) - PF_MONTHLY_ENTITY_IDS.indexOf(b)));
+    const reason: Record<(typeof out)[number], string> = {
+      '3883 Livingston': 'partial period: 3 of 9 months (Jan-Sep 25)',
+      '2203-2207 Northwood': 'transcribed category-level series, no account detail',
+      '1851 South Club Solar': 'transcribed category-level series, no account detail',
+    };
     expect(within(p).getByTestId('pf-movers-excluded').textContent).toBe(
-      `Left out (partial comparison period, no year-over-year): ${D.properties['3883 Livingston'].label}: partial period: 3 of 9 months (Jan-Sep 25).`,
+      `Left out (no account-level year-over-year): ${excluded.map((e) => `${D.properties[e.entity].label}: ${reason[e.entity as (typeof out)[number]]}`).join('; ')}.`,
     );
     want.forEach((w, k) => {
       const cells = rows[k]!.querySelectorAll('td');
@@ -233,13 +247,13 @@ describe('Expense watchlist', () => {
 describe('Evaluation scorecard', () => {
   const SHAPE = { g: 'circle', a: 'diamond', r: 'triangle', n: 'hollow circle' } as const;
 
-  it('nine x eight matrix equal to the calc lib; every cell has icon shape + value text + status word', () => {
+  it('ten x eight matrix (every building with a monthly series) equal to the calc lib; every cell has icon shape + value text + status word', () => {
     renderView('evaluation');
     const p = panel();
     const m = evaluationMatrix(D);
     const t = within(p).getByTestId('pf-eval');
     const rows = within(t).getAllByRole('row').slice(1);
-    expect(rows).toHaveLength(9);
+    expect(rows).toHaveLength(10);
     m.forEach((row, k) => {
       const cells = rows[k]!.querySelectorAll('.pf-rag');
       expect(cells).toHaveLength(8);

@@ -12,6 +12,7 @@
     "data/cost-seg/cost-seg.json",
     "docs/superpowers/specs/2026-06-12-pfi-account-mapping-seed.json",
     "scripts/property-financials/config/annual-statements.csv",
+    "scripts/property-financials/config/transcribed-monthly.csv",
     "scripts/property-financials/config/curated/insights.json",
     "scripts/property-financials/config/curated/leases.json",
     "scripts/property-financials/config/curated/data_quality.json",

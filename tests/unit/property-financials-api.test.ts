@@ -108,8 +108,8 @@ describe('GET /dataset', () => {
     expect(res.status).toBe(200);
     const body = (await res.json()) as Record<string, unknown> & { dataset: { insights: unknown[] }; meta: Record<string, unknown> };
     expect(body.availability).toBe('ok');
-    expect(body.dataset.insights).toHaveLength(21);
-    expect(body.meta).toMatchObject({ version: 'v03', as_of: '2026-09-30', basis: 'cash', ageDays: 5, staleness: 'fresh' });
+    expect(body.dataset.insights).toHaveLength(57);
+    expect(body.meta).toMatchObject({ version: 'v07', as_of: '2026-09-30', basis: 'cash', ageDays: 5, staleness: 'fresh' });
     expect(body.meta.sha256).toMatch(/^[0-9a-f]{64}$/);
     expect(body.meta.csvSha256).toMatch(/^[0-9a-f]{64}$/);
   });
@@ -121,7 +121,7 @@ describe('GET /dataset', () => {
     const text = await res.text();
     const body = JSON.parse(text) as { availability: string; dataset: { insights: unknown[] } | null; meta: Record<string, unknown> };
     expect(body.availability).toBe('ok');
-    expect(body.dataset?.insights).toHaveLength(21);
+    expect(body.dataset?.insights).toHaveLength(57);
     expect(body.meta).toMatchObject({ csvSha256: null, csvError: 'monthly-long.csv: stat failed (ENOENT)' });
     expect(text).not.toContain('pf-api-');
     expect(text).not.toContain(root.replace(/\\/g, '\\\\'));
@@ -143,12 +143,12 @@ describe('GET /dataset', () => {
 });
 
 describe('GET /mapping', () => {
-  it('returns the 11-row entity → canonical id table with computed flags', async () => {
+  it('returns the 12-row entity → canonical id table with computed flags', async () => {
     const { app } = setup();
     const body = (await (await app.request('/mapping')).json()) as { rows: Array<{ entity: string; canonicalId: string | null; flags: Array<{ code: string }> }> };
-    expect(body.rows).toHaveLength(11);
+    expect(body.rows).toHaveLength(12);
     expect(body.rows.find((r) => r.entity === 'FVC')!.flags.map((f) => f.code)).toEqual(['FVC_SEPICH_MAPPING_INFERRED', 'SF_MISMATCH']);
-    expect(JSON.stringify(body)).not.toMatch(/northwood/i);
+    expect(body.rows.find((r) => r.entity === '2203-2207 Northwood')!.canonicalId).toBe('2203-2207-northwood-dr-salisbury-md');
   });
 });
 

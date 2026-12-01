@@ -39,8 +39,13 @@ describe('sources.json', () => {
       expect(known, `${f.folder} -> ${f.entity}`).toBe(true);
     }
     // Every registry entity with a PM folder has the layout the registry declares.
+    // The solar entity has no PM export folder: its monthly series is config/transcribed-monthly.csv.
     for (const e of REGISTRY.entities.filter((e) => e.kind === 'monthly')) {
       const f = SOURCES.pmFolders.find((x) => x.entity === e.id);
+      if (e.id === '1851 South Club Solar') {
+        expect(f).toBeUndefined();
+        continue;
+      }
       expect(f, `no PM folder for ${e.id}`).toBeDefined();
       expect(f!.layout).toBe(e.layout);
     }
@@ -151,8 +156,9 @@ function fakeReader(opened: string[]) {
 }
 
 function minimalConfig(): SourcesConfig {
-  // Same folders/pattern as the real config so the Northwood entry is exercised; nothing else differs.
-  return SOURCES;
+  // Same folders/pattern as the real config so the Northwood entry is exercised. ignoredFiles is
+  // emptied: the real entries name files this fake tree lacks (they would report as stale entries).
+  return { ...SOURCES, ignoredFiles: [] };
 }
 
 describe('collectSourceRecords on a synthetic tree', () => {
@@ -193,6 +199,38 @@ describe('collectSourceRecords on a synthetic tree', () => {
       ['b.xlsx', ['TOTAL ADJUSTMENTS']],
       ['c.xls', []],
     ]);
+  });
+
+  it('ignoredFiles: a declared file is never opened and is reported unsupported with its reason', async () => {
+    const { sourceDir, convertedDir } = tree();
+    const opened: string[] = [];
+    const cfg: SourcesConfig = { ...minimalConfig(), ignoredFiles: [{ file: 'Property Management P&Ls/1900 N Broadway/b.xlsx', reason: 'trailing-12 window, not a statement' }] };
+    const got = await collectSourceRecords(cfg, { sourceDir, convertedDir, mapping: MAPPING, registry: REGISTRY, readSheets: fakeReader(opened) });
+    expect(opened.some((p) => p.endsWith('b.xlsx'))).toBe(false);
+    expect(got.report.unsupported).toContainEqual({ file: 'Property Management P&Ls/1900 N Broadway/b.xlsx', reason: 'ignored (sources.json ignoredFiles): trailing-12 window, not a statement' });
+    expect(got.report.files.map((f) => f.file.split('/').pop())).toEqual(['a.xlsx', 'c.xls']);
+  });
+
+  it('ignoredFiles is optional and must be { file, reason } entries', () => {
+    expect(parseSourcesConfig(JSON.parse(readFileSync(resolve(CONFIG_DIR, 'sources.json'), 'utf8'))).ignoredFiles).toBeInstanceOf(Array);
+    const raw = JSON.parse(readFileSync(resolve(CONFIG_DIR, 'sources.json'), 'utf8')) as Record<string, unknown>;
+    expect(() => parseSourcesConfig({ ...raw, ignoredFiles: [{ file: 'x.xlsx' }] })).toThrow(/ignoredFiles\[0\]: reason/);
+    const { ignoredFiles: _omit, ...without } = raw;
+    expect(parseSourcesConfig(without).ignoredFiles).toEqual([]);
+  });
+
+  it('ignoredFiles: a duplicate entry is rejected', () => {
+    const raw = JSON.parse(readFileSync(resolve(CONFIG_DIR, 'sources.json'), 'utf8')) as Record<string, unknown>;
+    const e = { file: 'x.xlsx', reason: 'r' };
+    expect(() => parseSourcesConfig({ ...raw, ignoredFiles: [e, e] })).toThrow(/ignoredFiles lists "x.xlsx" twice/);
+  });
+
+  it('ignoredFiles: an entry that matches no source file is reported as stale', async () => {
+    const { sourceDir, convertedDir } = tree();
+    const cfg: SourcesConfig = { ...minimalConfig(), ignoredFiles: [{ file: 'Property Management P&Ls/1900 N Broadway/gone.xlsx', reason: 'r' }] };
+    const got = await collectSourceRecords(cfg, { sourceDir, convertedDir, mapping: MAPPING, registry: REGISTRY, readSheets: fakeReader([]) });
+    expect(got.report.unsupported).toContainEqual({ file: 'Property Management P&Ls/1900 N Broadway/gone.xlsx', reason: expect.stringMatching(/matched no source file/) });
+    expect(got.report.files.map((f) => f.file.split('/').pop())).toEqual(['a.xlsx', 'b.xlsx', 'c.xls']);
   });
 
   it('without a converted directory every binary .xls is unreadable, and nothing else changes', async () => {

@@ -54,7 +54,7 @@ describe('formatting helpers', () => {
   it('excluded notes come from dataset meta, parenthetical kept', () => {
     expect(excludedNotes(['2203-2207 Northwood (pending)'])).toEqual(['2203-2207 Northwood excluded (pending)']);
     expect(excludedNotes(['Somewhere'])).toEqual(['Somewhere excluded']);
-    expect(excludedNotes(D.meta.excluded)).toEqual(['2203-2207 Northwood excluded (pending)']);
+    expect(excludedNotes(D.meta.excluded)).toEqual([]);
   });
 });
 
@@ -174,8 +174,11 @@ describe('entity matching (no hardcoded lease-key table)', () => {
   });
 
   it('insights match their entity by label prefix; entityForInsight is the inverse', () => {
-    expect(insightsForEntity(D.insights, '55 New Plant (EGFLLC)').map((i) => i.id)).toEqual(['REV-08']);
-    expect(insightsForEntity(D.insights, 'FVC').map((i) => i.id).sort()).toEqual(['EXP-04', 'REC-01', 'REV-01']);
+    expect(insightsForEntity(D.insights, '55 New Plant (EGFLLC)').map((i) => i.id)).toContain('REV-08');
+    expect(insightsForEntity(D.insights, '55 New Plant (EGFLLC)').every((i) => /^55 New Plant/.test(i.property))).toBe(true);
+    const fvcIds = insightsForEntity(D.insights, 'FVC').map((i) => i.id);
+    expect(fvcIds).toEqual(expect.arrayContaining(['EXP-04', 'REC-01', 'REV-01']));
+    expect(fvcIds.sort()).toEqual(D.insights.filter((i) => entityForInsight(i) === 'FVC').map((i) => i.id).sort());
     const rev08 = D.insights.find((i) => i.id === 'REV-08')!;
     expect(entityForInsight(rev08)).toBe('55 New Plant (EGFLLC)');
     expect(entityForInsight(D.insights.find((i) => i.property === 'Portfolio')!)).toBeNull();
@@ -202,7 +205,9 @@ describe('scorecardRows', () => {
   it('one row per entity, PM monthly first then the annual entity statements', () => {
     expect(rows.map((r) => r.id)).toEqual(Object.keys(D.properties));
     expect(row('FVC').sourceNote).toBe('PM monthly, Feb 2022 to Sep 2026');
-    expect(row('1851 South Club Solar').sourceNote).toBe('Entity annual P&L');
+    expect(row('55 New Plant (EGFLLC)').sourceNote).toBe('Entity annual P&L');
+    expect(row('1851 South Club Solar').sourceNote).toBe('QuickBooks monthly (transcribed), Jan 2024 to Sep 2026');
+    expect(row('2203-2207 Northwood').sourceNote).toBe('QuickBooks monthly (transcribed), Nov 2024 to Sep 2026');
   });
 
   it('a partial FY is n/m with the partial-period reason (never a number)', () => {
@@ -216,13 +221,15 @@ describe('scorecardRows', () => {
     expect(row('FVC').runRateYoy).toEqual(runRateQ3Table(D.monthly.FVC).yoy_2026);
     expect(row('FVC').recovery).toEqual(recoveryRatio(fvc.periods.TTM26));
     expect(row('FVC').noiTtm.value).toBe(fvc.periods.TTM26.noi);
-    const solar = row('1851 South Club Solar');
-    for (const m of [solar.runRateYoy, solar.recovery, solar.noiTtm]) {
+    const np = row('55 New Plant (EGFLLC)');
+    for (const m of [np.runRateYoy, np.recovery, np.noiTtm]) {
       expect(m.value).toBeNull();
       expect(m.reason).toMatch(/annual/);
     }
-    const sfy = D.properties['1851 South Club Solar'].periods.FY2025;
-    expect(solar.margin.value).toBeCloseTo(sfy.noi / sfy.revenue, 12);
+    const nfy = D.properties['55 New Plant (EGFLLC)'].periods.FY2025;
+    expect(np.margin.value).toBeCloseTo(nfy.noi / nfy.revenue, 12);
+    // The solar entity is monthly now: TTM NOI is a figure, run-rate YoY n/m (no base rent).
+    expect(row('1851 South Club Solar').noiTtm.value).toBe(D.properties['1851 South Club Solar'].periods.TTM26.noi);
   });
 
   it('ratios come from the raw figures via ratio(), never the dataset\'s 2-dp fields (which must not be displayed anywhere)', () => {
@@ -251,8 +258,8 @@ describe('scorecardRows', () => {
       expect(fee('9050 Red Branch')).toBeLessThan(rounded('9050 Red Branch'));
       expect(fee('3540 E 5th')).toBeCloseTo(G['3540 E 5th']!, 10);
     }
-    // Annual entities: FY2025 raw ratios.
-    for (const id of ['55 New Plant (EGFLLC)', '1851 South Club Solar'] as const) {
+    // The annual entity: FY2025 raw ratios.
+    for (const id of ['55 New Plant (EGFLLC)'] as const) {
       const fy = D.properties[id].periods.FY2025;
       const s = row(id);
       expect(s.margin.value, `${id}/margin`).toBeCloseTo(fy.noi / fy.revenue, 12);
@@ -286,8 +293,11 @@ describe('scorecardRows', () => {
   });
 
   it('flags = number of review items for the entity', () => {
-    expect(row('FVC').flags).toBe(3);
-    expect(row('55 New Plant (EGFLLC)').flags).toBe(1);
+    // Counts follow the curated insight list (57 items in v07): FVC holds REV-01/REC-01/EXP-04 + FV-01..05.
+    for (const id of ['FVC', '55 New Plant (EGFLLC)', '2203-2207 Northwood'] as const) {
+      expect(row(id).flags, id).toBe(insightsForEntity(D.insights, id).length);
+    }
+    expect(row('FVC').flags).toBeGreaterThanOrEqual(3);
   });
 
   it('every n/m carries a reason', () => {

@@ -30,7 +30,7 @@ export function WatchlistView({ dataset: d, onOpenProperty }: { dataset: PfDatas
     <div>
       <h2>Expense watchlist</h2>
       <div className="pf-note" style={{ marginBottom: 12 }}>
-        Items to question, bid out, appeal or audit. Cash-basis timing can explain part of any single-period move, so each item names the comparison it uses.
+        Expense, tax and capital items to question, bid out, appeal or audit. Cash-basis timing can explain part of any single-period move, so each item names the comparison it uses.
       </div>
       <div className="pf-filters" role="group" aria-label="Filter expense items">
         <label htmlFor={propId}>Property</label>
@@ -95,7 +95,7 @@ export function WatchlistView({ dataset: d, onOpenProperty }: { dataset: PfDatas
         </div>
         {excluded.length > 0 && (
           <p className="pf-note" data-testid="pf-movers-excluded">
-            Left out (partial comparison period, no year-over-year): {excluded.map((e) => `${e.label}: ${e.reason}`).join('; ')}.
+            Left out (no account-level year-over-year): {excluded.map((e) => `${e.label}: ${e.reason}`).join('; ')}.
           </p>
         )}
         {taxDown && (

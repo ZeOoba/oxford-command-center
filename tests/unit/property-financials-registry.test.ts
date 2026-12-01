@@ -50,8 +50,8 @@ describe('entities.json agrees with the contract constants', () => {
     expect(REGISTRY.entities.filter((e) => e.sameStore).map((e) => e.id)).toEqual([...SAME_STORE]);
     // The contract lists the lease-up set in its own (non-dataset) order; membership is what must agree.
     expect(REGISTRY.entities.filter((e) => e.leaseUp).map((e) => e.id).sort()).toEqual([...LEASE_UP_EXCLUDED].sort());
-    // FY same-store = same-store PM exports + both annual entities (data dictionary "Same-store set").
-    expect(REGISTRY.entities.filter((e) => e.sameStoreFy).map((e) => e.id)).toEqual([...SAME_STORE, ...PF_ANNUAL_ENTITY_IDS]);
+    // FY same-store = same-store PM exports + the solar entity (transcribed monthly, v07) + the annual entity.
+    expect(REGISTRY.entities.filter((e) => e.sameStoreFy).map((e) => e.id)).toEqual([...SAME_STORE, '1851 South Club Solar', ...PF_ANNUAL_ENTITY_IDS]);
     for (const e of REGISTRY.entities) expect(e.sameStore && e.leaseUp, `${e.id} cannot be both same-store and lease-up`).toBe(false);
   });
 

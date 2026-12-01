@@ -107,10 +107,22 @@ export interface LeverResult {
  * annualized — summing six months of tax into an annual value would be). Same rule as the recoveryPool
  * lever, which is n/m when its single member is partial; a portfolio sum stays a value on the rest.
  */
+/**
+ * The PM assets the levers sum over: monthly entities backed by PM monthly exports. The v07 entities whose
+ * monthly series is a transcribed QuickBooks screenshot (Northwood, the solar entity) stay out, as in the
+ * reference artifact's levers (EXP-07 is 50 bps on the nine PM assets), until a PM export replaces the transcript.
+ */
+export function pmAssetIds(d: PfDataset): PfMonthlyEntityId[] {
+  return PF_MONTHLY_ENTITY_IDS.filter((id) => {
+    const p = d.properties[id];
+    return p.kind === 'monthly' && !/transcribed/i.test(p.source);
+  });
+}
+
 function pmSum(d: PfDataset, period: StandardPeriodId, pick: (f: PfPeriodFigures) => number): { total: number; excluded: string[] } {
   let total = 0;
   const excluded: string[] = [];
-  for (const id of PF_MONTHLY_ENTITY_IDS) {
+  for (const id of pmAssetIds(d)) {
     const p = d.properties[id];
     if (p.kind !== 'monthly') continue;
     const f = p.periods[period];

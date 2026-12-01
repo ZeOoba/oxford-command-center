@@ -18,6 +18,7 @@
 // Pure TypeScript: no fs — the CLI in scripts/property-financials/ supplies the parsed inputs.
 import { aggregateRows, indexRows, type LineType, type MonthlyLongRow, type RebuiltPeriod, type RowIndex } from './aggregate';
 import { driverNature, driverTiming, q3RunRate, rentStepEvents } from './metrics';
+import { checkTranscribedProvenance } from './normalize';
 import { pyRound } from './pyfloat';
 
 // -------------------------------------------------------------------------------------------------
@@ -393,6 +394,8 @@ export function buildDataset(input: BuildInputs): Record<string, unknown> {
     }
   }
   for (const e of registry.entities) if (!rowEntities.has(e.id)) throw new Error(`registry entity "${e.id}" has no rows in the CSV`);
+  // The registry's "transcribed" wording (scorecard label, lever base) must match the rows actually used.
+  checkTranscribedProvenance(rows, registry);
 
   const index = indexRows(rows);
   const opexCats = categories.opex;

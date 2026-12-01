@@ -20,7 +20,11 @@ import { z } from 'zod';
 // Constants
 // ---------------------------------------------------------------------------------------------
 
-/** The nine entities with PM monthly exports (in dataset order). */
+/**
+ * The entities with a monthly series (in dataset order): nine PM monthly exports, then two whose
+ * monthly series was hand-transcribed from QuickBooks screenshots (2203-2207 Northwood, Nov 2024 on;
+ * 1851 South Club Solar, the dataset window) — scripts/property-financials/config/transcribed-monthly.csv.
+ */
 export const PF_MONTHLY_ENTITY_IDS = [
   '1100 Rarig',
   '1900 Broadway',
@@ -31,12 +35,14 @@ export const PF_MONTHLY_ENTITY_IDS = [
   '9050 Red Branch',
   '9620 State 350',
   'FVC',
+  '2203-2207 Northwood',
+  '1851 South Club Solar',
 ] as const;
 
-/** The two entity-level annual QuickBooks statements (no monthly detail). */
-export const PF_ANNUAL_ENTITY_IDS = ['55 New Plant (EGFLLC)', '1851 South Club Solar'] as const;
+/** The entity-level annual QuickBooks statement (no monthly detail). */
+export const PF_ANNUAL_ENTITY_IDS = ['55 New Plant (EGFLLC)'] as const;
 
-/** All 11 entity ids. 2203-2207 Northwood is excluded by instruction (financials pending). */
+/** All 12 entity ids (dataset v07 entity set, 2026-11-30). */
 export const PF_ENTITY_IDS = [...PF_MONTHLY_ENTITY_IDS, ...PF_ANNUAL_ENTITY_IDS] as const;
 
 export type PfMonthlyEntityId = (typeof PF_MONTHLY_ENTITY_IDS)[number];
@@ -73,8 +79,8 @@ export const BELOW_LINE_KEYS = ['capex', 'dist', 'debt', 'inctax', 'noncash', 'n
 /** Same-store set: PM monthly exports with full history (trend / TTM / YTD views). */
 export const SAME_STORE = ['1100 Rarig', '1900 Broadway', '29000 Info Lane', '3540 E 5th', '9050 Red Branch', 'FVC'] as const;
 
-/** Excluded from trend views: lease-up or partial history. */
-export const LEASE_UP_EXCLUDED = ['9620 State 350', '3034 Westerville', '3883 Livingston'] as const;
+/** Excluded from trend views: lease-up or partial history (Northwood: acquired 2024-10, Oct 2024 missing). */
+export const LEASE_UP_EXCLUDED = ['9620 State 350', '3034 Westerville', '3883 Livingston', '2203-2207 Northwood'] as const;
 
 /** The six standard periods every monthly entity carries. */
 export const STANDARD_PERIODS = ['FY2024', 'FY2025', 'YTD25', 'YTD26', 'TTM25', 'TTM26'] as const;
@@ -267,7 +273,10 @@ export const PfMonthlyProperty = z
     /** null when either side of the comparison is partial / absent. */
     yoy: z.object(fixedShape(MONTHLY_COMPARISONS, PfMonthlyYoy.nullable())).strict(),
     base_rent_runrate_q3: PfRunRateQ3,
-    ...SfFields,
+    // Present for every building; absent only for the solar entity (no building SF, sf block null).
+    sf: SfFields.sf.optional(),
+    leased_sf: SfFields.leased_sf.optional(),
+    occupancy: SfFields.occupancy.optional(),
   })
   .strict();
 export type PfMonthlyProperty = z.infer<typeof PfMonthlyProperty>;
@@ -366,11 +375,16 @@ export type PfAccountMovers = z.infer<typeof PfAccountMovers>;
 // ---------------------------------------------------------------------------------------------
 
 export const PF_SEVERITIES = ['High', 'Medium', 'Low'] as const;
-export const PF_INSIGHT_TYPES = ['Revenue', 'Expense', 'Recovery'] as const;
+
+/** Insight id: prefix + number (REV-01, NP-01, E5-01: a prefix may carry digits after its first
+ *  letter). The ONE definition: the insight-status store (server/property-financials/status-store.ts)
+ *  imports it, so a widened id can never validate here and 404 there. */
+export const PF_INSIGHT_ID_RE = /^[A-Z][A-Z0-9]*-\d+$/;
+export const PF_INSIGHT_TYPES = ['Revenue', 'Expense', 'Recovery', 'Lease', 'Capital', 'Tax'] as const;
 
 export const PfInsight = z
   .object({
-    id: z.string().regex(/^[A-Z]+-\d+$/),
+    id: z.string().regex(PF_INSIGHT_ID_RE),
     severity: z.enum(PF_SEVERITIES),
     type: z.enum(PF_INSIGHT_TYPES),
     /** Entity id, 'Portfolio', or a lease-only property (7658 Fishel). */
