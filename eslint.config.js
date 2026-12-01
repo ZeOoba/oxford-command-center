@@ -7,7 +7,9 @@ import tseslint from 'typescript-eslint';
 export default tseslint.config(
   // '.claude' holds Claude-system runtime scripts (e.g. Workflow scripts that legally use
   // top-level return/await) — not app source; eslint must not parse them as ES modules.
-  { ignores: ['dist', 'dist-server', 'dev-dist', 'coverage', 'playwright-report', 'node_modules', '.claude', '.claire', '.worktrees', '.wrangler'] },
+  // '**/.tmp-*' / '**/*.tmp-*': gitignored scratch scripts (.gitignore `*.tmp-*`). They never show in
+  // `git status` yet failed `--max-warnings 0` lint in the full gate (2026-12-01, scripts/.tmp-q402b.ts).
+  { ignores: ['dist', 'dist-server', 'dev-dist', 'coverage', 'playwright-report', 'node_modules', '.claude', '.claire', '.worktrees', '.wrangler', '**/.tmp-*', '**/*.tmp-*'] },
   {
     extends: [js.configs.recommended, ...tseslint.configs.recommended],
     files: ['**/*.{ts,tsx}'],
