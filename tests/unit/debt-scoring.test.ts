@@ -241,7 +241,9 @@ describe('C-2 TC4b — refiCashSavingsPct: post-refi annual cash savings as % of
     // even though DSCR/LTV/maturity headroom all clear the cash-out signal thresholds.
     insertLoan(db, { rate: null, ltv: 0.25, monthly_pmt: 2_000, months_to_maturity: 30 });
     const metrics = [makePeriodMetrics({ propertyId: 'prop-a', noi: 120_000 })];
-    const results = scoreDebtPositions(db, metrics, MARKET_5Y);
+    // Pinned to the fixture's snapshot_date: the stored 30 months is discounted by the time elapsed
+    // since the snapshot, so on the wall clock it fell to the 24-month cash-out gate on 2026-12-01.
+    const results = scoreDebtPositions(db, metrics, MARKET_5Y, '2026-06-01');
     const s = results.find((r) => r.propertyId === 'prop-a')!;
     expect(s.signal).toBe('cash-out');
     expect(s.refiCashSavingsPct).toBeNull();
@@ -475,7 +477,7 @@ describe('cash-out signal', () => {
       months_to_maturity: 36,
     });
     const metrics = [makePeriodMetrics({ propertyId: 'prop-a', noi: 200_000 })];
-    const results = scoreDebtPositions(db, metrics, MARKET_5Y);
+    const results = scoreDebtPositions(db, metrics, MARKET_5Y, '2026-06-01'); // pinned to snapshot_date (else 36mo decays past the gate ~2027-06)
     const s = results.find((r) => r.propertyId === 'prop-a')!;
     expect(s.signal).toBe('cash-out');
   });
@@ -855,7 +857,8 @@ describe('scoreDebtPositions — ltv/rate collision defense (round 7 follow-up)'
     // signal='cash-out' on a governor that was never actually verified.
     insertLoan(db, { rate: 0.065, ltv: 0.065, monthly_pmt: 2_000, months_to_maturity: 36 });
     const metrics = [makePeriodMetrics({ propertyId: 'prop-a', noi: 200_000 })];
-    const s = scoreDebtPositions(db, metrics, MARKET_5Y).find((r) => r.propertyId === 'prop-a')!;
+    const s = scoreDebtPositions(db, metrics, MARKET_5Y, '2026-06-01').find((r) => r.propertyId === 'prop-a')!;
+    // (Pinned to snapshot_date so maturity stays > 24: only the collision guard can produce 'hold'.)
     // The colliding ltv is never trusted as data — unknown governor → hold, not action.
     expect(s.ltv).toBeNull();
     expect(s.ltvHeadroom).toBeNull();
