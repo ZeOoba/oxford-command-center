@@ -4,7 +4,7 @@ import { loadEnvFile } from './load-env';
 // override an already-present empty var — see load-env.ts).
 loadEnvFile();
 
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { basename, join, resolve, sep } from 'node:path';
 import { serve } from '@hono/node-server';
@@ -24,6 +24,7 @@ import { searchDocuments, docStatus, warmDocIndex, docIndexBuiltAt } from './sou
 import { getMacro } from './macro/getMacro';
 import { serverPort } from './config';
 import { loadInboxState, runAlertAction } from './alerts/store';
+import { readBriefHealth } from './brief/health-file';
 import { AlertActionInput } from '../src/contracts/alerts';
 import { openWarehouse } from './warehouse/db';
 import type { WarehouseDb } from './warehouse/db';
@@ -306,24 +307,14 @@ app.get('/api/health', (c) => {
   // must not 500 the whole /api/health response — and the Data Feeds card with it. Fail closed to
   // null (same "no run recorded yet" UI as the file never having existed), warn once rather than
   // per request.
-  let briefHealth: { ranAt: string; briefSent: boolean; alertsSent: number; failures: string[] } | null = null;
-  let briefReadError: string | null = null;
-  try {
-    briefHealth = existsSync('data/brief-health.json')
-      ? (JSON.parse(readFileSync('data/brief-health.json', 'utf8')) as {
-          ranAt: string;
-          briefSent: boolean;
-          alertsSent: number;
-          failures: string[];
-        })
-      : null;
-  } catch (err) {
-    if (!briefHealthReadWarned) {
-      briefHealthReadWarned = true;
-      console.warn('[health] failed to read/parse data/brief-health.json — serving null:', err instanceof Error ? err.message : String(err));
-    }
-    briefHealth = null;
-    briefReadError = err instanceof Error ? err.message : String(err);
+  // Same path the brief writes (BRIEF_HEALTH_PATH, default data/brief-health.json) — 2026-12-02: a
+  // hardcoded cwd-relative read graded the brief "missing" on the live server (cwd = main-live).
+  const briefRead = readBriefHealth();
+  const briefHealth = briefRead.health;
+  const briefReadError = briefRead.error;
+  if (briefReadError !== null && !briefHealthReadWarned) {
+    briefHealthReadWarned = true;
+    console.warn(`[health] failed to read/parse ${briefRead.path} — serving null:`, briefReadError);
   }
   const snap = brain.getSnapshot();
   const arDates = Object.values(snap?.tenantArrears ?? {})

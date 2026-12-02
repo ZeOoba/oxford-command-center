@@ -7,6 +7,7 @@ import { evaluateConditions, extractDgs5MarketRate } from '../../src/analytics/c
 import { loadStateChecked, saveState, diffCriticalAlerts, shouldSendBrief, etNow, type AlertState } from './state';
 import { renderBrief, renderAlert, type Email } from './render';
 import { sendEmail, type SendResult } from './send';
+import { briefHealthPath } from './health-file';
 import { openWarehouseReadOnly } from '../warehouse/db';
 import { insuranceConditions, insuranceWarehouseDriftConditions, fetchCurrentInsuranceRows } from '../warehouse/insurance-conditions';
 import { propertyConditionConditions } from '../warehouse/property-condition-conditions';
@@ -27,8 +28,8 @@ function workbookDataMonth(): string {
 const ALERT_RECIPIENTS = ['ggoldberg@oxfordra.net'];
 const BRIEF_RECIPIENTS = ['ggoldberg@oxfordra.net'];
 const DASHBOARD_URL = process.env.BRIEF_DASHBOARD_URL ?? 'https://ora-command-center.pages.dev';
-// Resolved per write (not at import) so a test or caller can redirect it after the module loads.
-const healthPath = (): string => process.env.BRIEF_HEALTH_PATH ?? 'data/brief-health.json';
+// Shared with the /api/health reader so both resolve the same file (2026-12-02).
+const healthPath = briefHealthPath;
 
 /** Daily-brief DSCR line: the lowest workbook DSCR, plus the rows whose blank NOI / Debt Service leave
  *  the DSCR picture incomplete (audit 2026-11-12 HIGH #2: a nulled 0x cell must not vanish silently). */
