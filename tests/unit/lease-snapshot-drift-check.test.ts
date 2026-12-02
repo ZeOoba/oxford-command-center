@@ -18,7 +18,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import type { PortfolioSnapshot } from '../../src/contracts/index';
-import { businessKey, computeDrift, evaluateAnomalyFloor, evaluateReconciliationGate, formatDriftReport, loadPrevious, requireLiveDealsSource, type AnomalyFloorResult, type DriftLeaseView } from '../../scripts/lease-snapshot-drift-check';
+import { disambiguateLeaseIds } from '../../server/workbook/sheets/ids';
+import { businessKey, computeDrift, driftAlertsLine, evaluateAnomalyFloor, evaluateReconciliationGate, formatDriftReport, loadPrevious, requireLiveDealsSource, type AnomalyFloorResult, type DriftLeaseView } from '../../scripts/lease-snapshot-drift-check';
 
 /** Asserts refusal and narrows the discriminated union so `.reason` type-checks below. */
 function expectRefused(result: AnomalyFloorResult): { refuse: true; reason: string } {
@@ -796,5 +797,366 @@ describe('requireLiveDealsSource', () => {
     const r = requireLiveDealsSource('/tmp/portfolio.json', true);
     expect(r.refuse).toBe(false);
     if (!r.refuse) expect(r.warning).toContain('seed placeholder set');
+  });
+});
+
+/**
+ * 2026-12-01: drift ALERTS -- the two silent-damage shapes a human must look at before trusting the
+ * snapshot, lifted out of the routine drift report (which also carries every ordinary renewal).
+ *
+ *  1. Slot swap with the old lease still in term -- the 2026-11-25 roster row-69 shape: a manual
+ *     workbook edit overwrote 29000 Information Lane 402 with another tenant, so the in-term lease
+ *     vanished and a different tenant appeared on the same property + unit. The routine report
+ *     showed it only as one unrelated removal plus one unrelated addition; the dangling lease id
+ *     then failed the full reconcile gate for three nights.
+ *  2. Rent to $0 on a lease that is still in force (Active / Expiring Soon) -- the 2026-09-07 shape.
+ *     $0 on an Expired or Vacant lease is the normal vacancy path and stays routine.
+ *  3. An in-term lease removed with no same-unit replacement (row deleted, or pasted over by a copy
+ *     of another row) -- added in review round 1, counted per business key since round 2.
+ * Synthetic names, real shapes.
+ */
+function rowOverwriteIncident(): { previous: DriftLeaseView[]; current: DriftLeaseView[] } {
+  const previous = [
+    lease({ id: 'info-lane-402-fixture-components', propertyKey: '29000 Information Lane', unit: '402', company: 'Fixture Components Inc', status: 'Active', leaseEnd: '2026-12-31', monthsToExpiry: 1 }),
+    lease({ id: 'info-lane-401-fixture-bay', propertyKey: '29000 Information Lane', unit: '401', company: 'Fixture Bay LLC' }),
+  ];
+  const current = [
+    lease({ id: 'info-lane-402-fixture-bay', propertyKey: '29000 Information Lane', unit: '402', company: 'Fixture Bay LLC' }),
+    lease({ id: 'info-lane-401-fixture-bay', propertyKey: '29000 Information Lane', unit: '401', company: 'Fixture Bay LLC' }),
+  ];
+  return { previous, current };
+}
+
+describe('computeDrift — slotSwaps (the 2026-11-25 row-overwrite shape)', () => {
+  it('pairs an in-term lease that vanished with a different tenant on the same property + unit, and marks it in term', () => {
+    const { previous, current } = rowOverwriteIncident();
+    const drift = computeDrift(previous, current);
+
+    expect(drift.slotSwaps).toHaveLength(1);
+    expect(drift.slotSwaps[0]!.previous.id).toBe('info-lane-402-fixture-components');
+    expect(drift.slotSwaps[0]!.current.id).toBe('info-lane-402-fixture-bay');
+    expect(drift.slotSwaps[0]!.inTerm).toBe(true);
+    // Report-only pairing: the removal and addition stay in their buckets (the anomaly floor and the
+    // existing lists are unchanged).
+    expect(drift.genuinelyRemoved.map((l) => l.id)).toEqual(['info-lane-402-fixture-components']);
+    expect(drift.genuinelyNew.map((l) => l.id)).toEqual(['info-lane-402-fixture-bay']);
+  });
+
+  it('marks a swap NOT in term when the departing row was Expired or Vacant (ordinary re-leasing)', () => {
+    for (const status of ['Expired', 'Vacant'] as const) {
+      const previous = [lease({ id: 'old', unit: '105', company: 'Old Tenant LLC', status, monthsToExpiry: -3 })];
+      const current = [lease({ id: 'new', unit: '105', company: 'New Tenant LLC' })];
+      const drift = computeDrift(previous, current);
+      expect(drift.slotSwaps).toHaveLength(1);
+      expect(drift.slotSwaps[0]!.inTerm).toBe(false);
+    }
+  });
+
+  it('treats Expiring Soon as in term', () => {
+    const previous = [lease({ id: 'old', unit: '105', company: 'Old Tenant LLC', status: 'Expiring Soon' })];
+    const current = [lease({ id: 'new', unit: '105', company: 'New Tenant LLC' })];
+    expect(computeDrift(previous, current).slotSwaps[0]!.inTerm).toBe(true);
+  });
+
+  it('does not pair across different units or different properties', () => {
+    const previous = [lease({ id: 'old', unit: '105', company: 'Old Tenant LLC' })];
+    expect(computeDrift(previous, [lease({ id: 'new', unit: '106', company: 'New Tenant LLC' })]).slotSwaps).toHaveLength(0);
+    expect(computeDrift(previous, [lease({ id: 'new', propertyKey: 'morrison', unit: '105', company: 'New Tenant LLC' })]).slotSwaps).toHaveLength(0);
+  });
+
+  it('does not report a swap when the old lease is still present (both on the slot is not a replacement)', () => {
+    const previous = [lease({ id: 'old', unit: '105', company: 'Old Tenant LLC' })];
+    const current = [previous[0]!, lease({ id: 'new', unit: '105', company: 'New Tenant LLC' })];
+    expect(computeDrift(previous, current).slotSwaps).toHaveLength(0);
+  });
+
+  it('refuses to pair when the slot is shared by more than one lease on either side (multi-tenant slot)', () => {
+    const previous = [
+      lease({ id: 'old-a', unit: '105', company: 'Old A LLC' }),
+      lease({ id: 'old-b', unit: '105', company: 'Old B LLC' }),
+    ];
+    const current = [lease({ id: 'new', unit: '105', company: 'New Tenant LLC' })];
+    expect(computeDrift(previous, current).slotSwaps).toHaveLength(0);
+    const previous2 = [lease({ id: 'old', unit: '105', company: 'Old Tenant LLC' })];
+    const current2 = [
+      lease({ id: 'new-a', unit: '105', company: 'New A LLC' }),
+      lease({ id: 'new-b', unit: '105', company: 'New B LLC' }),
+    ];
+    expect(computeDrift(previous2, current2).slotSwaps).toHaveLength(0);
+  });
+
+  it('never treats a re-keyed lease (same tenant, new id) as a swap', () => {
+    const previous = [lease({ id: 'banwick-2802-105', unit: '105', company: 'Acme LLC' })];
+    const current = [lease({ id: 'banwick-2802-acme-llc', unit: '105', company: 'Acme LLC' })];
+    const drift = computeDrift(previous, current);
+    expect(drift.rekeyed).toHaveLength(1);
+    expect(drift.slotSwaps).toHaveLength(0);
+  });
+
+  it('pairs a single-tenant building (null unit) only when the property has exactly one lease on each side', () => {
+    const previous = [lease({ id: 'old', propertyKey: '7658 fishel', unit: null, company: 'Old Tenant LLC' })];
+    const current = [lease({ id: 'new', propertyKey: '7658 fishel', unit: null, company: 'New Tenant LLC' })];
+    expect(computeDrift(previous, current).slotSwaps).toHaveLength(1);
+  });
+});
+
+describe('formatDriftReport — alerts', () => {
+  it('counts an in-term slot swap as an alert and leads the report with it', () => {
+    const { previous, current } = rowOverwriteIncident();
+    const report = formatDriftReport(computeDrift(previous, current), previous, current);
+
+    expect(report.hasDrift).toBe(true);
+    expect(report.alerts).toBe(1);
+    expect(report.lines[0]).toMatch(/Lease drift detected/);
+    const alertHeader = report.lines.findIndex((l) => /ALERTS \(1\)/.test(l));
+    expect(alertHeader).toBeGreaterThan(0);
+    // The alert section comes before every routine section.
+    const firstRoutine = report.lines.findIndex((l) => /Genuinely (new|removed) leases/.test(l));
+    expect(alertHeader).toBeLessThan(firstRoutine);
+    const body = report.lines.join('\n');
+    expect(body).toContain('Fixture Components Inc');
+    expect(body).toContain('Fixture Bay LLC');
+    expect(body).toMatch(/29000 Information Lane 402/);
+  });
+
+  it('counts a rent drop to $0 on an in-force lease as an alert, but not on an Expired one', () => {
+    const { previous, current } = rentZeroOutIncident(); // two Expired, one Active
+    const report = formatDriftReport(computeDrift(previous, current), previous, current);
+    expect(report.alerts).toBe(1);
+    const start = report.lines.findIndex((l) => /ALERTS/.test(l));
+    const end = report.lines.findIndex((l, i) => i > start && l === '');
+    const alertBlock = report.lines.slice(start, end === -1 ? undefined : end).join('\n');
+    expect(alertBlock).toContain('Fixture Consulting Group');
+    expect(alertBlock).not.toContain('Fixture Tint Co');
+  });
+
+  it('counts Expiring Soon as in force for a rent drop to $0', () => {
+    const previous = [lease({ id: 'a', company: 'Acme LLC', status: 'Expiring Soon' })];
+    const current = [{ ...previous[0]!, annualRent: 0 }];
+    expect(formatDriftReport(computeDrift(previous, current), previous, current).alerts).toBe(1);
+  });
+
+  it('does not alert on routine drift: renewals, re-lettings, expired zero-outs, or a not-in-term swap', () => {
+    const previous = [
+      lease({ id: 'renew', unit: '101', company: 'Renewing LLC', leaseEnd: '2026-12-31' }),
+      lease({ id: 'expired', unit: '102', company: 'Gone LLC', status: 'Expired', monthsToExpiry: -2 }),
+      lease({ id: 'vacant-103', unit: '103', company: 'Vacant', status: 'Vacant', annualRent: 0 }),
+    ];
+    const current = [
+      lease({ id: 'renew', unit: '101', company: 'Renewing LLC', leaseEnd: '2029-12-31' }),
+      lease({ id: 'expired', unit: '102', company: 'Gone LLC', status: 'Expired', monthsToExpiry: -2, annualRent: 0 }),
+      lease({ id: 'new-103', unit: '103', company: 'New Tenant LLC' }),
+    ];
+    const report = formatDriftReport(computeDrift(previous, current), previous, current);
+    expect(report.hasDrift).toBe(true);
+    expect(report.alerts).toBe(0);
+    expect(report.lines.join('\n')).not.toMatch(/ALERTS/);
+  });
+
+  it('reports zero alerts on a baseline run and on a clean run', () => {
+    const current = [lease({ id: 'a', company: 'Acme LLC', status: 'Active', annualRent: 0 })];
+    expect(formatDriftReport(computeDrift([], current), [], current).alerts).toBe(0);
+    expect(formatDriftReport(computeDrift(current, current), current, current).alerts).toBe(0);
+  });
+
+  it('lists every slot swap, in term or not, in a routine section so a re-letting is still visible', () => {
+    const previous = [lease({ id: 'old', unit: '105', company: 'Old Tenant LLC', status: 'Expired', monthsToExpiry: -3 })];
+    const current = [lease({ id: 'new', unit: '105', company: 'New Tenant LLC' })];
+    const report = formatDriftReport(computeDrift(previous, current), previous, current);
+    expect(report.lines.join('\n')).toMatch(/Same unit, different tenant \(1\)/);
+  });
+});
+
+describe('formatDriftReport — alerts, review round 1 (wf_8402880a-900)', () => {
+  it('alerts on an in-term lease that vanished with no same-unit replacement (row deleted)', () => {
+    const previous = [
+      lease({ id: 'a', unit: '401', company: 'Alpha LLC' }),
+      lease({ id: 'b', unit: '402', company: 'Bravo LLC' }),
+    ];
+    const current = [previous[0]!];
+    const report = formatDriftReport(computeDrift(previous, current), previous, current);
+    expect(report.alerts).toBe(1);
+    expect(report.lines.join('\n')).toMatch(/In-term lease removed with no replacement: .*402 \| Bravo LLC/);
+  });
+
+  it('alerts on an in-term row pasted over by a copy of another row (the ambiguous-key variant)', () => {
+    const previous = [
+      lease({ id: 'a', unit: '401', company: 'Alpha LLC' }),
+      lease({ id: 'b', unit: '402', company: 'Bravo LLC' }),
+    ];
+    const current = [previous[0]!, lease({ id: 'a-2', unit: '401', company: 'Alpha LLC' })];
+    expect(formatDriftReport(computeDrift(previous, current), previous, current).alerts).toBe(1);
+  });
+
+  it('does not alert twice on an in-term swap (the removed side is already covered by the swap alert)', () => {
+    const previous = [lease({ id: 'old', unit: '105', company: 'Old Tenant LLC' })];
+    const current = [lease({ id: 'new', unit: '105', company: 'New Tenant LLC' })];
+    expect(formatDriftReport(computeDrift(previous, current), previous, current).alerts).toBe(1);
+  });
+
+  it('does not alert on an Expired, Vacant or Unknown row being removed', () => {
+    for (const status of ['Expired', 'Vacant', 'Unknown'] as const) {
+      const previous = [lease({ id: 'keep', unit: '401', company: 'Keep LLC' }), lease({ id: 'gone', unit: '402', company: 'Gone LLC', status })];
+      const current = [previous[0]!];
+      expect(formatDriftReport(computeDrift(previous, current), previous, current).alerts).toBe(0);
+    }
+  });
+
+  it('does not alert when a re-keyed lease leaves its old id (same tenant, new id)', () => {
+    const previous = [lease({ id: 'banwick-2802-105', unit: '105', company: 'Acme LLC' })];
+    const current = [lease({ id: 'banwick-2802-acme-llc', unit: '105', company: 'Acme LLC' })];
+    expect(formatDriftReport(computeDrift(previous, current), previous, current).alerts).toBe(0);
+  });
+
+  it('alerts on a $0 rent when the same edit cleared the status cell of an in-force lease (now Unknown)', () => {
+    const previous = [lease({ id: 'b', unit: '402', company: 'Bravo LLC', status: 'Active' })];
+    const current = [{ ...previous[0]!, status: 'Unknown' as const, annualRent: 0 }];
+    expect(formatDriftReport(computeDrift(previous, current), previous, current).alerts).toBe(1);
+  });
+
+  it('does not alert on a $0 rent on a lease that ran out (Active -> Expired)', () => {
+    const previous = [lease({ id: 'b', unit: '402', company: 'Bravo LLC', status: 'Active' })];
+    const current = [{ ...previous[0]!, status: 'Expired' as const, annualRent: 0 }];
+    expect(formatDriftReport(computeDrift(previous, current), previous, current).alerts).toBe(0);
+  });
+
+  it('emits alert lines in a stable order regardless of workbook row order', () => {
+    const previous = [
+      lease({ id: 'z', unit: '409', company: 'Zulu LLC' }),
+      lease({ id: 'a', unit: '401', company: 'Alpha LLC' }),
+      lease({ id: 'm', unit: '405', company: 'Mike LLC' }),
+    ];
+    const current = previous.map((l) => ({ ...l, annualRent: 0 }));
+    const alertBlock = (p: DriftLeaseView[], c: DriftLeaseView[]) => {
+      const all = formatDriftReport(computeDrift(p, c), p, c).lines;
+      const start = all.findIndex((l) => /ALERTS/.test(l));
+      const end = all.findIndex((l, i) => i > start && l === '');
+      return all.slice(start, end).join('\n');
+    };
+    expect(alertBlock(previous, current)).toMatch(/Alpha[\s\S]*Mike[\s\S]*Zulu/);
+    expect(alertBlock([...previous].reverse(), [...current].reverse())).toBe(alertBlock(previous, current));
+  });
+});
+
+/**
+ * Review round 2 (wf_4301a011-3aa): when two rows share property + unit + tenant (an old lease row
+ * beside its renewal), disambiguateLeaseIds gives one the base id and the other "-2", ordered by
+ * leaseEnd ascending, nulls last. Deleting one row hands the base id to the survivor, so a per-id
+ * comparison reads a deletion as a status change (missed alert) or a stale-row cleanup as a live
+ * lease removed (false alert). These cases build their ids through the real disambiguator.
+ */
+function withParserIds(rows: Array<Partial<DriftLeaseView> & { company: string }>): DriftLeaseView[] {
+  const leases = rows.map((r) => lease({ ...r, id: `banwick-${r.unit ?? ''}-${r.company.toLowerCase().replace(/[^a-z0-9]+/g, '-')}` }));
+  return disambiguateLeaseIds(leases, []);
+}
+
+describe('formatDriftReport — alerts inside a collision group (review round 2)', () => {
+  const active = { unit: '105', company: 'Acme LLC', status: 'Active' as const, leaseEnd: '2028-06-30', annualRent: 120_000 };
+  const other = { unit: '106', company: 'Other LLC' };
+
+  it('alerts when the in-term row is deleted beside an Expired sibling with a blank lease end (id moves to the survivor)', () => {
+    const expiredBlank = { unit: '105', company: 'Acme LLC', status: 'Expired' as const, leaseEnd: null, annualRent: 0, monthsToExpiry: null };
+    const previous = withParserIds([expiredBlank, active, other]);
+    const current = withParserIds([expiredBlank, other]);
+    // Precondition: the parser really did move the base id onto the Expired survivor.
+    expect(previous.find((l) => l.status === 'Active' && l.unit === '105')!.id).toBe(current.find((l) => l.unit === '105')!.id);
+    const report = formatDriftReport(computeDrift(previous, current), previous, current);
+    expect(report.alerts).toBe(1);
+    expect(report.lines.join('\n')).toMatch(/In-term lease removed with no replacement: banwick 105 \| Acme LLC/);
+  });
+
+  it('does not alert when only the stale Expired predecessor row is deleted (the live lease is still there)', () => {
+    const expiredOld = { unit: '105', company: 'Acme LLC', status: 'Expired' as const, leaseEnd: '2024-06-30', annualRent: 90_000, monthsToExpiry: -29 };
+    const previous = withParserIds([expiredOld, active, other]);
+    const current = withParserIds([active, other]);
+    const report = formatDriftReport(computeDrift(previous, current), previous, current);
+    expect(report.alerts).toBe(0);
+    expect(report.lines.join('\n')).not.toMatch(/ALERTS/);
+  });
+
+  it('alerts once when one of two in-force rows in the same group is deleted', () => {
+    const renewal = { ...active, leaseEnd: '2031-06-30', annualRent: 130_000 };
+    const previous = withParserIds([active, renewal, other]);
+    const current = withParserIds([renewal, other]);
+    expect(formatDriftReport(computeDrift(previous, current), previous, current).alerts).toBe(1);
+  });
+
+  it('does not alert when a lease simply runs out (status Active -> Expired, row still present)', () => {
+    const previous = [lease({ id: 'a', unit: '105', company: 'Acme LLC', status: 'Active' })];
+    const current = [{ ...previous[0]!, status: 'Expired' as const, monthsToExpiry: -1 }];
+    expect(formatDriftReport(computeDrift(previous, current), previous, current).alerts).toBe(0);
+  });
+
+  it('keeps the per-id check for a lease with no usable tenant (no business key)', () => {
+    const previous = [lease({ id: 'keep', unit: '401', company: 'Keep LLC' }), lease({ id: 'blank', unit: '402', company: null, tenantName: '' })];
+    const current = [previous[0]!];
+    expect(formatDriftReport(computeDrift(previous, current), previous, current).alerts).toBe(1);
+  });
+
+  it('pins the holdover exclusion: an Unknown-status lease (e.g. MTM) removed or zeroed raises no alert', () => {
+    const previous = [lease({ id: 'keep', unit: '401', company: 'Keep LLC' }), lease({ id: 'mtm', unit: '402', company: 'Holdover LLC', status: 'Unknown', annualRent: 5_000 })];
+    expect(formatDriftReport(computeDrift(previous, [previous[0]!]), previous, [previous[0]!]).alerts).toBe(0);
+    const zeroed = [previous[0]!, { ...previous[1]!, annualRent: 0 }];
+    expect(formatDriftReport(computeDrift(previous, zeroed), previous, zeroed).alerts).toBe(0);
+  });
+
+  it('sorts the routine same-unit section independently of workbook row order', () => {
+    const previous = [
+      lease({ id: 'z-old', unit: '409', company: 'Zulu Old LLC', status: 'Expired', monthsToExpiry: -2 }),
+      lease({ id: 'a-old', unit: '401', company: 'Alpha Old LLC', status: 'Expired', monthsToExpiry: -2 }),
+    ];
+    const current = [
+      lease({ id: 'z-new', unit: '409', company: 'Zulu New LLC' }),
+      lease({ id: 'a-new', unit: '401', company: 'Alpha New LLC' }),
+    ];
+    const section = (p: DriftLeaseView[], c: DriftLeaseView[]) => {
+      const all = formatDriftReport(computeDrift(p, c), p, c).lines;
+      const start = all.findIndex((l) => /Same unit, different tenant/.test(l));
+      const end = all.findIndex((l, i) => i > start && l === '');
+      return all.slice(start, end).join('\n');
+    };
+    expect(section(previous, current)).toMatch(/Alpha[\s\S]*Zulu/);
+    expect(section([...previous].reverse(), [...current].reverse())).toBe(section(previous, current));
+  });
+});
+
+describe('formatDriftReport — alerts, review round 3 (wf_8081d0cc-e19)', () => {
+  it('does not report a removal for a cosmetic tenant or property edit that keeps the lease id', () => {
+    for (const [before, after] of [
+      [{ company: 'Acme LLC' }, { company: 'Acme, LLC' }],
+      [{ company: 'Societe Generale' }, { company: 'Société Générale' }],
+      [{ propertyKey: '9510 Persimmon Tree Rd.' }, { propertyKey: '9510 Persimmon Tree Rd' }],
+    ] as const) {
+      const previous = [
+        lease({ id: 'same-id', unit: '105', ...{ company: 'Acme LLC' }, ...before }),
+        lease({ id: 'other', unit: '106', company: 'Beta LLC', leaseEnd: '2027-01-31' }),
+      ];
+      // The cosmetic edit plus an unrelated renewal elsewhere, so the report gets past the clean-run return.
+      const current = [
+        { ...previous[0]!, ...after },
+        { ...previous[1]!, leaseEnd: '2030-01-31' },
+      ];
+      const report = formatDriftReport(computeDrift(previous, current), previous, current);
+      expect(report.hasDrift).toBe(true);
+      expect(report.alerts).toBe(0);
+    }
+  });
+
+  it('still counts an independent $0 in a group that also lost a row (only an id that moved rows is suppressed)', () => {
+    const rows = [
+      { unit: '105', company: 'Acme LLC', leaseEnd: '2027-06-30', annualRent: 100_000 },
+      { unit: '105', company: 'Acme LLC', leaseEnd: '2028-06-30', annualRent: 110_000 },
+      { unit: '105', company: 'Acme LLC', leaseEnd: '2029-06-30', annualRent: 120_000 },
+    ];
+    const previous = withParserIds(rows);
+    // Delete the last row; zero the first row's rent (its id does not move: it sorts first either way).
+    const current = withParserIds([{ ...rows[0]!, annualRent: 0 }, rows[1]!]);
+    expect(formatDriftReport(computeDrift(previous, current), previous, current).alerts).toBe(2);
+  });
+
+  it('prints the exact machine-readable line the scheduled tasks parse', () => {
+    const { previous, current } = rowOverwriteIncident();
+    expect(driftAlertsLine(formatDriftReport(computeDrift(previous, current), previous, current))).toBe('DRIFT_ALERTS=1');
+    expect(driftAlertsLine(formatDriftReport(computeDrift([], current), [], current))).toBe('DRIFT_ALERTS=0');
   });
 });
