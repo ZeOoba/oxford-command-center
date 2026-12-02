@@ -11,12 +11,12 @@
   },
   "brief-health-path-0b33ab": {
     "agent_role": "Engineering (Claude Code) - live Command Center data-refresh session 0b33ab33, Gabriel-directed 2026-12-02 (\"fix the daily brief path on live\")",
-    "phase": "/api/health read data/brief-health.json relative to the server cwd while server/brief/run.ts writes BRIEF_HEALTH_PATH; the live server runs from main-live (no data/), so the Daily brief feed read missing forever. New server/brief/health-file.ts (briefHealthPath + readBriefHealth) shared by writer and reader; live-env.ps1 pins BRIEF_HEALTH_PATH to the canonical checkout. Branch claude/brief-health-path.",
-    "status": "in_progress",
+    "phase": "/api/health read data/brief-health.json relative to the server cwd while server/brief/run.ts writes BRIEF_HEALTH_PATH; the live server runs from main-live (no data/), so the Daily brief feed read missing forever. New server/brief/health-file.ts (briefHealthPath + readBriefHealth) shared by writer and reader; live-env.ps1 pins BRIEF_HEALTH_PATH to the canonical checkout. Merged as PR #627 (8594febc), shipped to live 2026-12-02 (Daily brief feed reads fresh).",
+    "status": "merged",
     "blocked_by": null,
     "review_needed": false,
-    "review_detail": "Architect-owned server/index.ts edit: the /api/health brief-health read block replaced by a readBriefHealth() call plus its import; same null/error semantics and warn-once. No other index.ts change. Acknowledged: Gabriel (architect) approved in-turn 2026-12-02 (AskUserQuestion: \"Approve (Recommended)\"). Not merged; merge is Gabriel's.",
-    "last_updated": "2026-12-02T14:40:00Z"
+    "review_detail": "Architect-owned server/index.ts edit: the /api/health brief-health read block replaced by a readBriefHealth() call plus its import; same null/error semantics and warn-once. No other index.ts change. Acknowledged: Gabriel (architect) approved in-turn 2026-12-02 (AskUserQuestion: \"Approve (Recommended)\"); Gabriel approved the merge in-turn (\"Merge and ship\").",
+    "last_updated": "2026-12-02T15:10:00Z"
   },
   "feed-freshness-market-lease-e1476f": {
     "agent_role": "Engineering (Claude Code) - side session of the 2026-11-23 command-center review (Tier 1 #2), Gabriel-directed",
