@@ -8,7 +8,7 @@ import { loadEnvFile } from '../server/load-env';
 import { workbookPath, SNAPSHOT_PATH } from '../server/config';
 import { loadOverlay, applyOverlay, overlayPath, evaluateOverlayPrecondition } from '../server/overlay';
 import { withRuntimeFlags } from '../server/reconcile-runtime';
-import { computeDrift, evaluateAnomalyFloor, evaluateReconciliationGate, formatDriftReport, loadPrevious, requireLiveDealsSource, requireLiveM365Source, type DriftLeaseView } from './lease-snapshot-drift-check';
+import { computeDrift, driftAlertsLine, evaluateAnomalyFloor, evaluateReconciliationGate, formatDriftReport, loadPrevious, requireLiveDealsSource, requireLiveM365Source, type DriftLeaseView } from './lease-snapshot-drift-check';
 import { resolveQuickbooks } from '../server/sources/quickbooks';
 import { refuseIfSynthetic } from '../server/real-data-status';
 
@@ -26,7 +26,8 @@ loadEnvFile();
 // section catches that class of corruption, and it REPORTS rather than REFUSES (a legitimate lease
 // renewal changes leaseEnd too; refusing on every date change would block real, wanted edits).
 // Exit codes now match lease-snapshot-drift-check.ts's convention: 0 = clean, 1 = refused
-// (portfolio.json unchanged), 2 = wrote successfully but found drift worth a look.
+// (portfolio.json unchanged), 2 = wrote successfully but found drift worth a look. On 0 and 2 the
+// last stdout line is `DRIFT_ALERTS=<n>` (2026-12-01; see that script's header).
 async function main() {
   // Writes manifest files (real firm data) in place: never on synthetic stand-ins outside CI / tests, or
   // it would mix real records into a seeded file (refute 2026-11-11, F13).
@@ -165,6 +166,8 @@ async function main() {
   const report = formatDriftReport(drift, previous, current);
   console.log();
   for (const line of report.lines) console.log(line);
+  // Same machine-readable line as lease-snapshot-drift-check.ts (always printed, 0 included).
+  console.log(driftAlertsLine(report));
   if (report.hasDrift) process.exit(2);
 }
 

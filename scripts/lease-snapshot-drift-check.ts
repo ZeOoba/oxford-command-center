@@ -13,6 +13,9 @@
 // wrote portfolio.json, and found drift worth a look. 3 = unexpected error/crash (main() threw) --
 // distinguished from 1 so an unattended scheduler can tell "correctly refused, nothing touched"
 // apart from "crashed before doing anything useful" using the exit code alone (Round-3 REFUTE).
+// On exit 0 and 2 the last stdout line is `DRIFT_ALERTS=<n>` (2026-12-01): n >= 1 means a
+// damage-shaped change (see formatDriftReport's ALERTS block) and the scheduled tasks email on it.
+// Exits 1 and 3 print no such line; a reader treats a missing line as 0.
 //
 // Usage: npx tsx scripts/lease-snapshot-drift-check.ts
 import { refuseIfSynthetic } from '../server/real-data-status';
@@ -93,6 +96,28 @@ export interface DriftResult {
   /** annualRent moves on RETAINED tenancies (id-matched AND re-keyed pairs) -- to/from $0, or by
    *  more than RENT_CHANGE_MATERIAL_FRACTION. Report-only, like changedDates: never a refusal input. */
   rentChanged: RentChange[];
+  /** A genuinely removed lease and a genuinely new lease on the same property + unit, different
+   *  tenant -- see computeSlotSwaps. Report-only: both leases also stay in genuinelyRemoved /
+   *  genuinelyNew, and the anomaly floor never reads this. */
+  slotSwaps: SlotSwap[];
+}
+
+/** Statuses under which a lease is still running. A $0 rent, a different tenant on the same unit, or
+ *  a removed row under one of these is damage-shaped and counts toward DRIFT_ALERTS (see
+ *  formatDriftReport); under Expired / Vacant / Unknown it is the ordinary vacancy and re-letting path. */
+export const IN_FORCE_STATUSES: readonly LeaseStatus[] = ['Active', 'Expiring Soon'];
+
+export function isInForce(status: LeaseStatus): boolean {
+  return IN_FORCE_STATUSES.includes(status);
+}
+
+/** One tenant replaced by another on the same property + unit in a single refresh. */
+export interface SlotSwap {
+  slot: string;
+  previous: DriftLeaseView;
+  current: DriftLeaseView;
+  /** The departing lease was still in force. A re-letting after an expiry or vacancy is false. */
+  inTerm: boolean;
 }
 
 /**
@@ -141,13 +166,53 @@ export function businessKey(lease: DriftLeaseView): string | null {
   return `${normalize(lease.propertyKey)} | ${normalize(lease.unit)} | ${tenant}`;
 }
 
-function countKeys(leases: DriftLeaseView[]): Map<string, number> {
+function countKeys(leases: DriftLeaseView[], keyOf: (l: DriftLeaseView) => string | null = businessKey): Map<string, number> {
   const counts = new Map<string, number>();
   for (const l of leases) {
-    const k = businessKey(l);
+    const k = keyOf(l);
     if (k !== null) counts.set(k, (counts.get(k) ?? 0) + 1);
   }
   return counts;
+}
+
+/** The physical slot a lease occupies: property + unit, tenant left out. A null unit (single-tenant
+ *  building) is an empty component; the full-set uniqueness rule in computeSlotSwaps is what keeps
+ *  a multi-lease property without units from pairing. */
+export function slotKey(lease: DriftLeaseView): string {
+  return `${normalize(lease.propertyKey)} | ${normalize(lease.unit)}`;
+}
+
+/**
+ * Pair what the business-key pass left as genuinely removed / genuinely new by SLOT, to surface a
+ * tenant replaced by another on the same property + unit.
+ *
+ * Why (2026-11-25): a manual workbook edit overwrote roster row 69 (29000 Information Lane 402)
+ * with a different tenant. The in-term lease's id vanished and a new one appeared on the same unit,
+ * and the report listed them as one unrelated removal and one unrelated addition, beside routine
+ * changes. The dangling id then failed the full reconcile gate for three nights.
+ *
+ * Same conservatism as the business-key pairing: a slot pairs only when it holds exactly one lease
+ * in the FULL previous set and exactly one in the FULL current set. Anything shared (multi-tenant
+ * suites, a property with several unit-less rows) is left unpaired rather than guessed.
+ */
+function computeSlotSwaps(
+  previous: DriftLeaseView[],
+  current: DriftLeaseView[],
+  genuinelyRemoved: DriftLeaseView[],
+  genuinelyNew: DriftLeaseView[],
+): SlotSwap[] {
+  const prevSlotCounts = countKeys(previous, slotKey);
+  const currentSlotCounts = countKeys(current, slotKey);
+  const removedBySlot = new Map(genuinelyRemoved.map((l) => [slotKey(l), l]));
+  const swaps: SlotSwap[] = [];
+  for (const cur of genuinelyNew) {
+    const slot = slotKey(cur);
+    if (prevSlotCounts.get(slot) !== 1 || currentSlotCounts.get(slot) !== 1) continue;
+    const prev = removedBySlot.get(slot);
+    if (!prev) continue;
+    swaps.push({ slot, previous: prev, current: cur, inTerm: isInForce(prev.status) });
+  }
+  return swaps;
 }
 
 /**
@@ -245,7 +310,101 @@ export function computeDrift(previous: DriftLeaseView[], current: DriftLeaseView
     genuinelyRemoved,
     ambiguous: [...ambiguousByKey.values()],
     rentChanged,
+    slotSwaps: computeSlotSwaps(previous, current, genuinelyRemoved, genuinelyNew),
   };
+}
+
+/** In-force lease rows that disappeared from one business key (property + unit + tenant) with no
+ *  same-unit replacement -- see inTermRemovals. `key` is `id:<id>` for a lease with no business key. */
+export interface InTermRemoval {
+  key: string;
+  /** Alerts this key contributes: how many in-force rows went missing, net of in-term swaps. */
+  count: number;
+  prevRows: number;
+  curRows: number;
+  prevInForce: number;
+  curInForce: number;
+  /** The key's previous in-force rows, for the report (which one went is not knowable by id). */
+  wasInForce: DriftLeaseView[];
+}
+
+/**
+ * In-term leases removed with NO same-unit replacement: a row deleted outright, or pasted over by a
+ * copy of another row (the copy lands on an ambiguous key and the in-term row just disappears).
+ * Same dangling-id consequence as a swap.
+ *
+ * Counted per BUSINESS KEY, never per id (review wf_4301a011-3aa). Two rows can share property +
+ * unit + tenant (an old lease row beside its renewal); disambiguateLeaseIds then gives one the base
+ * id and the other "-2" by leaseEnd order, and deleting one row hands the base id to the survivor.
+ * A per-id test read that as a status change (an in-term deletion became a routine
+ * "Active -> Expired, $0") or as a live lease removed (a stale Expired row's cleanup). Per key:
+ *
+ *   count = min(rows lost, in-force rows lost) - in-term swaps out of this key   (floored at 0)
+ *
+ * Rows lost alone would fire on a stale-row cleanup (in-force count unchanged); in-force rows lost
+ * alone would fire every week a lease runs out (row still present). Requiring both is the
+ * deletion-of-a-live-row shape. Known residual: a stale Expired row deleted in the same refresh as
+ * its sibling's natural expiry reads as one alert. Re-keys keep their key, so they never count.
+ * A lease with no business key (empty tenant) falls back to its id, which is all there is.
+ */
+export function inTermRemovals(
+  previous: DriftLeaseView[],
+  current: DriftLeaseView[],
+  slotSwaps: SlotSwap[],
+  genuinelyRemoved: DriftLeaseView[],
+): InTermRemoval[] {
+  type Tally = { rows: number; inForce: number; wasInForce: DriftLeaseView[] };
+  const tally = (set: DriftLeaseView[]) => {
+    const m = new Map<string, Tally>();
+    for (const l of set) {
+      const k = businessKey(l);
+      if (k === null) continue;
+      const t = m.get(k) ?? { rows: 0, inForce: 0, wasInForce: [] };
+      t.rows += 1;
+      if (isInForce(l.status)) { t.inForce += 1; t.wasInForce.push(l); }
+      m.set(k, t);
+    }
+    return m;
+  };
+  const prev = tally(previous);
+  const cur = tally(current);
+  const swapsOut = new Map<string, number>();
+  for (const s of slotSwaps) {
+    if (!s.inTerm) continue;
+    const k = businessKey(s.previous) ?? `id:${s.previous.id}`;
+    swapsOut.set(k, (swapsOut.get(k) ?? 0) + 1);
+  }
+
+  // Only keys that actually lost an id are candidates (review wf_8081d0cc-e19). The business key
+  // normalizes case/whitespace but keeps punctuation and accents, while ids come from slug(), which
+  // strips them, so a cosmetic edit ("Acme LLC" -> "Acme, LLC") moves the key while the id stays put.
+  // Deleting any row of a collision group always drops a real id (the highest "-N"), so the
+  // collision cases stay covered.
+  const currentIds = new Set(current.map((l) => l.id));
+  const keysThatLostAnId = new Set<string>();
+  for (const l of previous) {
+    const k = businessKey(l);
+    if (k !== null && !currentIds.has(l.id)) keysThatLostAnId.add(k);
+  }
+
+  const out: InTermRemoval[] = [];
+  for (const [key, p] of prev) {
+    if (!keysThatLostAnId.has(key)) continue;
+    const c = cur.get(key) ?? { rows: 0, inForce: 0, wasInForce: [] };
+    const lost = Math.min(Math.max(0, p.rows - c.rows), Math.max(0, p.inForce - c.inForce));
+    const count = Math.max(0, lost - (swapsOut.get(key) ?? 0));
+    if (count > 0) {
+      out.push({ key, count, prevRows: p.rows, curRows: c.rows, prevInForce: p.inForce, curInForce: c.inForce, wasInForce: p.wasInForce });
+    }
+  }
+  // No business key: the id is the only identity there is.
+  for (const l of genuinelyRemoved) {
+    if (businessKey(l) !== null || !isInForce(l.status)) continue;
+    const key = `id:${l.id}`;
+    const count = Math.max(0, 1 - (swapsOut.get(key) ?? 0));
+    if (count > 0) out.push({ key, count, prevRows: 1, curRows: 0, prevInForce: 1, curInForce: 0, wasInForce: [l] });
+  }
+  return out.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
 }
 
 /** loadPrevious's result distinguishes a normal "no snapshot yet" first-run state (`corrupt: false`,
@@ -457,6 +616,17 @@ export interface DriftReportResult {
   hasDrift: boolean;
   /** Plain lines, ready to console.log() or join('\n') for a Notion post -- no trailing newlines. */
   lines: string[];
+  /** Count of damage-shaped findings a human must check before trusting the snapshot: an in-term
+   *  slot swap, an in-term lease removed with no same-unit replacement (inTermRemovals), or a rent
+   *  drop to $0 on an in-force lease. Holdover/MTM rows parse as 'Unknown' and are deliberately not
+   *  in force, so they never alert (pinned by test). 0 on baseline and clean runs. The
+   *  writers print it as `DRIFT_ALERTS=<n>` so the scheduled tasks can escalate on it. */
+  alerts: number;
+}
+
+/** Machine-readable line both writers print after the report. */
+export function driftAlertsLine(report: DriftReportResult): string {
+  return `DRIFT_ALERTS=${report.alerts}`;
 }
 
 /**
@@ -487,18 +657,67 @@ export function formatDriftReport(
   // unconditionally reports "drift" and exits 2, dumping the entire portfolio as a "new leases"
   // list. That is a normal bootstrap, not something for a human to review.
   if (previous.length === 0) {
-    return { hasDrift: false, lines: [`✓ Baseline established (${current.length} leases). No previous snapshot to diff against.`] };
+    return { hasDrift: false, alerts: 0, lines: [`✓ Baseline established (${current.length} leases). No previous snapshot to diff against.`] };
   }
 
   const prevById = new Map(previous.map((l) => [l.id, l]));
-  const { removedIds, newIds, changedDates, rekeyed, genuinelyNew, genuinelyRemoved, ambiguous, rentChanged } = drift;
+  const { removedIds, newIds, changedDates, rekeyed, genuinelyNew, genuinelyRemoved, ambiguous, rentChanged, slotSwaps } = drift;
   if (newIds.length === 0 && changedDates.length === 0 && removedIds.length === 0 && rentChanged.length === 0) {
-    return { hasDrift: false, lines: [`✓ No lease drift. portfolio.json regenerated (${current.length} leases).`] };
+    return { hasDrift: false, alerts: 0, lines: [`✓ No lease drift. portfolio.json regenerated (${current.length} leases).`] };
   }
 
   const label = (l: DriftLeaseView) => `${l.propertyKey}${l.unit ? ` ${l.unit}` : ''} | ${l.company ?? l.tenantName}`;
   const usd = (n: number) => `$${Math.round(n).toLocaleString('en-US')}`;
+  const term = (l: DriftLeaseView) => `end ${l.leaseEnd ?? '—'}${l.monthsToExpiry !== null ? ` (${l.monthsToExpiry} mo)` : ''}`;
   const lines: string[] = [`⚠ Lease drift detected — portfolio.json regenerated (${current.length} leases).`];
+
+  // ALERTS first: the three damage shapes (in-term swap, in-term removal, $0 on an in-force lease).
+  // The first and last have reached the live workbook through a manual edit at least once
+  // (2026-11-25 row overwrite, 2026-09-07 zeroed rents). Everything below
+  // this block is routine leasing activity and stays as it was.
+  // Each alert list is sorted by slot then id so the email text does not change when the workbook
+  // is merely re-sorted (review wf_8402880a-900: line order otherwise followed sheet row order).
+  // Code-unit comparison, not localeCompare: the order must not depend on the host's ICU/locale.
+  const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+  const bySlot = (a: DriftLeaseView, b: DriftLeaseView) => cmp(slotKey(a), slotKey(b)) || cmp(a.id, b.id);
+  const swapAlerts = slotSwaps.filter((s) => s.inTerm).sort((a, b) => bySlot(a.previous, b.previous));
+  const removals = inTermRemovals(previous, current, slotSwaps, genuinelyRemoved);
+  const removedKeys = new Set(removals.map((r) => r.key));
+  // $0 on a lease still in force. Also caught: the same edit blanking the status cell of a lease
+  // that WAS in force (it parses as 'Unknown'), which would otherwise hide the zero. A lease that ran
+  // out (in force -> Expired) and went to $0 is the normal path and stays routine. Known, accepted:
+  // a fully abated year (Abated Months >= 12) alerts once, on the refresh where rent first reads $0;
+  // the parse-time zero-rent flag exempts it, this alert deliberately does not (the reader sees the
+  // abatement on the sheet, and an abatement typed over a live rent is itself worth a look).
+  // Inside a collision group that lost a row, a "$0" can be a surviving sibling that inherited the
+  // deleted row's id -- already counted by the removal. Collision ids are assigned in leaseEnd order,
+  // so an inherited id nearly always shows a leaseEnd change on the id-matched pair; a genuine $0 on
+  // a row that did not move keeps its leaseEnd and is still counted. Known, accepted residual: two
+  // rows tying on every ordering field (leaseEnd, leaseStart, rents, SF) and differing only in status
+  // are paired in worksheet order, so this count can vary with row order. The parser already raises a
+  // severity-'warn' collision flag on exactly that tie, and ora-cc-snapshot-refresh emails on any
+  // 'warn' flag, so the event still reaches a human.
+  const zeroAlerts = rentChanged
+    .filter((r) => r.kind === 'to-zero'
+      && (isInForce(r.current.status) || (isInForce(r.previous.status) && r.current.status === 'Unknown'))
+      && !(removedKeys.has(businessKey(r.current) ?? `id:${r.current.id}`) && r.previous.leaseEnd !== r.current.leaseEnd))
+    .sort((a, b) => bySlot(a.current, b.current));
+  const alerts = swapAlerts.length + removals.reduce((n, r) => n + r.count, 0) + zeroAlerts.length;
+  if (alerts) {
+    lines.push('', `⛔ ALERTS (${alerts}) — possible workbook damage; check the Master Tenant Rent Roll before relying on this snapshot:`);
+    for (const s of swapAlerts) {
+      lines.push(`  Different tenant on an in-term unit: ${s.previous.propertyKey}${s.previous.unit ? ` ${s.previous.unit}` : ''} | ${s.previous.company ?? s.previous.tenantName} (${s.previous.status}, ${term(s.previous)}) -> ${s.current.company ?? s.current.tenantName}`);
+      lines.push(`    id: ${s.previous.id} -> ${s.current.id} (the old id is gone; anything keyed on it now dangles)`);
+    }
+    for (const r of removals) {
+      const first = r.wasInForce[0]!;
+      lines.push(`  In-term lease removed with no replacement: ${label(first)} | in-force rows ${r.prevInForce} -> ${r.curInForce}, rows ${r.prevRows} -> ${r.curRows}${r.count > 1 ? ` (${r.count} alerts)` : ''}`);
+      for (const l of r.wasInForce) lines.push(`    was: ${l.status} | ${term(l)} | ${usd(l.annualRent)} | id ${l.id}`);
+    }
+    for (const r of zeroAlerts) {
+      lines.push(`  Rent set to $0 on an in-force lease: ${label(r.current)} | ${r.previous.status === r.current.status ? r.current.status : `${r.previous.status} -> ${r.current.status}`} | ${term(r.current)} | ${usd(r.previous.annualRent)} -> $0`);
+    }
+  }
 
   if (rentChanged.length) {
     // First, above the date changes: a rent zero-out on a retained lease is the shape no other
@@ -510,8 +729,7 @@ export function formatDriftReport(
     lines.push('', `Rent changes on retained leases (${rentChanged.length}) — to/from $0, or >${RENT_CHANGE_MATERIAL_FRACTION * 100}% move:`);
     for (const r of rentChanged) {
       const c = r.current;
-      const term = `end ${c.leaseEnd ?? '—'}${c.monthsToExpiry !== null ? ` (${c.monthsToExpiry} mo)` : ''}`;
-      lines.push(`  ${label(c)} | ${c.status} | ${term} | ${usd(r.previous.annualRent)} -> ${usd(c.annualRent)}`);
+      lines.push(`  ${label(c)} | ${c.status} | ${term(c)} | ${usd(r.previous.annualRent)} -> ${usd(c.annualRent)}`);
       if (r.previous.id !== c.id) lines.push(`    id: ${r.previous.id} -> ${c.id}`);
     }
   }
@@ -538,6 +756,14 @@ export function formatDriftReport(
     const unchanged = rekeyed.length - withDateChange.length;
     if (unchanged) lines.push(`  ${unchanged} re-keyed with no value change (ids only).`);
   }
+  if (slotSwaps.length) {
+    // Every swap, in term or not, so an ordinary re-letting is visible as one event instead of an
+    // unrelated removal + addition. The in-term ones are also in ALERTS above.
+    lines.push('', `Same unit, different tenant (${slotSwaps.length}) — also listed below as removed + new:`);
+    for (const s of [...slotSwaps].sort((a, b) => bySlot(a.previous, b.previous))) {
+      lines.push(`  ${s.previous.propertyKey}${s.previous.unit ? ` ${s.previous.unit}` : ''} | ${s.previous.company ?? s.previous.tenantName} (${s.previous.status}) -> ${s.current.company ?? s.current.tenantName}${s.inTerm ? '  ⛔ in term' : ''}`);
+    }
+  }
   if (genuinelyNew.length) {
     lines.push('', `Genuinely new leases (${genuinelyNew.length}):`);
     for (const l of genuinelyNew) lines.push(`  ${l.id} | ${l.company ?? l.tenantName} | end: ${l.leaseEnd}`);
@@ -553,7 +779,7 @@ export function formatDriftReport(
     for (const a of ambiguous) lines.push(`  ${a.key} | ${a.previousCount} previous, ${a.currentCount} current`);
   }
 
-  return { hasDrift: true, lines };
+  return { hasDrift: true, lines, alerts };
 }
 
 async function main() {
@@ -684,6 +910,9 @@ async function main() {
 
   const report = formatDriftReport(drift, previous, current);
   for (const line of report.lines) console.log(line);
+  // Always printed (0 included) so the scheduled task can parse it without guessing; see
+  // DriftReportResult.alerts. Exit codes are unchanged -- alerts ride on exit 2.
+  console.log(driftAlertsLine(report));
   // Distinguish "ran, found drift worth a look" (2) from "ran clean" (0) and "refused to write" (1)
   // above, so an unattended scheduler can tell these apart instead of every run exiting 0.
   process.exit(report.hasDrift ? 2 : 0);
