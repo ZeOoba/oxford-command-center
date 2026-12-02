@@ -49,8 +49,9 @@ export const FEED_MAX_AGE_DAYS: Record<FeedId, number> = {
   // P&L exports land at month/quarter close; 45 days covers one close plus slack. Before this feed
   // the ledger sat 139 days unloaded with nothing in the UI saying so (roadmap 2026-10-30, item 1.1).
   warehouseLedger: 45,
-  // The backup is meant to run nightly; two days allows one missed night.
-  backup: 2,
+  // The backup runs weekly (ora-cc-weekly-data-refresh, Mondays; Gabriel 2026-12-02): eight days
+  // allows one late run. It was two days when a nightly backup was planned that never got scheduled.
+  backup: 8,
   // The overlay holds user write-backs, so its age is not staleness. Only 'missing' (the file is
   // absent, so every enrichment domain merges empty) and 'error' (unreadable or a domain the loader
   // drops) matter; the budget is set high on purpose.
@@ -87,7 +88,7 @@ const META: Record<FeedId, { label: string; fix: string }> = {
   },
   backup: {
     label: 'Warehouse backup',
-    fix: 'npm run backup (set BACKUP_DIR to an off-machine OneDrive folder). Not scheduled: register it via register-scheduled-task',
+    fix: 'npm run backup (needs BACKUP_KEY_HEX and an off-machine OneDrive BACKUP_DIR in .env). Runs weekly in the ora-cc-weekly-data-refresh task',
   },
   overlay: {
     label: 'Overlay (write-backs)',

@@ -109,25 +109,26 @@ describe('Tier 1 feed honesty', () => {
   });
 
   it('grades the backup, overlay and register feeds', () => {
-    expect(FEED_MAX_AGE_DAYS.backup).toBe(2);
+    expect(FEED_MAX_AGE_DAYS.backup).toBe(8);
     const feeds = assessFeeds({
-      backup: '2026-09-17T03:00:00Z',
+      backup: '2026-09-14T03:00:00Z',
       overlay: '2026-09-23T08:00:00Z',
       taxRegister: '2025-07-01',
       pcaRegister: '2026-09-05T19:22:19Z',
     }, NOW);
     const by = Object.fromEntries(feeds.map((f) => [f.id, f]));
-    expect(by.backup!.status).toBe('stale'); // 6 days before NOW, budget 2
+    expect(by.backup!.status).toBe('stale'); // 9 days before NOW, budget 8
     expect(by.overlay!.status).toBe('fresh');
     expect(by.taxRegister!.status).toBe('fresh'); // 449 days, inside the 18-month cycle
     expect(by.pcaRegister!.status).toBe('fresh');
     expect(feeds.every((f) => f.fix.length > 0)).toBe(true);
   });
 
-  it('backup goes stale after 2 days', () => {
+  it('backup goes stale after 8 days (weekly backup plus one day of slack)', () => {
     const at = (d: string) => assessFeeds({ backup: d }, NOW).find((f) => f.id === 'backup')!.status;
-    expect(at('2026-09-21T11:00:00Z')).toBe('stale');
-    expect(at('2026-09-22T12:00:00Z')).toBe('fresh');
+    expect(at('2026-09-15T11:00:00Z')).toBe('stale'); // 8d 1h
+    expect(at('2026-09-15T12:00:00Z')).toBe('fresh'); // exactly 8d
+    expect(at('2026-09-16T12:00:00Z')).toBe('fresh'); // 7d: last Monday's run
   });
 
   it('lastBackupAt reads manifest.json `at`; missing dir is null; a corrupt manifest throws', () => {
