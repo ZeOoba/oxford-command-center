@@ -634,3 +634,112 @@ describe('parseArgs', () => {
     expect(() => parseArgs(['a.json', 'b.json'])).toThrow(/Usage/);
   });
 });
+
+// ── Display-only STAGE 3.5 lines (acquisition-underwriting v4.68+, migration 039) ─────────────
+describe('screen data quality lines (completion / data drag)', () => {
+  const COMPLETION = 'Inputs: 7 confirmed · 3 calculated · 4 estimated · 1 unknown — 47% confirmed';
+  const DRAG = 'Combined as scored: 48 · if unverified inputs came in at mid-range: 55 · data drag: 7 pts';
+  const v468 = (notes: Record<string, string> | undefined, over: Record<string, unknown> = {}) =>
+    packet({ skillVersion: 'acquisition-underwriting v4.68', ...(notes ? { notes } : {}), ...over });
+  const row = (db: WarehouseDb, id = 'deal:page-aaa') =>
+    db.prepare('SELECT * FROM acq_screen_data_quality WHERE candidate_id = ?').get(id) as Record<string, unknown> | undefined;
+  const fileB = { ...FILE, sha256: 'b'.repeat(64) };
+
+  it('persists both parsed lines for the scored candidate, in the score transaction', async () => {
+    const db = freshDb();
+    seed(db, 'deal:page-aaa', { notion: 'page-aaa' });
+    const r = await importScreenPackets(db, [ok(parseScreenPacket(v468({ completion: COMPLETION, dataDrag: DRAG })))], RULESET, RCT, FILE);
+    expect(r.scored).toHaveLength(1);
+    expect(row(db)).toMatchObject({
+      screened_at: '2026-11-12', skill_version: 'acquisition-underwriting v4.68',
+      inputs_confirmed: 7, inputs_calculated: 3, inputs_estimated: 4, inputs_unknown: 1, pct_confirmed: 47,
+      combined_as_scored: 48, combined_mid_range: 55, data_drag_pts: 7,
+    });
+    expect(count(db, "SELECT COUNT(*) n FROM data_quality_issues WHERE kind = 'acq-screen-packet-notes-malformed'")).toBe(0);
+  });
+
+  it('a packet without the lines (pre-v4.68) leaves no figures', async () => {
+    const db = freshDb();
+    seed(db, 'deal:page-aaa', { notion: 'page-aaa' });
+    await importScreenPackets(db, [ok(parseScreenPacket(packet({ skillVersion: 'acquisition-underwriting v4.67' })))], RULESET, RCT, FILE);
+    const r = row(db);
+    expect(r?.['pct_confirmed'] ?? null).toBeNull();
+    expect(r?.['data_drag_pts'] ?? null).toBeNull();
+  });
+
+  it('a newer screen without the lines clears the older screen\'s figures', async () => {
+    const db = freshDb();
+    seed(db, 'deal:page-aaa', { notion: 'page-aaa' });
+    await importScreenPackets(db, [ok(parseScreenPacket(v468({ completion: COMPLETION, dataDrag: DRAG })))], RULESET, RCT, FILE);
+    await importScreenPackets(db, [ok(parseScreenPacket(packet({ screenedAt: '2026-11-20' }, { price: 1_300_000 })))], RULESET, RCT, fileB);
+    expect(row(db)).toMatchObject({ screened_at: '2026-11-20', pct_confirmed: null, data_drag_pts: null, inputs_confirmed: null, combined_as_scored: null });
+  });
+
+  it('a malformed line is stored as null with a DQ row; the other line and the score still land', async () => {
+    const db = freshDb();
+    seed(db, 'deal:page-aaa', { notion: 'page-aaa' });
+    const bad = COMPLETION.replace('47%', '48%');
+    const r = await importScreenPackets(db, [ok(parseScreenPacket(v468({ completion: bad, dataDrag: DRAG })))], RULESET, RCT, FILE);
+    expect(r.scored).toHaveLength(1);
+    expect(row(db)).toMatchObject({ pct_confirmed: null, inputs_confirmed: null, data_drag_pts: 7 });
+    expect(count(db, "SELECT COUNT(*) n FROM data_quality_issues WHERE kind = 'acq-screen-packet-notes-malformed'")).toBe(1);
+  });
+
+  it('a skipped (stale) packet writes no figures', async () => {
+    const db = freshDb();
+    seed(db, 'deal:page-aaa', { notion: 'page-aaa' });
+    await importScreenPackets(db, [ok(parseScreenPacket(v468({ completion: COMPLETION, dataDrag: DRAG })))], RULESET, RCT, FILE);
+    const other = 'Combined as scored: 40 · if unverified inputs came in at mid-range: 52 · data drag: 12 pts';
+    const old = await importScreenPackets(db,
+      [ok(parseScreenPacket(v468({ completion: COMPLETION, dataDrag: other }, { screenedAt: '2026-10-01' })))], RULESET, RCT, fileB);
+    expect(old.stale).toBe(1);
+    expect(row(db)).toMatchObject({ screened_at: '2026-11-12', data_drag_pts: 7 });
+  });
+
+  it('is display only: the lines change neither the inputs version nor the score', async () => {
+    const a = freshDb();
+    const b = freshDb();
+    seed(a, 'deal:page-aaa', { notion: 'page-aaa' });
+    seed(b, 'deal:page-aaa', { notion: 'page-aaa' });
+    await importScreenPackets(a, [ok(parseScreenPacket(packet()))], RULESET, RCT, FILE);
+    await importScreenPackets(b, [ok(parseScreenPacket(v468({ completion: COMPLETION, dataDrag: DRAG }, { skillVersion: 'acquisition-underwriting v4.55' })))], RULESET, RCT, FILE);
+    const q = 'SELECT i.inputs_version, i.input_json, s.composite, s.verdict, s.tier FROM acq_score_inputs i JOIN acq_scores s ON s.score_input_id = i.id';
+    expect(b.prepare(q).get()).toEqual(a.prepare(q).get());
+  });
+
+  it('an unchanged input re-imported from another file still refreshes the lines', async () => {
+    const db = freshDb();
+    seed(db, 'deal:page-aaa', { notion: 'page-aaa' });
+    await importScreenPackets(db, [ok(parseScreenPacket(v468({ completion: COMPLETION, dataDrag: DRAG })))], RULESET, RCT, FILE);
+    const drag2 = 'Combined as scored: 48 · if unverified inputs came in at mid-range: 58 · data drag: 10 pts';
+    const r = await importScreenPackets(db, [ok(parseScreenPacket(v468({ completion: COMPLETION, dataDrag: drag2 })))], RULESET, RCT, fileB);
+    expect(r.scored[0]!.persisted).toBe('unchanged');
+    expect(row(db)).toMatchObject({ data_drag_pts: 10 });
+  });
+});
+
+describe('screen data quality lines: transaction and provenance (adversarial review 2026-12-05)', () => {
+  const COMPLETION = 'Inputs: 7 confirmed · 3 calculated · 4 estimated · 1 unknown — 47% confirmed';
+  const DRAG = 'Combined as scored: 48 · if unverified inputs came in at mid-range: 55 · data drag: 7 pts';
+  const v468 = packet({ skillVersion: 'acquisition-underwriting v4.68', notes: { completion: COMPLETION, dataDrag: DRAG } });
+
+  it('a failure AFTER the figures are written (batch ledger) rolls back the figures with the score', async () => {
+    const db = freshDb();
+    seed(db, 'deal:page-aaa', { notion: 'page-aaa' });
+    db.exec("CREATE TRIGGER abort_batch BEFORE INSERT ON acq_source_batches BEGIN SELECT RAISE(ABORT, 'injected batch failure'); END;");
+    const r = await importScreenPackets(db, [ok(parseScreenPacket(v468))], RULESET, RCT, FILE);
+    expect(r).toMatchObject({ failed: 1, scored: [] });
+    expect(count(db, 'SELECT COUNT(*) n FROM acq_screen_data_quality')).toBe(0);
+    expect(count(db, 'SELECT COUNT(*) n FROM acq_score_inputs')).toBe(0);
+  });
+
+  it('records the input the packet was scored with (the current score\'s input)', async () => {
+    const db = freshDb();
+    seed(db, 'deal:page-aaa', { notion: 'page-aaa' });
+    await importScreenPackets(db, [ok(parseScreenPacket(v468))], RULESET, RCT, FILE);
+    const q = db.prepare(`SELECT q.score_input_id AS q, s.score_input_id AS s FROM acq_screen_data_quality q
+      JOIN acq_candidates c ON c.id = q.candidate_id JOIN acq_scores s ON s.id = c.current_score_id`).get() as { q: number; s: number };
+    expect(q.q).not.toBeNull();
+    expect(q.q).toBe(q.s);
+  });
+});

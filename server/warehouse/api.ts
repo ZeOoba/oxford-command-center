@@ -20,7 +20,7 @@ import {
   VerdictKind,
 } from '../../src/contracts/warehouse';
 import { AcquisitionInput, AcqCandidateRow, ParcelScreenImportRequest } from '../../src/contracts/acquisition';
-import type { AcquisitionScore } from '../../src/contracts/acquisition';
+import type { AcquisitionScore, ScreenDataQuality } from '../../src/contracts/acquisition';
 import type { AcquisitionRuleset, ReplacementCostTable } from '../../src/contracts/acquisition';
 import { persistAndLogScore, logAcqOutcome } from './acq-engine';
 import { applyGovernorProxyToScore } from './acq-governor-proxy';
@@ -181,6 +181,32 @@ function rolloverLabels(projection: LeaseRunProjection): string[] {
     prevStatus = p.status;
   }
   return labels;
+}
+
+/**
+ * Display-only screen-packet lines for one /acq/intel row (the q_* columns, LEFT JOIN on
+ * acq_screen_data_quality). null when the candidate has no row, its latest screen carried neither line,
+ * or its CURRENT score was made from a different input than the packet's (q_same_input: a later score on
+ * another path must not sit beside the old screen's figures). The migration's CHECKs keep each line
+ * all-or-nothing, so one column decides each line.
+ */
+function screenDataQualityFromRow(row: Record<string, unknown>): ScreenDataQuality | null {
+  if (row['q_same_input'] !== 1) return null;
+  const n = (k: string): number | null => (typeof row[k] === 'number' ? (row[k] as number) : null);
+  const completion = n('q_pct') === null ? null : {
+    confirmed: n('q_confirmed') ?? 0, calculated: n('q_calculated') ?? 0,
+    estimated: n('q_estimated') ?? 0, unknown: n('q_unknown') ?? 0, pctConfirmed: n('q_pct') ?? 0,
+  };
+  const dataDrag = n('q_drag') === null ? null : {
+    asScored: n('q_as_scored') ?? 0, midRange: n('q_mid_range') ?? 0, dragPts: n('q_drag') ?? 0,
+  };
+  if (completion === null && dataDrag === null) return null;
+  return {
+    screenedAt: String(row['q_screened_at']),
+    skillVersion: String(row['q_skill_version']),
+    completion,
+    dataDrag,
+  };
 }
 
 /** Parse a path id param to a positive integer, or null when it is not a clean integer. */
@@ -706,13 +732,21 @@ export function warehouseRoutes(getDb: () => WarehouseDb): Hono {
           s.gates_passed, s.floors_passed, s.floor_indeterminate,
           s.governor_dscr_cleared, s.governor_ltv_cleared,
           s.score_json, COALESCE(c.current_scored_at, s.scored_at) AS scored_at, s.calibration_verdict_id,
-          s.id AS score_id, s.inputs_version, i.ruleset_version, i.rct_version, i.input_json
+          s.id AS score_id, s.inputs_version, i.ruleset_version, i.rct_version, i.input_json,
+          q.screened_at AS q_screened_at, q.skill_version AS q_skill_version,
+          q.inputs_confirmed AS q_confirmed, q.inputs_calculated AS q_calculated,
+          q.inputs_estimated AS q_estimated, q.inputs_unknown AS q_unknown, q.pct_confirmed AS q_pct,
+          q.combined_as_scored AS q_as_scored, q.combined_mid_range AS q_mid_range, q.data_drag_pts AS q_drag,
+          (qi.input_json IS NOT NULL AND qi.input_json = i.input_json) AS q_same_input
         FROM acq_candidates c
         -- Current score = the #464 pointer, the same row the capital BUY gate, brain-report and
         -- logAcqOutcome read (acq-score-freshness CURRENT_SCORE_WITH_INPUTS_SQL). scoredAt is
         -- "last re-asserted" (current_scored_at, #464 / migration 037), falling back to the row stamp.
         LEFT JOIN acq_scores s ON s.id = c.current_score_id
         LEFT JOIN acq_score_inputs i ON i.id = s.score_input_id
+        -- Display-only screen-packet lines (migration 039); never part of the score or its ranking.
+        LEFT JOIN acq_screen_data_quality q ON q.candidate_id = c.id
+        LEFT JOIN acq_score_inputs qi ON qi.id = q.score_input_id
         WHERE ${where.join(' AND ')}
         ORDER BY CASE s.verdict
                    WHEN 'PURSUE' THEN 0 WHEN 'WATCH' THEN 1 WHEN 'PASS' THEN 2
@@ -798,6 +832,7 @@ export function warehouseRoutes(getDb: () => WarehouseDb): Hono {
           scoredAt: row['scored_at'] ? String(row['scored_at']) : null,
           scoreState: freshness.state,
           staleReasons: freshness.staleReasons,
+          screenDataQuality: screenDataQualityFromRow(row),
         };
       });
 

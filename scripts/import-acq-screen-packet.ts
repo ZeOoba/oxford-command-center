@@ -31,6 +31,12 @@
 //     "notes": { "<field>": "<source / tag>" }                 // optional per-field provenance
 //   }
 //
+// Display-only notes (acquisition-underwriting v4.68+): notes.completion and notes.dataDrag are parsed
+// (server/warehouse/acq-screen-notes.ts) and written to acq_screen_data_quality for the SCORED candidate,
+// inside the same lock as its score. They never reach the input, the score or the engine. A scored packet
+// without them clears the candidate's figures (the card then shows nothing); a present-but-malformed line
+// is stored as null and logged ('acq-screen-packet-notes-malformed'), never a reject.
+//
 // Candidate crosswalk (the importer's property-id crosswalk): a packet is scored only against a
 // candidate that ALREADY exists in acq_candidates (the HubSpot / Notion syncs create them). An
 // unresolved deal is never inserted as a new candidate — that would invent a pipeline row — and is
@@ -99,6 +105,8 @@ import type { AcquisitionRuleset, ReplacementCostTable } from '../src/contracts/
 import { isIsoCalendarDate } from '../server/warehouse/placeholder-data';
 import { loadEnvFile } from '../server/load-env';
 import { refuseIfSynthetic } from '../server/real-data-status';
+import { readScreenDataQuality } from '../server/warehouse/acq-screen-notes';
+import type { ScreenDataQuality as ScreenNotes } from '../server/warehouse/acq-screen-notes';
 
 export const SCREEN_PACKET_SCHEMA = 'ora.acq-screen-packet/1';
 /** acq_source_batches.source for packets imported by this script. */
@@ -134,6 +142,8 @@ export interface ParsedScreenPacket {
   /** Contract-parsed input; dealId is '' when the packet omitted it (filled with the candidate id at import). */
   input: AcquisitionInput;
   inputHadDealId: boolean;
+  /** Display-only completion / data-drag lines from notes (v4.68+); never part of the input or the score. */
+  screenNotes: ScreenNotes;
 }
 
 export interface ScreenPacketReject {
@@ -246,7 +256,10 @@ export function parseScreenPacket(raw: unknown, index = 0, now: number = Date.no
   if (envShare !== null && (!Number.isFinite(envShare) || envShare < 0 || envShare > 1)) {
     return { index, reason: `input.envRemediationPctOfPrice: ${envShare} is outside [0, 1] — a decimal share of price, never a percent` };
   }
-  return { index, skillVersion: p.skillVersion, screenedAt: p.screenedAt, deal: p.deal, input, inputHadDealId };
+  return {
+    index, skillVersion: p.skillVersion, screenedAt: p.screenedAt, deal: p.deal, input, inputHadDealId,
+    screenNotes: readScreenDataQuality(p.notes),
+  };
 }
 
 /** A payload is one packet or { packets: [...] }. */
@@ -387,6 +400,7 @@ export async function importScreenPackets(
       target = g.candidateId;
       const input: AcquisitionInput = p.inputHadDealId ? p.input : { ...p.input, dealId: g.candidateId };
       const r = await persistAndLogScore(db, g.candidateId, input, ruleset, rct, { scoredBy: 'cowork-skill' });
+      writeScreenDataQuality(db, g.candidateId, p);
       if (file) recordBatch(db, file, { [g.candidateId]: p.screenedAt }, new Set([p.skillVersion]));
       db.exec('COMMIT');
       open = false;
@@ -405,6 +419,38 @@ export async function importScreenPackets(
   }
   if (file && out.scored.length > 0) out.batchId = batchIdFor(file);
   return out;
+}
+
+/**
+ * Upsert the candidate's display-only completion / data-drag figures from the packet just scored. Runs
+ * inside the packet's lock, after the guards, so only a packet that became (or re-asserted) the current
+ * screen writes here; an older or skipped packet never does. Missing lines write NULLs.
+ */
+function writeScreenDataQuality(db: WarehouseDb, candidateId: string, p: ParsedScreenPacket): void {
+  const { completion: c, dataDrag: d, problems } = p.screenNotes;
+  // The input this packet just became current with (persistAndLogScore leaves the pointer on it).
+  const cur = db.prepare(
+    'SELECT s.score_input_id AS id FROM acq_candidates c JOIN acq_scores s ON s.id = c.current_score_id WHERE c.id = ?',
+  ).get(candidateId) as { id: number } | undefined;
+  for (const problem of problems) recordDq(db, 'acq-screen-packet-notes-malformed', `${candidateId} (${p.screenedAt}): ${problem}`);
+  db.prepare(`
+    INSERT INTO acq_screen_data_quality (
+      candidate_id, score_input_id, screened_at, skill_version,
+      inputs_confirmed, inputs_calculated, inputs_estimated, inputs_unknown, pct_confirmed,
+      combined_as_scored, combined_mid_range, data_drag_pts, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+    ON CONFLICT(candidate_id) DO UPDATE SET
+      score_input_id = excluded.score_input_id, screened_at = excluded.screened_at, skill_version = excluded.skill_version,
+      inputs_confirmed = excluded.inputs_confirmed, inputs_calculated = excluded.inputs_calculated,
+      inputs_estimated = excluded.inputs_estimated, inputs_unknown = excluded.inputs_unknown,
+      pct_confirmed = excluded.pct_confirmed, combined_as_scored = excluded.combined_as_scored,
+      combined_mid_range = excluded.combined_mid_range, data_drag_pts = excluded.data_drag_pts,
+      updated_at = excluded.updated_at
+  `).run(
+    candidateId, cur?.id ?? null, p.screenedAt, p.skillVersion,
+    c?.confirmed ?? null, c?.calculated ?? null, c?.estimated ?? null, c?.unknown ?? null, c?.pctConfirmed ?? null,
+    d?.asScored ?? null, d?.midRange ?? null, d?.dragPts ?? null,
+  );
 }
 
 export type PacketGuard =
