@@ -1,0 +1,248 @@
+{
+ "completion": [
+  [
+   "Inputs: 7 confirmed \u00b7 3 calculated \u00b7 4 estimated \u00b7 1 unknown \u2014 47% confirmed",
+   [
+    7,
+    3,
+    4,
+    1,
+    47
+   ]
+  ],
+  [
+   "Inputs: 7 confirmed | 3 calculated | 4 estimated | 1 unknown - 47% confirmed",
+   [
+    7,
+    3,
+    4,
+    1,
+    47
+   ]
+  ],
+  [
+   "Inputs: 7 confirmed|3 calculated|4 estimated|1 unknown\u201347% confirmed",
+   [
+    7,
+    3,
+    4,
+    1,
+    47
+   ]
+  ],
+  [
+   "  Inputs: 1 confirmed \u00b7 0 calculated \u00b7 7 estimated \u00b7 0 unknown \u2014 13% confirmed\n",
+   [
+    1,
+    0,
+    7,
+    0,
+    13
+   ]
+  ],
+  [
+   "Inputs: 1 confirmed \u00b7 0 calculated \u00b7 7 estimated \u00b7 0 unknown \u2014 12% confirmed",
+   null
+  ],
+  [
+   "Inputs: 1 confirmed \u00b7 1 calculated \u00b7 0 estimated \u00b7 0 unknown \u2014 50% confirmed",
+   [
+    1,
+    1,
+    0,
+    0,
+    50
+   ]
+  ],
+  [
+   "Inputs: 0 confirmed \u00b7 0 calculated \u00b7 0 estimated \u00b7 0 unknown \u2014 0% confirmed",
+   null
+  ],
+  [
+   "Inputs: \u0667 confirmed \u00b7 3 calculated \u00b7 4 estimated \u00b7 1 unknown \u2014 47% confirmed",
+   null
+  ],
+  [
+   "Inputs: 7 confirmed \u00b7 3 calculated \u00b7 4 estimated \u00b7 1 unknown \u2014 48% confirmed",
+   null
+  ],
+  [
+   "Inputs: 7 confirmed, 3 calculated, 4 estimated, 1 unknown \u2014 47% confirmed",
+   null
+  ],
+  [
+   "Inputs: 7 confirmed \u00b7 3 calculated \u00b7 4 estimated \u00b7 1 unknown \u2014 47 % confirmed",
+   null
+  ],
+  [
+   "inputs: 7 confirmed \u00b7 3 calculated \u00b7 4 estimated \u00b7 1 unknown \u2014 47% confirmed",
+   null
+  ],
+  [
+   "Inputs:\u00a07 confirmed\u2003\u00b7\u20033 calculated \u00b7 4 estimated \u00b7 1 unknown \u2014 47% confirmed",
+   [
+    7,
+    3,
+    4,
+    1,
+    47
+   ]
+  ],
+  [
+   "\u001cInputs: 2 confirmed \u00b7 0 calculated \u00b7 0 estimated \u00b7 1 unknown \u2014 67% confirmed\u0085",
+   [
+    2,
+    0,
+    0,
+    1,
+    67
+   ]
+  ],
+  [
+   "\ufeffInputs: 2 confirmed \u00b7 0 calculated \u00b7 0 estimated \u00b7 1 unknown \u2014 67% confirmed",
+   null
+  ],
+  [
+   "Inputs: 0 confirmed \u00b7 0 calculated \u00b7 3 estimated \u00b7 0 unknown \u2014 0% confirmed",
+   [
+    0,
+    0,
+    3,
+    0,
+    0
+   ]
+  ],
+  [
+   "Inputs: 3 confirmed \u00b7 0 calculated \u00b7 0 estimated \u00b7 0 unknown \u2014 100% confirmed",
+   [
+    3,
+    0,
+    0,
+    0,
+    100
+   ]
+  ],
+  [
+   "Inputs: 7 confirmed \u00b7 3 calculated \u00b7 4 estimated \u00b7 1 unknown \u2014 47% confirmed extra",
+   null
+  ],
+  [
+   "",
+   null
+  ]
+ ],
+ "dataDrag": [
+  [
+   "Combined as scored: 48 \u00b7 if unverified inputs came in at mid-range: 55 \u00b7 data drag: 7 pts",
+   [
+    48.0,
+    55.0,
+    7.0
+   ]
+  ],
+  [
+   "Combined as scored: 48 | if unverified inputs came in at mid-range: 55 | data drag: 7 pt",
+   [
+    48.0,
+    55.0,
+    7.0
+   ]
+  ],
+  [
+   "Combined as scored: 60 \u00b7 if unverified inputs came in at mid-range: 55 \u00b7 data drag: \u22125 pts",
+   [
+    60.0,
+    55.0,
+    -5.0
+   ]
+  ],
+  [
+   "Combined as scored: 60 \u00b7 if unverified inputs came in at mid-range: 55 \u00b7 data drag: -5 pts",
+   [
+    60.0,
+    55.0,
+    -5.0
+   ]
+  ],
+  [
+   "Combined as scored: 60 \u00b7 if unverified inputs came in at mid-range: 55 \u00b7 data drag: \u20135 pts",
+   [
+    60.0,
+    55.0,
+    -5.0
+   ]
+  ],
+  [
+   "Combined as scored: 48 \u00b7 if unverified inputs came in at mid-range: 55 \u00b7 data drag: +7 pts",
+   [
+    48.0,
+    55.0,
+    7.0
+   ]
+  ],
+  [
+   "Combined as scored: 48.5 \u00b7 if unverified inputs came in at mid-range: 55.25 \u00b7 data drag: 6.75 pts",
+   [
+    48.5,
+    55.25,
+    6.75
+   ]
+  ],
+  [
+   "Combined as scored: 48 \u00b7 if unverified inputs came in at mid-range: 55 \u00b7 data drag: 7.04 pts",
+   [
+    48.0,
+    55.0,
+    7.04
+   ]
+  ],
+  [
+   "Combined as scored: 48 \u00b7 if unverified inputs came in at mid-range: 55 \u00b7 data drag: 7.1 pts",
+   null
+  ],
+  [
+   "Combined as scored: 48 \u00b7 if unverified inputs came in at mid-range: 55 \u00b7 data drag: 8 pts",
+   null
+  ],
+  [
+   "Combined as scored: 48 \u00b7 if unverified inputs came in at mid-range: 58 \u00b7 data drag: 10 pts",
+   [
+    48.0,
+    58.0,
+    10.0
+   ]
+  ],
+  [
+   "Combined as scored: \u06648 \u00b7 if unverified inputs came in at mid-range: 55 \u00b7 data drag: 7 pts",
+   null
+  ],
+  [
+   "Combined as scored: 48 \u00b7 if unverified inputs came in at mid-range: 55 \u00b7 data drag: 7",
+   null
+  ],
+  [
+   "Combined as scored: 48 \u00b7 if unverified inputs came in at mid-range: 55 \u00b7 data drag: 7 points",
+   null
+  ],
+  [
+   "Combined as scored: .5 \u00b7 if unverified inputs came in at mid-range: 55 \u00b7 data drag: 7 pts",
+   null
+  ],
+  [
+   "Combined as scored: 48 \u00b7 If unverified inputs came in at mid-range: 55 \u00b7 data drag: 7 pts",
+   null
+  ],
+  [
+   "Combined as scored: \u2212\u221248 \u00b7 if unverified inputs came in at mid-range: 55 \u00b7 data drag: 7 pts",
+   null
+  ],
+  [
+   "Combined as scored: 0 \u00b7 if unverified inputs came in at mid-range: 0 \u00b7 data drag: 0 pts",
+   [
+    0.0,
+    0.0,
+    0.0
+   ]
+  ]
+ ]
+}
