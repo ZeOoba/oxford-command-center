@@ -9,6 +9,15 @@
     "review_detail": "Architect-authority edits: gate scripts (architecture/agent-assignments.md) scripts/check-refute-required.ts, scripts/prepush-confidential-scan.mjs, scripts/deploy-mirror.ps1, scripts/lib/access-gate-probe.ps1, scripts/lib/native-timeout.ps1; architecture/coding-standards.md (delivery-only allowlist paragraph: api.ts and debt-api.ts removals recorded, membership now points at the code set). Acknowledged: Gabriel approved Wave 1 mechanism-only gate widening 2026-11-08; Gabriel (architect) approved the server/warehouse/api.ts DELIVERY_ONLY_PATHS removal 2026-11-09; Gabriel (architect) approved the server/warehouse/debt-api.ts DELIVERY_ONLY_PATHS removal 2026-11-09. Not merged; every scripts/** commit needs its own Refute-Reviewed wf_ trailer from the refute-financial-change Workflow (runs wf_44a3341e-b41 and wf_c135181a-31a not clean; third run pending).",
     "last_updated": "2026-11-09T18:00:00Z"
   },
+  "deal-card-completion-drag-f644a6": {
+    "agent_role": "Engineering (Claude Code) - side session of the 2026-12-05 screening-vendor adoption (\"Do open items\"), Gabriel-directed",
+    "phase": "Deal card shows the screen packet's display-only completion (% confirmed) and data-drag lines (acquisition-underwriting v4.68+). Parser server/warehouse/acq-screen-notes.ts; per-candidate table acq_screen_data_quality (migration 039); importer writes it with the score; /acq/intel exposes it; PipelineTierBoard chips. Never read by scoring, grading or the engine. Branch claude/deal-card-completion-drag-f644a6, worktree css-token-fixes-1912f7.",
+    "status": "in_progress",
+    "blocked_by": null,
+    "review_needed": false,
+    "review_detail": "Architect-owned edits: server/warehouse/migrations/039_acq_screen_data_quality.sql (new additive table) and src/contracts/acquisition.ts (RankedCandidate.screenDataQuality, optional). Acknowledged: Gabriel (architect) approved both in-turn 2026-12-05 (\"Approve both\").",
+    "last_updated": "2026-12-05T19:00:00Z"
+  },
   "brief-health-path-0b33ab": {
     "agent_role": "Engineering (Claude Code) - live Command Center data-refresh session 0b33ab33, Gabriel-directed 2026-12-02 (\"fix the daily brief path on live\")",
     "phase": "/api/health read data/brief-health.json relative to the server cwd while server/brief/run.ts writes BRIEF_HEALTH_PATH; the live server runs from main-live (no data/), so the Daily brief feed read missing forever. New server/brief/health-file.ts (briefHealthPath + readBriefHealth) shared by writer and reader; live-env.ps1 pins BRIEF_HEALTH_PATH to the canonical checkout. Merged as PR #627 (8594febc), shipped to live 2026-12-02 (Daily brief feed reads fresh).",

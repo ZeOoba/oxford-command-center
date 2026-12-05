@@ -489,6 +489,25 @@ export const AcqCandidateRow = z.object({
 });
 export type AcqCandidateRow = z.infer<typeof AcqCandidateRow>;
 
+/** Screen packet STAGE 3.5 lines, display only (see RankedCandidate.screenDataQuality). */
+export const ScreenDataQuality = z.object({
+  screenedAt: z.string(),
+  skillVersion: z.string(),
+  completion: z.object({
+    confirmed: z.number().int().min(0),
+    calculated: z.number().int().min(0),
+    estimated: z.number().int().min(0),
+    unknown: z.number().int().min(0),
+    pctConfirmed: z.number().int().min(0).max(100),
+  }).nullable(),
+  dataDrag: z.object({
+    asScored: z.number(),
+    midRange: z.number(),
+    dragPts: z.number(),
+  }).nullable(),
+});
+export type ScreenDataQuality = z.infer<typeof ScreenDataQuality>;
+
 /** Scored candidate — candidate row + latest score + calibration signal. */
 export const RankedCandidate = z.object({
   candidate: AcqCandidateRow,
@@ -503,6 +522,10 @@ export const RankedCandidate = z.object({
    *  Optional so older producers (mirror bakes, fixtures) still parse. */
   scoreState: z.enum(['current', 'stale', 'unparseable', 'unscored']).optional(),
   staleReasons: z.array(z.string()).optional(),
+  /** DISPLAY ONLY (2026-12-05): the latest imported screen packet's completion and data-drag lines
+   *  (acquisition-underwriting v4.68+, table acq_screen_data_quality). Never read by scoring, grading or
+   *  the engine. null = no packet with the lines; optional so older producers still parse. */
+  screenDataQuality: ScreenDataQuality.nullable().optional(),
 });
 export type RankedCandidate = z.infer<typeof RankedCandidate>;
 
