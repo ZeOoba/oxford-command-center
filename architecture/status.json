@@ -11,12 +11,12 @@
   },
   "deal-card-completion-drag-f644a6": {
     "agent_role": "Engineering (Claude Code) - side session of the 2026-12-05 screening-vendor adoption (\"Do open items\"), Gabriel-directed",
-    "phase": "Deal card shows the screen packet's display-only completion (% confirmed) and data-drag lines (acquisition-underwriting v4.68+). Parser server/warehouse/acq-screen-notes.ts; per-candidate table acq_screen_data_quality (migration 039); importer writes it with the score; /acq/intel exposes it; PipelineTierBoard chips. Never read by scoring, grading or the engine. Branch claude/deal-card-completion-drag-f644a6, worktree css-token-fixes-1912f7.",
-    "status": "in_progress",
+    "phase": "Deal card shows the screen packet's display-only completion (% confirmed) and data-drag lines (acquisition-underwriting v4.68+). Parser server/warehouse/acq-screen-notes.ts; per-candidate table acq_screen_data_quality (migration 039); importer writes it with the score; /acq/intel exposes it; PipelineTierBoard chips. Never read by scoring, grading or the engine. Merged as PR #629 (a2b3117f); shipped to live 2026-12-05 (main-live a2b3117f, migration 039 applied to the live warehouse 20:36 UTC, /acq/intel serves screenDataQuality).",
+    "status": "merged",
     "blocked_by": null,
     "review_needed": false,
-    "review_detail": "Architect-owned edits: server/warehouse/migrations/039_acq_screen_data_quality.sql (new additive table) and src/contracts/acquisition.ts (RankedCandidate.screenDataQuality, optional). Acknowledged: Gabriel (architect) approved both in-turn 2026-12-05 (\"Approve both\").",
-    "last_updated": "2026-12-05T19:00:00Z"
+    "review_detail": "Architect-owned edits: server/warehouse/migrations/039_acq_screen_data_quality.sql (new additive table, incl. score_input_id) and src/contracts/acquisition.ts (RankedCandidate.screenDataQuality, optional). Acknowledged: Gabriel (architect) approved both in-turn 2026-12-05 (\"Approve both\"), and the score_input_id column after adversarial review (\"Approve column\"). Gabriel approved the merge in-turn (\"merge it when CI passes\") and the live ship (\"Ship to live\").",
+    "last_updated": "2026-12-05T20:40:00Z"
   },
   "brief-health-path-0b33ab": {
     "agent_role": "Engineering (Claude Code) - live Command Center data-refresh session 0b33ab33, Gabriel-directed 2026-12-02 (\"fix the daily brief path on live\")",
