@@ -18,10 +18,11 @@
 // pattern this module has. It only applies once a candidate is synced to a Notion pipeline deal
 // (candidate.notionDealId is null until then), so the action is omitted otherwise.
 import { useUi } from '@/brain/ui-context';
-import { TierBoard, type Tier, type TierItem } from '@/primitives/TierBoard';
+import { TierBoard, type Tier, type TierChip, type TierItem } from '@/primitives/TierBoard';
 import type { RankedCandidate } from '@contracts/acquisition';
 import { effectiveTier, governorDemotedLabel } from '@analytics/acq-governor-demotion';
 import { useAcqIntel } from './grader-hooks';
+import { screenDataQualityChips } from './screen-data-quality';
 
 // Ruling 5 (2026-11-20): gate/floor breaches are FLAGS with their own columns; Killed holds legacy rows only.
 const TIER_DEFS: ReadonlyArray<{ key: 'T1' | 'T2' | 'PASS' | 'FLOOR-FLAGGED' | 'GATE-FLAGGED' | 'KILLED'; title: string; tone: Tier['tone'] }> = [
@@ -41,6 +42,10 @@ const MARKET_LABEL: Record<string, string> = {
   none: 'No market',
 };
 
+function chipsOrUndefined(chips: Array<string | TierChip>): Array<string | TierChip> | undefined {
+  return chips.length > 0 ? chips : undefined;
+}
+
 function toTierItem(ranked: RankedCandidate, onOpenDeal: (dealId: string) => void): TierItem {
   const { candidate, latestScore } = ranked;
   const market = candidate.market ? (MARKET_LABEL[candidate.market] ?? candidate.market) : undefined;
@@ -52,7 +57,7 @@ function toTierItem(ranked: RankedCandidate, onOpenDeal: (dealId: string) => voi
     title: candidate.address ?? `${market ?? 'Unknown market'} candidate`,
     category: market,
     detail: [`${latestScore?.composite ?? '—'}/100`, latestScore?.verdict ?? '—', sf].filter(Boolean).join(' · '),
-    chips: demoted ? [demoted] : undefined,
+    chips: chipsOrUndefined([...(demoted ? [demoted] : []), ...screenDataQualityChips(ranked.screenDataQuality)]),
     action: dealId ? { label: 'Open in Workbench', onPress: () => onOpenDeal(dealId) } : undefined,
   };
 }

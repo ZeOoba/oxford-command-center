@@ -26,6 +26,9 @@ import type { WarehouseDb } from '../../server/warehouse/db';
 import { AcqIntelResponse } from '@contracts/acquisition';
 import type { ParcelScreenImportRequest } from '@contracts/acquisition';
 import { withCommitGap } from '../support/commit-gap';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { SCREEN_PACKET_SCHEMA, importScreenPackets, parseScreenPacket } from '../../scripts/import-acq-screen-packet';
 
 /** Open a fresh in-memory warehouse (all migrations applied). */
 function freshDb(): WarehouseDb {
@@ -651,5 +654,80 @@ describe('GET /acq/intel — empty capital_config (refute H4)', () => {
     const r = body.rankedCandidates.find((c) => c.candidate.id === 'c-h4')!;
     expect(r.scoreState).toBe('stale');
     expect(r.staleReasons!.join(' ')).toMatch(/live scoring regime unavailable/);
+  });
+});
+
+// ── screenDataQuality (display-only, migration 039) ──────────────────────────────────────────
+describe('GET /acq/intel screenDataQuality', () => {
+  const RULESET = parseRuleset(JSON.parse(readFileSync(resolve(process.cwd(), 'config/acquisition-ruleset.v1.json'), 'utf8')));
+  const RCT = loadTestRct();
+  const COMPLETION = 'Inputs: 7 confirmed · 3 calculated · 4 estimated · 1 unknown — 47% confirmed';
+  const DRAG = 'Combined as scored: 48 · if unverified inputs came in at mid-range: 55 · data drag: 7 pts';
+  const INPUT = {
+    price: 1_350_000, maxBuildingSf: 19_000, totalSf: 19_000, yearBuilt: 1970,
+    sfhaOnPad: false, allInBasis: 1_540_000, stabilizedYoc: 0.06, unleveredIrr10yr: 0.074,
+    ust10yr: 0.0501, ustAsOf: '2026-11-12', exitCapPct: 0.075, market: 'Columbus OH',
+    clusterTier: 'established', isVacant: false, ddKnown: { flood: true },
+  };
+  const seed = (db: WarehouseDb, id: string) =>
+    db.prepare("INSERT INTO acq_candidates (id, source, status, address) VALUES (?, 'notion-pipeline', 'active', ?)").run(id, `${id} Example Way`);
+  async function screen(db: WarehouseDb, id: string, notes: Record<string, string> | undefined, sha: string) {
+    const parsed = parseScreenPacket({
+      schema: SCREEN_PACKET_SCHEMA, skillVersion: 'acquisition-underwriting v4.68', screenedAt: '2026-12-01',
+      deal: { candidateId: id }, input: INPUT, ...(notes ? { notes } : {}),
+    });
+    if ('reason' in parsed) throw new Error(parsed.reason);
+    const r = await importScreenPackets(db, [parsed], RULESET, RCT, { path: `C:/deals/${id}.json`, sha256: sha.repeat(64) });
+    expect(r.scored).toHaveLength(1);
+  }
+  const intel = async (db: WarehouseDb) => {
+    const body = AcqIntelResponse.parse(await (await makeApp(db).request('/acq/intel')).json());
+    return new Map(body.rankedCandidates.map((r) => [r.candidate.id, r.screenDataQuality]));
+  };
+
+  it('returns both lines, one line, or null (no lines / no packet)', async () => {
+    const db = freshDb();
+    for (const id of ['both', 'drag-only', 'no-lines', 'none']) seed(db, id);
+    await screen(db, 'both', { completion: COMPLETION, dataDrag: DRAG }, 'a');
+    await screen(db, 'drag-only', { dataDrag: DRAG }, 'b');
+    await screen(db, 'no-lines', undefined, 'c');
+    const m = await intel(db);
+    expect(m.get('both')).toEqual({
+      screenedAt: '2026-12-01', skillVersion: 'acquisition-underwriting v4.68',
+      completion: { confirmed: 7, calculated: 3, estimated: 4, unknown: 1, pctConfirmed: 47 },
+      dataDrag: { asScored: 48, midRange: 55, dragPts: 7 },
+    });
+    expect(m.get('drag-only')).toMatchObject({ completion: null, dataDrag: { dragPts: 7 } });
+    expect(m.get('no-lines')).toBeNull();
+    expect(m.get('none')).toBeNull();
+  });
+
+  it('hides the figures once the current score was made from a different input (another scoring path)', async () => {
+    const db = freshDb();
+    seed(db, 'x');
+    await screen(db, 'x', { completion: COMPLETION, dataDrag: DRAG }, 'a');
+    await persistAndLogScore(db, 'x', { ...INPUT, price: 1_100_000, dealId: 'x' } as AcquisitionInput, RULESET, RCT);
+    expect((await intel(db)).get('x')).toBeNull();
+  });
+
+  it('keeps the figures through a regime re-score of the same input', async () => {
+    const db = freshDb();
+    seed(db, 'x');
+    await screen(db, 'x', { completion: COMPLETION, dataDrag: DRAG }, 'a');
+    const before = db.prepare('SELECT current_score_id AS id FROM acq_candidates WHERE id = ?').get('x') as { id: number };
+    const stored = db.prepare('SELECT input_json FROM acq_score_inputs').get() as { input_json: string };
+    await persistAndLogScore(db, 'x', JSON.parse(stored.input_json) as AcquisitionInput, RULESET, { ...RCT, rctVersion: `${RCT.rctVersion}-rescore` } as unknown as typeof RCT);
+    const after = db.prepare('SELECT current_score_id AS id FROM acq_candidates WHERE id = ?').get('x') as { id: number };
+    expect(after.id).not.toBe(before.id); // a genuinely new current score row
+    expect((await intel(db)).get('x')).toMatchObject({ completion: { pctConfirmed: 47 }, dataDrag: { dragPts: 7 } });
+  });
+
+  it('the CHECK constraints keep each line all-or-nothing', () => {
+    const db = freshDb();
+    seed(db, 'x');
+    expect(() => db.prepare(`INSERT INTO acq_screen_data_quality (candidate_id, screened_at, skill_version, inputs_confirmed, pct_confirmed)
+      VALUES ('x', '2026-12-01', 'v4.68', 7, 47)`).run()).toThrow(/CHECK/);
+    expect(() => db.prepare(`INSERT INTO acq_screen_data_quality (candidate_id, screened_at, skill_version, data_drag_pts)
+      VALUES ('x', '2026-12-01', 'v4.68', 7)`).run()).toThrow(/CHECK/);
   });
 });

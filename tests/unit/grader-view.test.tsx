@@ -359,3 +359,82 @@ describe('PipelineTierBoard', () => {
     expect(within(pass).getByText(/Governor-demoted \(was T1\)/)).toBeTruthy();
   });
 });
+
+// ── Deal card: screen-packet completion and data drag (display only, v4.68+) ─────────────
+describe('PipelineTierBoard screen data quality chips', () => {
+  const sdq = (pct: number | null, drag: number | null) => ({
+    screenedAt: '2026-12-01',
+    skillVersion: 'acquisition-underwriting v4.68',
+    completion: pct === null ? null : { confirmed: 7, calculated: 3, estimated: 4, unknown: 1, pctConfirmed: pct },
+    dataDrag: drag === null ? null : { asScored: 48, midRange: 48 + drag, dragPts: drag },
+  });
+
+  function stubWith(extra: Record<string, ReturnType<typeof sdq> | null>) {
+    const base = makeIntelResponse();
+    const body: AcqIntelResponse = {
+      ...base,
+      rankedCandidates: base.rankedCandidates.map((r) =>
+        r.candidate.address && r.candidate.address in extra ? { ...r, screenDataQuality: extra[r.candidate.address] } : r),
+    };
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (typeof url === 'string' && url.includes('/acq/intel')) {
+        return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      return new Response('{}', { status: 500 });
+    }));
+  }
+  const card = (address: string) => screen.getByText(address).closest('li') as HTMLElement;
+
+  it('shows percent confirmed and drag in points', async () => {
+    stubWith({ '100 T1 Ave': sdq(47, 7) });
+    renderWithClient(<PipelineTierBoard />);
+    await waitFor(() => expect(screen.getByText('100 T1 Ave')).toBeTruthy());
+    const c = card('100 T1 Ave');
+    expect(within(c).getByText('47% confirmed')).toBeTruthy();
+    const drag = within(c).getByText('Drag 7 pts');
+    expect(drag.getAttribute('data-tone')).toBe('neutral');
+  });
+
+  it('shows a drag of 10 or more as a warning, and 9.9 as neutral', async () => {
+    stubWith({ '100 T1 Ave': sdq(47, 10), '200 T2 Blvd': sdq(60, 9.9) });
+    renderWithClient(<PipelineTierBoard />);
+    await waitFor(() => expect(screen.getByText('100 T1 Ave')).toBeTruthy());
+    expect(within(card('100 T1 Ave')).getByText('Drag 10 pts').getAttribute('data-tone')).toBe('amber');
+    expect(within(card('200 T2 Blvd')).getByText('Drag 9.9 pts').getAttribute('data-tone')).toBe('neutral');
+  });
+
+  it('renders beside a governor-demoted string chip, which keeps its neutral badge', async () => {
+    const base = makeIntelResponse();
+    const body: AcqIntelResponse = {
+      ...base,
+      rankedCandidates: [{
+        candidate: makeCandidate({ id: 'c-demoted', address: '600 Demoted Way', market: 'established' }),
+        latestScore: makeScore({ tier: 'T1', verdict: 'PASS', composite: 91 }),
+        governorDscrCleared: false, governorLtvCleared: null, calibrationHitRate: null,
+        scoredAt: '2026-06-14T00:00:00Z', screenDataQuality: sdq(47, 12),
+      }],
+    };
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (typeof url === 'string' && url.includes('/acq/intel')) {
+        return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      return new Response('{}', { status: 500 });
+    }));
+    renderWithClient(<PipelineTierBoard />);
+    await waitFor(() => expect(screen.getByText('600 Demoted Way')).toBeTruthy());
+    const c = card('600 Demoted Way');
+    expect(within(c).getByText(/Governor-demoted \(was T1\)/).getAttribute('data-tone')).toBe('neutral');
+    expect(within(c).getByText('47% confirmed')).toBeTruthy();
+    expect(within(c).getByText('Drag 12 pts').getAttribute('data-tone')).toBe('amber');
+  });
+
+  it('shows only the line the screen carried, and nothing without screen data', async () => {
+    stubWith({ '100 T1 Ave': sdq(null, 7), '200 T2 Blvd': null });
+    renderWithClient(<PipelineTierBoard />);
+    await waitFor(() => expect(screen.getByText('100 T1 Ave')).toBeTruthy());
+    expect(within(card('100 T1 Ave')).queryByText(/confirmed/)).toBeNull();
+    expect(within(card('100 T1 Ave')).getByText('Drag 7 pts')).toBeTruthy();
+    expect(within(card('200 T2 Blvd')).queryByText(/confirmed|Drag/)).toBeNull();
+    expect(within(card('300 Pass St')).queryByText(/confirmed|Drag/)).toBeNull(); // field absent (older producer)
+  });
+});

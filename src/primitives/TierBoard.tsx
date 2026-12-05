@@ -14,6 +14,12 @@ export interface TierItemAction {
   href?: string;
 }
 
+export interface TierChip {
+  label: string;
+  tone: BadgeTone;
+  title?: string;
+}
+
 export interface TierItem {
   id: string;
   rank?: number;
@@ -26,7 +32,8 @@ export interface TierItem {
   action?: TierItemAction;
   /** Additional actions beyond the single primary `action` (e.g. a read toggle plus two snooze durations). */
   actions?: TierItemAction[];
-  chips?: string[];
+  /** Plain strings render neutral; an object carries its own tone and an optional tooltip. */
+  chips?: Array<string | TierChip>;
   /** De-emphasizes the card (e.g. an already-read alert) without removing it from the rank order. */
   muted?: boolean;
   /** Root cause shared with sibling items; `groupByCause` rolls items with the same cause into one row. */
@@ -306,11 +313,20 @@ function TierCard({ item, nested = false }: { item: TierItem; nested?: boolean }
       )}
       {item.chips && item.chips.length > 0 && (
         <div className="mt-2 flex flex-wrap gap-1">
-          {item.chips.map((chip) => (
-            <Badge key={chip} tone="neutral">
-              {chip}
-            </Badge>
-          ))}
+          {item.chips.map((chip) => {
+            if (typeof chip === 'string') {
+              return (
+                <Badge key={chip} tone="neutral">
+                  {chip}
+                </Badge>
+              );
+            }
+            return (
+              <span key={chip.label} title={chip.title}>
+                <Badge tone={chip.tone}>{chip.label}</Badge>
+              </span>
+            );
+          })}
         </div>
       )}
       {memberCount > 0 && (
