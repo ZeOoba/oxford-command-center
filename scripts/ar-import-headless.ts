@@ -84,6 +84,7 @@ import { partitionArRows, type ArReviewRow } from '../server/ar/partition-confid
 import { resolveLatestArrears, filterAgainstPersisted } from '../server/ar/resolve-latest';
 import { applyWritesAndClears, type SweepReportInfo } from '../server/ar/clear-dropped-leases';
 import { loadCache, saveCache, cacheKey } from '../server/ar/mapping-cache';
+import { arOnlyUnitLeases, loadArOnlyLeases } from '../server/ar/ar-only-leases';
 import { loadOverlay, saveOverlay, overlayPath, evaluateOverlayPrecondition } from '../server/overlay';
 import { deriveArBalances } from '../server/ar/derive-ar-balances';
 import { renameSyncWithRetry } from '../server/lib/rename-retry';
@@ -165,7 +166,11 @@ export function loadLeasesFromSnapshot(): LeaseLite[] {
  *  that is Active with $0 rent, and that confirmed mapping must keep writing. */
 export function loadAllLeaseIdsFromSnapshot(): Set<string> {
   const snap = JSON.parse(readFileSync(SNAPSHOT_PATH, 'utf8')) as { leases?: Array<{ id: string }> };
-  return new Set((snap.leases ?? []).map((l) => l.id));
+  const ids = new Set((snap.leases ?? []).map((l) => l.id));
+  // AR-only (former-tenant) leases: a confirmed cache mapping to a vacated-but-liable tenant must keep
+  // writing, exactly like a mapping to an Expired lease (server/ar/ar-only-leases.ts).
+  for (const l of loadArOnlyLeases()) ids.add(l.id);
+  return ids;
 }
 
 /** Read {id, unit, propertyId, status} for every lease from the persisted snapshot, for Format B's
@@ -192,7 +197,7 @@ export function loadUnitLeasesFromSnapshot(): UnitLease[] {
   const snap = JSON.parse(readFileSync(SNAPSHOT_PATH, 'utf8')) as {
     leases?: Array<{ id: string; unit: string | null; propertyId: string; status?: string | null; annualRent?: number | null; monthlyRent?: number | null; tenantName?: string | null }>;
   };
-  return (snap.leases ?? []).map((l) => ({
+  const roster: UnitLease[] = (snap.leases ?? []).map((l) => ({
     id: l.id,
     unit: l.unit,
     propertyId: l.propertyId,
@@ -201,6 +206,9 @@ export function loadUnitLeasesFromSnapshot(): UnitLease[] {
     monthlyRent: l.monthlyRent ?? null,
     tenantName: l.tenantName ?? null,
   }));
+  // AR-only leases join as Expired siblings: a unit-only row on a suite re-let after the former tenant
+  // left becomes ambiguous (review) instead of auto-writing that tenant's debt onto the new lease.
+  return [...roster, ...arOnlyUnitLeases(loadArOnlyLeases(), roster.map((l) => l.id))];
 }
 
 // Format B's group-header text -> portfolio.json property id. EXPLICIT table, not a fuzzy/substring
@@ -232,7 +240,7 @@ export function patchSnapshot(newArrears: Record<string, TenantArrears>): void {
   };
   snap.tenantArrears = { ...(snap.tenantArrears ?? {}), ...newArrears };
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  snap.arBalances = deriveArBalances((snap.leases ?? []) as any, snap.tenantArrears);
+  snap.arBalances = deriveArBalances((snap.leases ?? []) as any, snap.tenantArrears, loadArOnlyLeases());
   // Every rename in this script goes through renameSyncWithRetry: Windows AV / indexer / OneDrive
   // sync can briefly lock these files (EPERM/EBUSY/EACCES) -- see server/lib/rename-retry.ts.
   // Atomic write (temp file + rename), same pattern as saveOverlay/appendReviewQueue (refute round

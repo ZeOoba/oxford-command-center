@@ -7,6 +7,7 @@ import { Task, RenewalStage, CompSet, AcquisitionInput } from '../src/contracts/
 import type { LeaseRunAssumptions } from '../src/contracts/lease-run';
 import { coerceNonNegMoney } from '../src/lib/money';
 import { deriveArBalances } from './ar/derive-ar-balances';
+import type { ArOnlyLease } from './ar/ar-only-leases';
 import { renameWithRetry } from './lib/rename-retry';
 
 /**
@@ -620,12 +621,13 @@ export async function setLeaseRunAssumptions(
   return merged;
 }
 
-/** Merge user mutations onto a freshly-parsed snapshot. Pure — no I/O. */
-export function applyOverlay(s: PortfolioSnapshot, o: Overlay): PortfolioSnapshot {
+/** Merge user mutations onto a freshly-parsed snapshot. Pure — no I/O. `arOnlyLeases` (loaded by the
+ *  caller from server/ar/ar-only-leases.ts) only feed the arBalances join; they never enter leases. */
+export function applyOverlay(s: PortfolioSnapshot, o: Overlay, arOnlyLeases: readonly ArOnlyLease[] = []): PortfolioSnapshot {
   const deals = s.deals.map((d) => {
     const stage = o.dealStages[d.id];
     return stage && stage !== d.stage ? { ...d, stage: stage as DealStage } : d;
   });
   const tasks = o.tasks.length ? [...o.tasks, ...s.tasks] : s.tasks;
-  return { ...s, deals, tasks, renewalStages: o.renewalStages, tenantNotes: o.tenantNotes, dealComps: o.dealComps, noiBudgets: o.noiBudgets, tenantArrears: o.tenantArrears, arBalances: deriveArBalances(s.leases, o.tenantArrears), acquisitionInputs: o.acquisitionInputs, marketRents: o.marketRents };
+  return { ...s, deals, tasks, renewalStages: o.renewalStages, tenantNotes: o.tenantNotes, dealComps: o.dealComps, noiBudgets: o.noiBudgets, tenantArrears: o.tenantArrears, arBalances: deriveArBalances(s.leases, o.tenantArrears, arOnlyLeases), acquisitionInputs: o.acquisitionInputs, marketRents: o.marketRents };
 }

@@ -125,7 +125,9 @@ export const PortfolioSnapshot = z.object({
   /** Denormalized read model of tenantArrears joined onto leases (server/ar/derive-ar-balances):
    *  each entry carries tenant/property identity + a summed total, worst-delinquency-first, so
    *  flat-JSON consumers (the daily brief's 4c) need no leaseId→lease lookup. Recomputed every
-   *  derive from tenantArrears — never overlay state; [] when no arrears recorded. */
+   *  derive from tenantArrears — never overlay state; [] when no arrears recorded. The join falls back
+   *  to the AR-only (former-tenant) registry (server/ar/ar-only-leases.ts), so an arBalances[].leaseId
+   *  is not guaranteed to be in leases[]. */
   arBalances: z.array(ArBalance).default([]),
   /** Server-attached QuickBooks actuals (Phase 3 ②); null when no export configured. */
   quickbooks: QbActuals.nullable().default(null),

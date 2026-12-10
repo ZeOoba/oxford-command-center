@@ -6,6 +6,7 @@ import { PortfolioSnapshot, type BrainState, type DataQualityFlag, type Task, ty
 import { tenantScorecards } from '../src/brain/tenants';
 import { parseWorkbook } from './workbook/parse';
 import { applyOverlay, evaluateOverlayPrecondition, loadOverlay, mutateOverlay, overlayPath, type Overlay } from './overlay';
+import { loadArOnlyLeasesOrWarn } from './ar/ar-only-leases';
 import { checkSnapshot, hasReconciliationError } from './reconcile-runtime';
 import { syntheticDataFlags } from './real-data-status';
 import { SNAPSHOT_PATH, workbookPath, referenceDate } from './config';
@@ -137,7 +138,7 @@ class Brain extends EventEmitter {
       this.m365Degraded = m365Degraded;
       // Roster re-check happens inside adoptSnapshot() (the parse is async and the roster can be edited
       // while it runs, so the check must be synchronous with adoption, not at parse time).
-      const merged = applyOverlay(snapshot, this.overlay);
+      const merged = applyOverlay(snapshot, this.overlay, loadArOnlyLeasesOrWarn());
       // Attach QuickBooks actuals via resolveQuickbooks (2026-08-17 fix): a live server's refresh()
       // fires far more often than either CLI writer, so a transient read/parse failure here (a
       // OneDrive sync lock on QUICKBOOKS_CSV, a momentary schema hiccup) is MORE likely to hit,
@@ -186,7 +187,7 @@ class Brain extends EventEmitter {
     const { quickbooks, preservedFrom } = resolveQuickbooksPreferMemory(this.base.properties, SNAPSHOT_PATH, this.snapshot?.quickbooks ?? null);
     if (preservedFrom === 'memory') console.log(`ℹ Brain.rederive: no fresh QUICKBOOKS_CSV parse — kept the fresher in-memory block (parsedAt ${quickbooks!.parsedAt}) over a staler on-disk one.`);
     else if (preservedFrom) console.log(`ℹ Brain.rederive: no fresh QUICKBOOKS_CSV parse — carried forward the previous snapshot's block (parsedAt ${quickbooks!.parsedAt}) instead of nulling it.`);
-    const merged = { ...applyOverlay(this.base, this.overlay), quickbooks };
+    const merged = { ...applyOverlay(this.base, this.overlay, loadArOnlyLeasesOrWarn()), quickbooks };
     // Reconciliation is re-run here, not just in refresh(). Rebuilding from base+overlay and
     // persisting WITHOUT it meant every UI write-back rewrote the mirror carrying the same breached
     // numbers with the reconciliation flags ABSENT -- which erases conditions.ts's 'reconcile-fail'
@@ -283,9 +284,13 @@ class Brain extends EventEmitter {
     return true;
   }
 
-  /** Write-back: set a lease's AR aging buckets (audit Fix #2). Resolves false if the lease is unknown. */
+  /** Write-back: set a lease's AR aging buckets (audit Fix #2). Resolves false if the lease is unknown.
+   *  An AR-only (former-tenant) lease id from server/ar/ar-only-leases.ts is known too: the interactive
+   *  importer posts confirmed AR-only mappings here, and they never enter base.leases. */
   async setTenantArrears(leaseId: string, arrears: TenantArrears): Promise<boolean> {
-    if (!this.base?.leases.some((l) => l.id === leaseId)) return false;
+    if (!this.base) return false;
+    const known = this.base.leases.some((l) => l.id === leaseId) || loadArOnlyLeasesOrWarn().some((l) => l.id === leaseId);
+    if (!known) return false;
     await this.writeBack('action:tenant-arrears', (o) => ({ ...o, tenantArrears: { ...o.tenantArrears, [leaseId]: arrears } }));
     return true;
   }

@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterAll, vi } from 'vitest';
-import { existsSync, readFileSync, readdirSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
-import { dirname, basename } from 'node:path';
+import { existsSync, readFileSync, readdirSync, writeFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { dirname, basename, join } from 'node:path';
+import { tmpdir } from 'node:os';
 import type { DealStage, RenewalStage } from '../../src/contracts/index';
 import { AcquisitionInput } from '../../src/contracts/acquisition';
 import type { brain as BrainSingleton } from '../../server/brain';
@@ -565,6 +566,28 @@ describe('Brain write-backs', () => {
     expect(await brain.setTenantArrears('l1', ar)).toBe(true);
     expect(events.at(-1)!.reason).toBe('action:tenant-arrears');
     expect((h.lastOverlay!.tenantArrears as Record<string, unknown>).l1).toEqual(ar);
+  });
+
+  // AR-only (former-tenant) leases (server/ar/ar-only-leases.ts): the interactive importer POSTs a
+  // confirmed AR-only mapping to this write-back, which used to accept roster ids only (404), while the
+  // importer still saved the cache entry. An AR-only id is accepted; a registry id the roster carries
+  // again writes to the roster lease as before; an unknown id is still refused.
+  it('setTenantArrears accepts an AR-only lease id from the registry', async () => {
+    const ar = { d30: 0, d60: 0, d90: 0, d90plus: 75 };
+    const dir = mkdtempSync(join(tmpdir(), 'brain-ar-only-'));
+    const reg = join(dir, 'ar-only-leases.local.json');
+    writeFileSync(reg, JSON.stringify({ leases: [{ id: 'former-1', tenantName: 'Former', company: null, unit: '9', propertyKey: 'P', propertyId: null, note: 'vacated; liable' }] }));
+    const prev = process.env.AR_ONLY_LEASES;
+    process.env.AR_ONLY_LEASES = reg;
+    try {
+      expect(await brain.setTenantArrears('former-1', ar)).toBe(true);
+      expect((h.lastOverlay!.tenantArrears as Record<string, unknown>)['former-1']).toEqual(ar);
+      expect(await brain.setTenantArrears('zzz', ar)).toBe(false);
+    } finally {
+      if (prev === undefined) delete process.env.AR_ONLY_LEASES;
+      else process.env.AR_ONLY_LEASES = prev;
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   // Review round 3: the forecast reads marketRents[lease.id] before marketRents[propertyKey], but the
