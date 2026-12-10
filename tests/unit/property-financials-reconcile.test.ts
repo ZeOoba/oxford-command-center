@@ -87,17 +87,20 @@ describe('parseCsv (dependency-free, RFC 4180 quoting)', () => {
 
   // v03.2 (prepaid-rent ruling 2026-10-06, mapping v3): 15,493 -> 15,227 rows; the 266 Yardi
   // "Prepaid Rental Income" rows (133 Broadway + 133 Red Branch) are excluded upstream.
-  itWithAuditCsv('parses the local monthly-long.csv: 15,227 rows x 6 columns under the documented header', () => {
+  // v07 port (#622, real data rebuilt 2026-12-01): 15,227 -> 15,458 rows. The new
+  // config/transcribed-monthly.csv appends 255 rows (Northwood 195 + Solar 60), and Solar's 24 rows
+  // leave config/annual-statements.csv now that it is monthly. PM-export rows are unchanged.
+  itWithAuditCsv('parses the local monthly-long.csv: 15,458 rows x 6 columns under the documented header', () => {
     const grid = parseCsv(CSV_TEXT);
     expect(grid[0]).toEqual(['entity', 'period', 'line_type', 'category', 'source_account', 'amount_usd']);
-    expect(grid.length - 1).toBe(15_227);
+    expect(grid.length - 1).toBe(15_458);
     expect(grid.every((r) => r.length === 6)).toBe(true);
   });
 });
 
 describe('parseMonthlyLong', () => {
   itWithAuditCsv('types every row and only knows the 8 documented line types', () => {
-    expect(ROWS).toHaveLength(15_227); // 15,493 before v03.2
+    expect(ROWS).toHaveLength(15_458); // 15,227 before the v07 port, 15,493 before v03.2
     expect(LINE_TYPES).toEqual(['rev', 'opex', 'capex', 'dist', 'debt', 'nonop', 'inctax', 'noncash']);
     for (const r of ROWS) {
       expect(Number.isFinite(r.amount_usd)).toBe(true);

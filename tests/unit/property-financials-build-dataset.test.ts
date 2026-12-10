@@ -40,6 +40,8 @@ const COMMITTED_RAW = JSON.parse(loadDatasetText()) as Record<string, unknown>;
  * Python wrote `-0.0` for a few ratios that round to zero from below (e.g. yoy opex -0.0004 -> -0.0).
  * JSON.stringify cannot emit a negative zero and pyRound never returns one, so the only sanctioned
  * difference between built and committed is -0 vs 0. Counted and pinned, not waved through.
+ * The v07 port (#622) regenerated the local dataset.json with buildDataset itself on 2026-12-01, so
+ * the committed file no longer holds any Python negative zero: the pin is 0 (it was 3 before).
  */
 function normalizeNegativeZero(v: unknown, count: { n: number }): unknown {
   if (typeof v === 'number') {
@@ -96,8 +98,8 @@ describeWithAuditCsv('buildDataset regenerates the committed dataset.json from t
     expect(Object.keys(BUILT).sort()).toEqual(Object.keys(COMMITTED).sort());
   });
 
-  it('the committed file holds exactly three Python negative zeros and nothing else differs by sign of zero', () => {
-    expect(NEG_ZEROS.n).toBe(3);
+  it('the committed file holds no Python negative zeros (TS-built since v07) and nothing else differs by sign of zero', () => {
+    expect(NEG_ZEROS.n).toBe(0);
     const builtNegZeros = { n: 0 };
     normalizeNegativeZero(BUILT, builtNegZeros);
     expect(builtNegZeros.n).toBe(0);
