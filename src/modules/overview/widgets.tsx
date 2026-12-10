@@ -374,7 +374,7 @@ function PriorityActionsWidget() {
   // current ?scenario/?still params the way a bare <Link to="..."> would not.
   return (
     <div className="flex flex-col gap-2">
-      <TierBoard tiers={[tier]} columns={1} />
+      <TierBoard tiers={[tier]} columns={1} layout="list" />
       {merged.length > 0 && (
         <div className="flex items-center justify-end gap-2">
           {tier.heldBack.signals > 0 && (
