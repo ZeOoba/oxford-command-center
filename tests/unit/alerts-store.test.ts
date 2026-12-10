@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { rmSync, existsSync, writeFileSync, renameSync, readdirSync, readFileSync, mkdirSync } from 'node:fs';
 import type * as NodeFs from 'node:fs';
