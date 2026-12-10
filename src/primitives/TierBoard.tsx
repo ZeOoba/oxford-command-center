@@ -138,11 +138,15 @@ export function TierBoard({
   tiers,
   columns = 3,
   budget,
+  layout = 'cards',
 }: {
   tiers: Tier[];
   columns?: 1 | 2 | 3 | 4;
   /** Surface ceiling: total rows shown across all tiers. Omit for an unbounded board. */
   budget?: number;
+  /** 'list' renders one compact ranked row per item (rank, title, $ bar, primary verb) for a decision
+   *  list; 'cards' (default) keeps the tall card per item. */
+  layout?: 'cards' | 'list';
 }) {
   const [showAll, setShowAll] = useState(false);
   const capped = budget !== undefined && !showAll;
@@ -169,7 +173,7 @@ export function TierBoard({
       >
         {tiers.map((tier, i) => (
           <div key={tier.key} role="listitem">
-            <TierColumn tier={tier} visible={alloc[i] ?? tier.items.length} />
+            <TierColumn tier={tier} visible={alloc[i] ?? tier.items.length} layout={layout} />
           </div>
         ))}
       </div>
@@ -198,8 +202,10 @@ function CoverageStrip({
   return <CoverageBar cov={coverage(rows)} expanded={showAll} onToggle={onToggle} />;
 }
 
-function TierColumn({ tier, visible }: { tier: Tier; visible: number }) {
+function TierColumn({ tier, visible, layout }: { tier: Tier; visible: number; layout: 'cards' | 'list' }) {
   const shown = tier.items.slice(0, visible);
+  // Bars are sized against the largest quantified row in the tier, so the shape reads as relative dollars.
+  const maxUsd = Math.max(0, ...tier.items.map((i) => i.impactUsd ?? 0));
   const color = TONE_COLOR[tier.tone];
   const glow = prefersReducedMotion() ? undefined : TONE_GLOW[tier.tone];
   return (
@@ -259,6 +265,12 @@ function TierColumn({ tier, visible }: { tier: Tier; visible: number }) {
         <div className="px-4 py-8 text-center text-2xs" style={{ color: 'var(--text-tertiary)' }}>
           Clear
         </div>
+      ) : layout === 'list' ? (
+        <ul className="flex flex-col">
+          {shown.map((item) => (
+            <ActionRow key={item.id} item={item} maxUsd={maxUsd} />
+          ))}
+        </ul>
       ) : (
         <ul className="flex flex-col gap-2 p-3">
           {shown.map((item) => (
@@ -267,6 +279,118 @@ function TierColumn({ tier, visible }: { tier: Tier; visible: number }) {
         </ul>
       )}
     </Card>
+  );
+}
+
+const chipKey = (chip: string | TierChip): string => (typeof chip === 'string' ? chip : chip.label);
+
+/** One chip, card or row: a string is a neutral basis label; a TierChip carries its own tone and tooltip. */
+function ChipBadge({ chip }: { chip: string | TierChip }) {
+  if (typeof chip === 'string') return <Badge tone="neutral">{chip}</Badge>;
+  return (
+    <span title={chip.title}>
+      <Badge tone={chip.tone}>{chip.label}</Badge>
+    </span>
+  );
+}
+
+/** Smallest visible bar for a quantified row, so a small amount still reads as a bar, not nothing. */
+const MIN_BAR_PCT = 6;
+
+function barPct(usd: number | null | undefined, maxUsd: number): number | null {
+  if (usd === null || usd === undefined || usd <= 0 || maxUsd <= 0) return null;
+  return Math.max(MIN_BAR_PCT, Math.round((usd / maxUsd) * 100));
+}
+
+/** One compact ranked row: rank, title (+ one-line detail), dollars with a proportional bar, and the
+ *  row's actions. The first action is the primary verb; the rest stay as quiet buttons beside it
+ *  (an action drawer is a later step, so none is dropped). Unquantified rows show "—" and no bar. */
+function ActionRow({ item, maxUsd, nested = false }: { item: TierItem; maxUsd: number; nested?: boolean }) {
+  const [open, setOpen] = useState(false);
+  const actions = allActions(item);
+  const [primary, ...rest] = actions;
+  const memberCount = item.members?.length ?? 0;
+  const pct = nested ? null : barPct(item.impactUsd, maxUsd);
+  return (
+    <li
+      {...(nested ? {} : { 'data-action-row': '' })}
+      className="px-4 py-2.5"
+      style={{ borderTop: nested ? undefined : '1px solid var(--border-subtle)', opacity: item.muted ? 0.55 : 1 }}
+    >
+      <div className="grid items-center gap-3" style={{ gridTemplateColumns: 'auto minmax(0, 1fr) 88px auto' }}>
+        <span className="num w-5 text-2xs font-semibold" style={{ color: 'var(--text-tertiary)' }}>
+          {item.rank !== undefined && !nested ? `#${item.rank}` : ''}
+        </span>
+        <div className="min-w-0">
+          <div className="flex min-w-0 items-center gap-2">
+            {item.category && <Badge tone={item.categoryTone ?? 'neutral'}>{item.category}</Badge>}
+            <span className="truncate text-sm font-semibold" style={{ color: 'var(--text-primary)' }} title={item.title}>
+              {item.title}
+            </span>
+          </div>
+          {((item.chips && item.chips.length > 0) || item.detail) && (
+            <div className="mt-0.5 flex min-w-0 items-center gap-1.5">
+              {/* Chips carry the basis label (Workbook / Ledger) — never dropped from a row. */}
+              {item.chips?.map((chip) => (
+                <ChipBadge key={chipKey(chip)} chip={chip} />
+              ))}
+              {item.detail && (
+                <span className="num truncate text-2xs" style={{ color: 'var(--text-tertiary)' }} title={item.detail}>
+                  {item.detail}
+                </span>
+              )}
+            </div>
+          )}
+        </div>
+        <div className="text-right">
+          <div className="num text-sm font-semibold" style={{ color: impactColor(item.impactKind) }}>
+            {formatImpact(item)}
+          </div>
+          {pct !== null && (
+            <div className="mt-1 h-1 w-full rounded-full" style={{ background: 'var(--surface-overlay)' }}>
+              <i
+                data-impact-bar=""
+                className="block h-1 rounded-full"
+                style={{ width: `${pct}%`, background: item.impactKind ? IMPACT_COLOR[item.impactKind] : 'var(--accent)' }}
+              />
+            </div>
+          )}
+        </div>
+        <div className="flex items-center justify-end gap-1.5">
+          {primary && <RowAction action={primary} primary />}
+          {rest.map((a) => (
+            <RowAction key={a.label} action={a} />
+          ))}
+          {memberCount > 0 && (
+            <Button size="sm" variant="ghost" onPress={() => setOpen((v) => !v)}>
+              {open ? `Hide ${memberCount}` : `Show ${memberCount}`}
+            </Button>
+          )}
+        </div>
+      </div>
+      {open && memberCount > 0 && (
+        <ul className="mt-2 flex flex-col gap-1 pl-8">
+          {item.members!.map((m) => (
+            <ActionRow key={m.id} item={m} maxUsd={maxUsd} nested />
+          ))}
+        </ul>
+      )}
+    </li>
+  );
+}
+
+function RowAction({ action, primary = false }: { action: TierItemAction; primary?: boolean }) {
+  if (action.href) {
+    return (
+      <a href={action.href} className="num text-2xs font-semibold" style={{ color: 'var(--text-accent)' }}>
+        {action.label}
+      </a>
+    );
+  }
+  return (
+    <Button size="sm" variant={primary ? 'primary' : 'ghost'} onPress={action.onPress}>
+      {action.label}
+    </Button>
   );
 }
 
@@ -313,20 +437,9 @@ function TierCard({ item, nested = false }: { item: TierItem; nested?: boolean }
       )}
       {item.chips && item.chips.length > 0 && (
         <div className="mt-2 flex flex-wrap gap-1">
-          {item.chips.map((chip) => {
-            if (typeof chip === 'string') {
-              return (
-                <Badge key={chip} tone="neutral">
-                  {chip}
-                </Badge>
-              );
-            }
-            return (
-              <span key={chip.label} title={chip.title}>
-                <Badge tone={chip.tone}>{chip.label}</Badge>
-              </span>
-            );
-          })}
+          {item.chips.map((chip) => (
+            <ChipBadge key={chipKey(chip)} chip={chip} />
+          ))}
         </div>
       )}
       {memberCount > 0 && (

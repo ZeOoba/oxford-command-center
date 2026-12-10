@@ -34,6 +34,11 @@ describe('Overview ceiling', () => {
     expect(OVERVIEW_MAX_ITEMS).toBe(7);
   });
 
+  it('Priority Actions renders as compact ranked rows, not tall cards (design step 4)', () => {
+    const src = readFileSync('src/modules/overview/widgets.tsx', 'utf8');
+    expect(src).toMatch(/<TierBoard tiers=\{\[tier\]\} columns=\{1\} layout="list" \/>/);
+  });
+
   it('Priority Actions takes its limit from the shared constant, not a local literal', () => {
     const src = readFileSync('src/modules/overview/widgets.tsx', 'utf8');
     expect(src).toMatch(/OVERVIEW_MAX_ITEMS/);
