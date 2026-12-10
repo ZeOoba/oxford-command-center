@@ -12,6 +12,7 @@ import { parseWorkbook } from '../server/workbook/parse';
 import { loadEnvFile } from '../server/load-env';
 import { workbookPath } from '../server/config';
 import { loadOverlay, saveOverlay, overlayPath, evaluateOverlayPrecondition } from '../server/overlay';
+import { arOnlyOutsideRoster, loadArOnlyLeases } from '../server/ar/ar-only-leases';
 
 loadEnvFile();
 
@@ -286,9 +287,21 @@ async function main() {
       for (const key of validPropertyKeyed) console.log(`[marketRents] "${key}" is a propertyKey-keyed entry — valid as-is, not migrated`);
       planInput = forMigration;
     }
+    if (domain === 'tenantArrears') {
+      // AR-only (former-tenant) lease ids (server/ar/ar-only-leases.ts) are current ids that are
+      // deliberately absent from the roster: valid as-is, never orphaned old-scheme keys to re-point.
+      const arOnlyIds = new Set(arOnlyOutsideRoster(loadArOnlyLeases(), liveIds).active.map((l) => l.id));
+      planInput = Object.fromEntries(Object.entries(map).filter(([key]) => {
+        if (!arOnlyIds.has(key)) return true;
+        console.log(`[tenantArrears] "${key}" is an AR-only lease id — valid as-is, not migrated`);
+        return false;
+      }));
+    }
     // Round-4 REFUTE Defect 3: pass `map` (the FULL original overlay[domain] map, the same one the
-    // apply step below mutates) as the overwrite-check's `existingKeysMap` — for renewalStages/
-    // tenantArrears this equals `planInput` (no partitioning happens) so it's a no-op change; for
+    // apply step below mutates) as the overwrite-check's `existingKeysMap` — for renewalStages this
+    // equals `planInput` (no partitioning happens) so it's a no-op change; tenantArrears has its
+    // AR-only ids partitioned out of `planInput` above, and passing the full `map` keeps them visible to
+    // the overwrite check; for
     // marketRents, `planInput` is the partitioned `forMigration` subset while `map` still includes
     // the propertyKey-keyed entries partitioned out above, so the guard's view of "what already
     // exists at this key" now matches what the apply step below actually sees.

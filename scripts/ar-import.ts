@@ -21,6 +21,7 @@ import { stdin as input, stdout as output } from 'node:process';
 import { parseArAging, isGarbageExtraction, extractAsOfDateFromFilename } from '../server/ar/ar-aging';
 import { matchTenantToLease, normalizeTokens } from '../server/ar/match-tenant';
 import { loadCache, saveCache, cacheKey } from '../server/ar/mapping-cache';
+import { loadArOnlyLeases } from '../server/ar/ar-only-leases';
 import { mergeByLease } from '../server/ar/merge-buckets';
 import { filterAgainstPersisted, type DatedArrearsWrite } from '../server/ar/resolve-latest';
 import { parseSnapshotForImport, type SnapshotForImport } from '../server/ar/parse-snapshot-for-import';
@@ -166,7 +167,9 @@ async function main(): Promise<void> {
   // PR #302): a human manually typing a leaseId may deliberately want to attribute to a dead lease
   // (e.g. correcting the fresh-match's own review-queue proposal) -- that is not the same risk class
   // as an unattended auto-match and must not be blocked by the same exclusion.
-  const leaseIdSet = allLeaseIds;
+  // Plus AR-only (former-tenant) lease ids (server/ar/ar-only-leases.ts): a confirmed mapping to a
+  // vacated-but-liable tenant has no roster lease but must keep writing.
+  const leaseIdSet = new Set([...allLeaseIds, ...loadArOnlyLeases().map((l) => l.id)]);
 
   // 4 — Match + review
   console.log('\n─── Review ────────────────────────────────────────────────────────────────────');

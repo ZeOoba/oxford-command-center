@@ -5,6 +5,7 @@ import { loadEnvFile } from '../server/load-env';
 import { workbookPath } from '../server/config';
 import { loadCache } from '../server/ar/mapping-cache';
 import { checkMappingCache } from '../server/ar/mapping-cache-basis';
+import { arOnlyOutsideRoster, loadArOnlyLeases } from '../server/ar/ar-only-leases';
 
 loadEnvFile();
 
@@ -220,9 +221,25 @@ async function main() {
   // roster is the FULL leases array (Expired included), matching the importers' allLeaseIds.
   // A synthetic stand-in cache (test-seeded worktree) is checked against the synthetic snapshot, not
   // the real workbook — see server/ar/mapping-cache-basis.ts.
-  const cacheCheck = checkMappingCache(process.cwd(), snapshot.leases.map((l) => l.id), loadCache());
+  // AR-only (former-tenant) leases (server/ar/ar-only-leases.ts) join the roster for this check only: a
+  // vacated tenant who still owes rent keeps its confirmed mapping without a placeholder roster row.
+  // An id the workbook carries again is a stale registry entry: reported, never a failure (roster wins).
+  const rosterIds = snapshot.leases.map((l) => l.id);
+  const arOnly = arOnlyOutsideRoster(loadArOnlyLeases(), rosterIds);
+  const cacheCheck = checkMappingCache(process.cwd(), [...rosterIds, ...arOnly.active.map((l) => l.id)], loadCache());
   if (cacheCheck.failed) failed++;
   for (const line of cacheCheck.lines) console.log(line);
+  // A registry propertyId must name a real property: a typo would silently disable the Format B
+  // re-let guard for that entry (arOnlyUnitLeases scopes units by propertyId).
+  const propertyIds = new Set(snapshot.properties.map((p) => p.id));
+  const badProperty = arOnly.active.filter((l) => l.propertyId !== null && !propertyIds.has(l.propertyId));
+  if (badProperty.length) {
+    failed++;
+    console.log(`✗ FAIL  ${'AR-only lease registry propertyIds'.padEnd(42)} unknown: ${badProperty.map((l) => `${l.id} → ${l.propertyId}`).join(', ')}`);
+  }
+  if (arOnly.active.length || arOnly.collisions.length) {
+    console.log(`– INFO  ${'AR-only lease registry'.padEnd(42)} ${arOnly.active.length} in use${arOnly.collisions.length ? `, ${arOnly.collisions.length} stale (back on roster: ${arOnly.collisions.join(', ')})` : ''}`);
+  }
 
   const peopleSeeded = snapshot.counterparties.filter((c) => c.source === 'memory').length;
   const peopleOk = peopleSeeded >= 4;

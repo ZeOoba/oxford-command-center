@@ -33,6 +33,15 @@ if (process.env.CONFIDENTIAL_TERMS_PATH === undefined) {
   );
 }
 
+// ---- AR-only lease registry: never the live one -------------------------------------------------
+// server/ar/ar-only-leases.ts reads config/local/ar-only-leases.local.json, which on the live machine
+// (and in the nightly gate worktree, which copies config/local) holds real former-tenant identities.
+// Point every implicit read at a path that does not exist, so loaders return [] and existing importer
+// and overlay tests keep their exact expectations. Tests that exercise the registry pass a temp root.
+if (process.env.AR_ONLY_LEASES === undefined) {
+  process.env.AR_ONLY_LEASES = join(tmpdir(), `ora-ar-only-absent-${process.pid}`, 'ar-only-leases.local.json');
+}
+
 // ---- Repo-data write isolation ---------------------------------------------------------------
 // The data files under data/ are the live machine's REAL firm data (local-only and gitignored since
 // 2026-11-10: real data is never tracked; CI and fresh clones run on the synthetic stand-ins seeded

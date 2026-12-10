@@ -57,8 +57,8 @@ export type TenantArrearsInput = z.infer<typeof TenantArrearsInput>;
 /**
  * Denormalized, brief-friendly projection of one lease's AR arrears — the read model the daily
  * brief's 4c (and any flat-JSON consumer) reads WITHOUT a leaseId→lease join. Derived at
- * snapshot-build time from PortfolioSnapshot.tenantArrears + leases (see
- * server/ar/derive-ar-balances). total = d30+d60+d90+d90plus. An all-zero entry means
+ * snapshot-build time from PortfolioSnapshot.tenantArrears + leases, falling back to the AR-only
+ * (former-tenant) registry for ids not on the roster (see server/ar/derive-ar-balances). total = d30+d60+d90+d90plus. An all-zero entry means
  * "checked, current" — distinct from an ABSENT entry, which means "no AR data". Never overlay
  * state: always recomputed each derive, so it can't drift from tenantArrears.
  */

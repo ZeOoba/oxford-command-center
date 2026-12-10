@@ -10,6 +10,7 @@
 
 import type { Lease } from '../../src/contracts/lease';
 import type { ArBalance, TenantArrears } from '../../src/contracts/quickbooks';
+import type { ArOnlyLease } from './ar-only-leases';
 
 /**
  * Build arBalances[] from the tenantArrears map and the lease list.
@@ -22,14 +23,21 @@ import type { ArBalance, TenantArrears } from '../../src/contracts/quickbooks';
  * - All-zero entries are KEPT: a written all-zero record means "checked, current", which is
  *   distinct from an absent entry ("no AR data"). Consumers filter `total > 0` when they want
  *   only live delinquencies.
+ * - `arOnlyLeases` (server/ar/ar-only-leases.ts) supply the identity of a former tenant who vacated
+ *   but still owes rent and so has no roster lease. They are a join fallback only: a roster lease
+ *   with the same id always wins.
  */
 export function deriveArBalances(
   leases: readonly Lease[],
   tenantArrears: Readonly<Record<string, TenantArrears>>,
+  arOnlyLeases: readonly ArOnlyLease[] = [],
 ): ArBalance[] {
   // Guard a nullish leases array: applyOverlay historically tolerated a base snapshot without a
   // populated leases list, and this projection must not newly break that. No leases → no join → [].
-  const byId = new Map((leases ?? []).map((l) => [l.id, l]));
+  const byId = new Map<string, Pick<Lease, 'tenantName' | 'company' | 'unit' | 'propertyKey' | 'propertyId'>>(
+    (leases ?? []).map((l) => [l.id, l]),
+  );
+  for (const l of arOnlyLeases) if (!byId.has(l.id)) byId.set(l.id, l);
   const out: ArBalance[] = [];
   for (const [leaseId, a] of Object.entries(tenantArrears)) {
     const lease = byId.get(leaseId);
@@ -50,6 +58,9 @@ export function deriveArBalances(
       sourceFile: a.sourceFile ?? null,
     });
   }
-  out.sort((x, y) => y.total - x.total || x.tenantName.localeCompare(y.tenantName));
+  // leaseId is the final, unique tie-break so the order is total: two rows with the same total and
+  // tenantName (a tenant with two leases, or a former suite carried AR-only next to its current one)
+  // must not take their order from tenantArrears key insertion order, which differs by writer.
+  out.sort((x, y) => y.total - x.total || x.tenantName.localeCompare(y.tenantName) || (x.leaseId < y.leaseId ? -1 : x.leaseId > y.leaseId ? 1 : 0));
   return out;
 }
