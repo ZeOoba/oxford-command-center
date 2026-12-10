@@ -19,10 +19,19 @@
 //   - the reconcile mapping-cache check and the importers' confirmed-mapping validation (validLeaseIds),
 //   - the unit-only (Format B) resolver, as an EXPIRED sibling, so a row on a re-let suite downgrades to
 //     review instead of auto-writing the former tenant's debt onto the new tenant,
-//   - the arBalances join.
-// NOT covered (deliberate, follow-up): src/analytics/conditions.ts collections alerts join tenantArrears
-// to s.leases only, so an AR-only balance shows in arBalances (brief 4c, mirror) but raises no in-app
-// collections alert, and the ar-stale notice counts it as an unmatched record.
+//   - the arBalances join, and through it the collections alerts and the ar-stale notice in
+//     src/analytics/conditions.ts, which take an AR-only lease's identity from snapshot.arBalances when
+//     its tenantArrears key is not on snapshot.leases (roster first; buckets still from tenantArrears),
+//     and resolveInsightPropertyId (src/modules/insights/insights.logic.ts), which takes the alert's
+//     property from the same arBalances row (roster first) for property + family dedup.
+// NOT covered (display only; no figure changes):
+//   - the property page (src/modules/property/property-page-model.ts) matches lease insights by its
+//     roster lease ids, so an AR-only collections alert shows in the portfolio alert list only;
+//   - the alert's View action opens the lease drawer, which looks the id up on the roster and shows
+//     "Record not found" for an AR-only lease.
+// A tenantArrears record on neither the roster nor the registry (a malformed registry the snapshot
+// writers skip, or an entry retired while a balance remains) still raises no collections alert; the
+// ar-stale notice names it as an unmatched record only once it is stale.
 // It is NEVER a fresh name-match candidate and NEVER enters snapshot.leases, so rent roll, occupancy,
 // NOI, WALT and vacancy figures are untouched. When the roster carries the same id again, the roster
 // lease wins everywhere and the registry entry is reported as a collision (stale, safe to remove).

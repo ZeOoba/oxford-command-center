@@ -1,0 +1,13 @@
+{
+  "leases": [
+    {
+      "id": "synthetic-sentinel-no-such-lease",
+      "tenantName": "Synthetic Sentinel",
+      "company": null,
+      "unit": null,
+      "propertyKey": "Synthetic",
+      "propertyId": null,
+      "note": "synthetic stand-in sentinel; matches no AR record"
+    }
+  ]
+}

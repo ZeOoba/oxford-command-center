@@ -1,4 +1,4 @@
-import type { PortfolioSnapshot, MacroSnapshot } from '@contracts/index';
+import type { PortfolioSnapshot, MacroSnapshot, ArBalance } from '@contracts/index';
 import { GOVERNOR_FALLBACK, RATIFIED_GOVERNORS } from '@contracts/index';
 import { fmtUsd, fmtUsdCompact, fmtPct, fmtMonths, fmtDate } from './format';
 import type { Insight, InsightSeverity } from './types';
@@ -723,7 +723,28 @@ export function evaluateConditions(s: PortfolioSnapshot, opts: EvaluateOpts = {}
   // net DOWN the displayed total or drive `total <= 0` and suppress a genuine over-60 critical
   // (refute F3/edges). over60 is therefore always ≥ 0, so `total <= 0` skips only an all-zero record.
   const num = coerceNonNegMoney;
-  for (const l of s.leases) {
+  // AR-only (former-tenant) leases (server/ar/ar-only-leases.ts): a tenant who vacated but still owes
+  // rent has no roster lease, so its tenantArrears key is not on s.leases. Its identity reaches this
+  // pure function only through s.arBalances, whose join falls back to the registry. Those rows are
+  // evaluated AFTER the roster, in arBalances order (a total order), under the same per-record gate.
+  // Roster wins: an id on s.leases is never taken from arBalances. Buckets always come from the
+  // tenantArrears record (the same record the roster path reads); arBalances supplies identity only,
+  // and an arBalances row with no tenantArrears record raises nothing. A record in neither place stays
+  // an unattributable orphan, exactly as before. A legacy payload with no arBalances behaves as before.
+  // Assumes arBalances was derived from this same s.leases (applyOverlay does so for every caller); a
+  // caller that filtered s.leases afterwards would see its dropped roster tenants labeled former tenants.
+  const rosterIds = new Set(s.leases.map((l) => l.id));
+  const arOnlyById = new Map<string, ArBalance>();
+  for (const b of s.arBalances ?? []) {
+    if (!rosterIds.has(b.leaseId) && !arOnlyById.has(b.leaseId)) arOnlyById.set(b.leaseId, b);
+  }
+  type ArSubject = { id: string; who: string; where: string; formerTenant: boolean };
+  const where = (x: { propertyKey: string; unit: string | null }): string => `${x.propertyKey}${x.unit ? ` ${x.unit}` : ''}`;
+  const arSubjects: ArSubject[] = [
+    ...s.leases.map((l) => ({ id: l.id, who: l.company ?? l.tenantName, where: where(l), formerTenant: false })),
+    ...[...arOnlyById.values()].map((b) => ({ id: b.leaseId, who: b.company ?? b.tenantName, where: where(b), formerTenant: true })),
+  ];
+  for (const l of arSubjects) {
     const ar = arrears[l.id];
     if (!ar) continue;
     // Per-lease staleness: withhold THIS lease's alert only. Nothing here touches any other lease.
@@ -736,21 +757,22 @@ export function evaluateConditions(s: PortfolioSnapshot, opts: EvaluateOpts = {}
     const under60 = num(ar.d30) + num(ar.d60);
     const total = under60 + over60;
     if (total <= 0) continue;
-    const who = l.company ?? l.tenantName;
-    const where = `${l.propertyKey}${l.unit ? ` ${l.unit}` : ''}`;
+    const { who } = l;
+    const place = l.formerTenant ? `${l.where} (former tenant, vacated)` : l.where;
+    const subject = l.formerTenant ? 'Former tenant' : 'Tenant';
     if (over60 > 0) {
       out.push({
         id: `arrears-${l.id}`, severity: 'critical', category: 'collections',
-        title: `Tenant 60+ days past due — ${who}`,
-        detail: `${where} · ${fmtUsd(over60)} is 60+ days past due (${fmtUsd(total)} total outstanding). Pursue collection.`,
+        title: `${subject} 60+ days past due — ${who}`,
+        detail: `${place} · ${fmtUsd(over60)} is 60+ days past due (${fmtUsd(total)} total outstanding). Pursue collection.`,
         metric: fmtUsd(total), entityType: 'lease', entityId: l.id,
         impactAnnualUsd: total, spine: 'A', provenance: 'real',
       });
     } else if (total >= T.arrearsMaterialUsd) {
       out.push({
         id: `arrears-${l.id}`, severity: 'warning', category: 'collections',
-        title: `Receivable outstanding — ${who}`,
-        detail: `${where} · ${fmtUsd(total)} past due (under 60 days). Monitor for payment.`,
+        title: `Receivable outstanding — ${who}${l.formerTenant ? ' (former tenant)' : ''}`,
+        detail: `${place} · ${fmtUsd(total)} past due (under 60 days). Monitor for payment.`,
         metric: fmtUsd(total), entityType: 'lease', entityId: l.id,
         impactAnnualUsd: total, spine: 'A', provenance: 'real',
       });
@@ -766,10 +788,15 @@ export function evaluateConditions(s: PortfolioSnapshot, opts: EvaluateOpts = {}
     const staleAges = staleEntries.map(([, r]) => arAgeDays(r, now));
     const finiteDays = staleAges.filter((d): d is number => d !== null);
     const worstAge = finiteDays.length > 0 ? Math.max(...finiteDays) : null;
-    const leaseById = new Map(s.leases.map((l) => [l.id, l]));
-    const affected = staleEntries.map(([id]) => {
-      const l = leaseById.get(id);
-      return l ? `${l.company ?? l.tenantName} (${l.propertyKey}${l.unit ? ` ${l.unit}` : ''})` : `unmatched record ${id}`;
+    // Same identity resolution as the loop above: roster first, then the AR-only arBalances fallback.
+    const subjectById = new Map(arSubjects.map((x) => [x.id, x]));
+    // Named in id order (plain comparison), so which records survive the MAX_NAMED cut does not depend
+    // on tenantArrears key insertion order, which differs by writer.
+    const byId = ([a]: [string, unknown], [b]: [string, unknown]): number => (a < b ? -1 : a > b ? 1 : 0);
+    const affected = [...staleEntries].sort(byId).map(([id]) => {
+      const x = subjectById.get(id);
+      if (!x) return `unmatched record ${id}`;
+      return `${x.who} (${x.where}${x.formerTenant ? ', former tenant' : ''})`;
     });
     const MAX_NAMED = 6;
     const named = affected.slice(0, MAX_NAMED).join(', ')
