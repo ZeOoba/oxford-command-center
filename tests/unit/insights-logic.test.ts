@@ -163,6 +163,32 @@ describe('resolveInsightPropertyId', () => {
     expect(resolveInsightPropertyId(insight, snapshot)).toBe('prop-5');
   });
 
+  // AR-only (former-tenant) leases are off the roster; their identity is on snapshot.arBalances.
+  const arRow = (leaseId: string, propertyId: string | null) => ({
+    leaseId, tenantName: 'Former', company: null, unit: null, propertyKey: 'P', propertyId,
+    d30: 0, d60: 0, d90: 0, d90plus: 1, total: 1, asOfDate: null, sourceFile: null,
+  });
+
+  it('entityType lease off the roster: falls back to the AR-only arBalances row', () => {
+    const snapshot = { ...makeSnapshot(), arBalances: [arRow('gone-1', 'prop-7')] } as PortfolioSnapshot;
+    const insight = makeInsight({ id: 'arrears-gone-1', category: 'collections', severity: 'critical', entityType: 'lease', entityId: 'gone-1' });
+    expect(resolveInsightPropertyId(insight, snapshot)).toBe('prop-7');
+  });
+
+  it('entityType lease: the roster wins over an arBalances row with the same id', () => {
+    const snapshot = { ...makeSnapshot({ leases: [makeLease({ id: 'lease-1', propertyId: 'prop-5' })] }), arBalances: [arRow('lease-1', 'prop-7')] } as PortfolioSnapshot;
+    const insight = makeInsight({ id: 'i3b', category: 'collections', severity: 'critical', entityType: 'lease', entityId: 'lease-1' });
+    expect(resolveInsightPropertyId(insight, snapshot)).toBe('prop-5');
+  });
+
+  it('entityType lease in neither roster nor arBalances (or a legacy payload without arBalances) resolves to null', () => {
+    const legacy = makeSnapshot();
+    delete (legacy as { arBalances?: unknown }).arBalances;
+    const insight = makeInsight({ id: 'i3c', category: 'collections', severity: 'critical', entityType: 'lease', entityId: 'ghost' });
+    expect(resolveInsightPropertyId(insight, legacy)).toBeNull();
+    expect(resolveInsightPropertyId(insight, { ...makeSnapshot(), arBalances: [arRow('other', 'prop-7')] } as PortfolioSnapshot)).toBeNull();
+  });
+
   it('unmatched entityType (e.g. insurance) resolves to null', () => {
     const snapshot = makeSnapshot();
     const insight = makeInsight({ id: 'i4', category: 'insurance', severity: 'info', entityType: 'insurance', entityId: 'policy-1' });

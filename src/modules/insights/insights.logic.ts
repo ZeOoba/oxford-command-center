@@ -143,7 +143,8 @@ export function categoryTone(category: Insight['category']): BadgeTone {
  * Map a Spine-A Insight's entityType/entityId to a resolved propertyId, per the join spec:
  *   - entityType 'property' -> entityId IS the propertyId.
  *   - entityType 'loan'     -> look up snapshot.loans by id, use its collateralProperty.
- *   - entityType 'lease'    -> look up snapshot.leases by id, use its propertyId.
+ *   - entityType 'lease'    -> the roster lease's propertyId (null if it has none); otherwise the
+ *     AR-only (former-tenant) snapshot.arBalances row's propertyId; else null.
  *   - anything else (including no entityType at all, e.g. a portfolio-wide insight, or an
  *     entityType this join doesn't resolve like 'insurance'/'deal'/'cashEntity') -> null.
  */
@@ -157,8 +158,12 @@ export function resolveInsightPropertyId(insight: Insight, snapshot: PortfolioSn
       return loan?.collateralProperty ?? null;
     }
     case 'lease': {
+      // Roster first; an AR-only (former-tenant) lease is off the roster and carries its property on
+      // snapshot.arBalances (server/ar/ar-only-leases.ts), the same resolution order as the collections
+      // alerts in src/analytics/conditions.ts. Legacy payloads without arBalances behave as before.
       const lease = snapshot.leases.find((l) => l.id === insight.entityId);
-      return lease?.propertyId ?? null;
+      if (lease) return lease.propertyId ?? null;
+      return snapshot.arBalances?.find((b) => b.leaseId === insight.entityId)?.propertyId ?? null;
     }
     default:
       return null;

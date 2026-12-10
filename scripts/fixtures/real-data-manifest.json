@@ -23,6 +23,7 @@
     "data/cost-seg/golden.local.json",
     "config/local/ar-seed-mappings.json",
     "config/local/doc-search-golden.json",
+    "config/local/ar-only-leases.local.json",
     "config/local/lease-term-seeds.json",
     "config/local/pca-overlay.json",
     "config/replacement-cost.v3.json"
@@ -31,7 +32,8 @@
     "data/property-financials/golden.local.json",
     "data/cost-seg/golden.local.json",
     "config/local/ar-seed-mappings.json",
-    "config/local/doc-search-golden.json"
+    "config/local/doc-search-golden.json",
+    "config/local/ar-only-leases.local.json"
   ],
   "dirs": [
     "data/building-specs/",

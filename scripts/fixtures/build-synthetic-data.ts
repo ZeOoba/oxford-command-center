@@ -72,9 +72,24 @@ import {
 } from './synthetic-money';
 import { GOLDEN_COST, GOLDEN_PF, computeCostGolden, computePfGolden } from '../golden/compute-golden';
 import { LeaseTerm } from '../../src/contracts/lease-run';
+import { AR_ONLY_LEASES_REL, parseArOnlyLeases } from '../../server/ar/ar-only-leases';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const OUT_ROOT = join(ROOT, 'fixtures', 'synthetic');
+
+/** The AR-only registry (optional local operator table). Its stand-in always ends with this sentinel,
+ *  which matches no AR record: an empty stand-in could be byte-identical to a real empty registry and
+ *  so read as synthetic (server/real-data-status.ts compares bytes; same reason as resolutions.json). */
+const AR_ONLY_REL = AR_ONLY_LEASES_REL;
+const AR_ONLY_SENTINEL = {
+  id: 'synthetic-sentinel-no-such-lease',
+  tenantName: 'Synthetic Sentinel',
+  company: null,
+  unit: null,
+  propertyKey: 'Synthetic',
+  propertyId: null,
+  note: 'synthetic stand-in sentinel; matches no AR record',
+};
 
 type Json = null | boolean | number | string | Json[] | { [k: string]: Json };
 type Obj = { [k: string]: Json };
@@ -2607,9 +2622,23 @@ export async function build(
   if (dataset) for (const l of (dataset['leases'] as Obj[] | undefined) ?? []) ctx.a.alias('company', str(l['tenant']));
   const arCache = have('data/ar-mapping-cache.json') ? (readJson(root, 'data/ar-mapping-cache.json') as Obj) : null;
   if (arCache) for (const k of Object.keys((arCache['entries'] as Obj | undefined) ?? {})) ctx.a.alias('arName', k);
+  // AR-only (former-tenant) lease registry (server/ar/ar-only-leases.ts): its tenants are on no roster,
+  // so their names are registered here, the same way arBalances registers them (company / person).
+  const arOnlyReal = have(AR_ONLY_REL) ? parseArOnlyLeases(readJson(root, AR_ONLY_REL), AR_ONLY_REL) : [];
+  for (const l of arOnlyReal) {
+    if (l.company) ctx.a.alias('company', l.company);
+    ctx.a.alias('person', l.tenantName);
+  }
 
   // Phase 2: transform. Deal and lease ids first (counterparty links, arrears, AR cache use them).
   for (const d of seedDeals) dealId(ctx, ids, String(d['id']));
+  // AR-only ids first: the snapshot's tenantArrears / arBalances and the AR mapping cache reference them
+  // without a roster lease, and must map to the same fake id the registry stand-in carries (leaseId
+  // keeps the property/unit prefix and swaps the tenant slug; refLeaseId would orphan it instead).
+  // An id the roster carries again (a stale registry entry, a "collision") is left to the roster lease
+  // below, so its fake id is named from the roster record: roster wins here as it does at runtime.
+  const rosterLeaseIds = new Set(((snapshot?.['leases'] as Obj[] | undefined) ?? []).map((l) => String(l['id'])));
+  for (const l of arOnlyReal) if (!rosterLeaseIds.has(l.id)) leaseId(ctx, ids, { id: l.id, company: l.company, tenantName: l.tenantName });
   if (snapshot) {
     for (const d of (snapshot['deals'] as Obj[] | undefined) ?? []) dealId(ctx, ids, String(d['id']));
     for (const l of (snapshot['leases'] as Obj[] | undefined) ?? []) leaseId(ctx, ids, l);
@@ -2692,6 +2721,21 @@ export async function build(
       ...(q['note'] ? { note: ctx.free('doc golden note', q['note']) } : {}),
     }));
     outputs.push([docGoldenRel, () => json(g as unknown as Json)]);
+  }
+  if (have(AR_ONLY_REL)) {
+    const leases = [
+      ...arOnlyReal.map((l) => ({
+        id: ids.lease.get(l.id)!,
+        tenantName: ctx.a.alias('person', l.tenantName)!,
+        company: l.company ? ctx.a.alias('company', l.company)! : null,
+        unit: l.unit,
+        propertyKey: l.propertyKey,
+        propertyId: l.propertyId,
+        note: ctx.free('ar-only note', l.note) ?? 'Synthetic ar-only note.',
+      })),
+      AR_ONLY_SENTINEL,
+    ];
+    outputs.push([AR_ONLY_REL, () => json({ leases } as unknown as Json)]);
   }
   if (arCache) {
     const c = transformArCache(ctx, ids, arCache);
