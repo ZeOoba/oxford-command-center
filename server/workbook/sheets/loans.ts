@@ -76,7 +76,40 @@ export function parseLoans(ws: Worksheet, flags: DataQualityFlag[]): Loan[] {
       continue;
     }
     const id = slug(`${section}-${name}`);
-    const balance = num(row(ws, r, 4)) ?? 0;
+    // A text cell must be a plain number after the `$ , whitespace` num() strips: num() runs
+    // parseFloat, so "$6.0M" read as 6 and "6,000k" as 6000 -- a near-zero balance that counted as
+    // covered debt (refute follow-on to audit HIGH #6). Anything else is unreadable (null, flagged).
+    const rawBalance = cv(ws.getRow(r).getCell(4).value);
+    const balanceCell =
+      typeof rawBalance === 'string' && !/^-?\d+(\.\d+)?$/.test(rawBalance.replace(/[$,\s]/g, ''))
+        ? null
+        : num(row(ws, r, 4));
+    const balance = balanceCell ?? 0;
+    // Audit 2026-12-10 HIGH #6: a blank, text or error balance used to become a flagless $0, and
+    // a $0 row is invisible in aggregate debt -- the falsely-CLEARING direction for the 40%
+    // aggregate-LTV governor. The value stays 0 (debt_positions.current_balance is NOT NULL), but
+    // the row is flagged, and computePortfolioAggregateLtv never counts a $0 balance beside a
+    // positive LTV as covered. A typed 0 that the row's own LTV or payment contradicts is as
+    // unknown as a blank (same rule as properties.ts loanUnknown, refute wf_fe0c7b48-326).
+    const ltvCell = num(row(ws, r, 9));
+    const pmtCell = num(row(ws, r, 6));
+    // Borrower rows only: they alone reach debt_positions and the governor (lender-side and
+    // internal rows are excluded by debt-snapshot, and the internal journal's columns differ).
+    if (section === 'borrower') {
+      const contradicted = balanceCell === 0 && ((ltvCell ?? 0) > 0 || (pmtCell ?? 0) > 0);
+      if (balanceCell === null || contradicted) {
+        flags.push({
+          entity: 'loans',
+          field: 'currentBalance',
+          issue:
+            balanceCell === null
+              ? `Loan Index row ${r} (${name}) has no readable balance (blank, text or error cell); it is held at $0 and excluded from aggregate-LTV coverage`
+              : `Loan Index row ${r} (${name}) shows a $0 balance beside a positive LTV or payment; the balance is treated as unknown and excluded from aggregate-LTV coverage`,
+          rawValue: String(cv(ws.getRow(r).getCell(4).value) ?? ''),
+          severity: 'warn',
+        });
+      }
+    }
     const maturityStr = section === 'internal' ? null : str(row(ws, r, 7));
     const isDemand = (maturityStr ?? '').toLowerCase() === 'demand' || section === 'internal';
     const status = section === 'internal' ? str(row(ws, r, 8)) : str(row(ws, r, 10));

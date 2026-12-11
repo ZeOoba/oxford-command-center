@@ -387,9 +387,32 @@ export function scoreDebtPositionsWithTrust(
     const hasThirdPartyLoan = loans.some((loan) => !isAffiliateDebtPosition(loan));
     let ltv: number | null = null;
     let hasCollidedLtv = false;
+    // Audit 2026-12-10 HIGH #6 (refute follow-on): a third-party loan held at $0 beside a positive
+    // LTV is a blank / unreadable Loan Index balance (parseLoans flags it), not a paid-off loan. It
+    // loses the largest-balance pick below, so the property LTV would come from a smaller loan:
+    // $1.0M @ 0.30 plus a blank-celled loan @ 0.55 scored 0.30, trusted, cash-out. Same
+    // one-directional rule as the rate collision: null the LTV (hold) unless it already breaches.
+    // Round 2: a $0 balance beside a positive monthly payment is the same blank cell (the parser's
+    // own contradiction rule), whatever its LTV cell holds -- $1.0M @ 0.30 plus a $0 / no-LTV /
+    // $30K-a-month loan still scored 0.30 cash-out.
+    let hasUnknownBalance = false;
+    // Round 2: the largest-balance pick skips a null-LTV loan, so a $6.0M loan with a blank LTV beside
+    // a $1.0M loan @ 0.30 scored 0.30. When an unpicked null-LTV third-party loan is at least as large
+    // as the picked one, the property's LTV is unknown -- same one-directional rule.
+    let maxNullLtvBalance = -Infinity;
     {
       let maxBalance = -Infinity;
       for (const loan of loans) {
+        if (
+          !isAffiliateDebtPosition(loan) &&
+          loan.current_balance <= 0 &&
+          ((loan.ltv !== null && loan.ltv > 0) || (loan.monthly_pmt !== null && loan.monthly_pmt > 0))
+        ) {
+          hasUnknownBalance = true;
+        }
+        if (!isAffiliateDebtPosition(loan) && loan.ltv === null && loan.current_balance > maxNullLtvBalance) {
+          maxNullLtvBalance = loan.current_balance;
+        }
         const rateCollision =
           loan.rate !== null &&
           loan.ltv !== null &&
@@ -408,7 +431,8 @@ export function scoreDebtPositionsWithTrust(
       // (`ltv <= governors.ltvCeiling`, below): kept ⇒ isGovernorBlock fires, nulled ⇒ hold —
       // no gap. Do NOT "harmonize" it with the aggregate's GOVERNOR_LTV_EPSILON; an epsilon
       // here would open a kept-but-not-blocked sliver on a poisoned snapshot.
-      if (hasCollidedLtv && !(ltv !== null && ltv > governors.ltvCeiling)) ltv = null;
+      if (ltv !== null && maxNullLtvBalance > 0 && maxNullLtvBalance >= maxBalance) hasUnknownBalance = true;
+      if ((hasCollidedLtv || hasUnknownBalance) && !(ltv !== null && ltv > governors.ltvCeiling)) ltv = null;
     }
     const ltvHeadroom = ltv !== null ? governors.ltvCeiling - ltv : null;
 
@@ -512,7 +536,9 @@ export function scoreDebtPositionsWithTrust(
       } else {
         signalReason = hasCollidedLtv
           ? `Governor check incomplete — ${collidedLtvText}`
-          : 'Governor check incomplete — LTV unknown at snapshot time; re-run snapshot after workbook LTV column is populated';
+          : hasUnknownBalance
+            ? 'Governor check incomplete — a loan on this property has an unreadable or $0 balance (or a blank LTV on its largest loan) in the Loan Index; fix those cells and re-run the snapshot'
+            : 'Governor check incomplete — LTV unknown at snapshot time; re-run snapshot after workbook LTV column is populated';
       }
     } else if (
       marketRate !== null &&

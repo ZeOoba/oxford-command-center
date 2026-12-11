@@ -203,7 +203,8 @@ describe('the deleted predicate stays deleted', () => {
       '2026-07-01',
       map,
     );
-    // A blank workbook cell coerces l1's balance to 0 (parse.ts raises no flag for this).
+    // A blank workbook cell coerces l1's balance to 0 (parseLoans now raises a warn flag for it,
+    // audit 2026-12-10 HIGH #6, but the snapshot still holds the 0).
     writeDebtSnapshot(
       db,
       [loan({ id: 'l1', absBalance: 0, ltv: 0.62 }), loan({ id: 'l2' })],
