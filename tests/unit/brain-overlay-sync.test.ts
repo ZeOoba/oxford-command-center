@@ -1,3 +1,4 @@
+// @vitest-environment node
 // tests/unit/brain-overlay-sync.test.ts
 //
 // Roadmap 2026-10-30 item 1.5. Brain used to load overlay.json once and save its whole in-memory
