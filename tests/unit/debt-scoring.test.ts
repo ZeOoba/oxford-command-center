@@ -455,7 +455,9 @@ describe('score band thresholds', () => {
       monthly_pmt: 100,
       ltv: 0.01,
       months_to_maturity: 480,
-      current_balance: 5_000,
+      // Was 5_000: below MIN_PLAUSIBLE_LOAN_BALANCE, now withheld as a mis-keyed cell (HIGH #6
+      // residual). The band mapping under test does not depend on the balance.
+      current_balance: 500_000,
     });
     const metricsStrong = [makePeriodMetrics({ propertyId: 'prop-a', noi: 500_000 })];
     const rStrong = scoreDebtPositions(db, metricsStrong, null);
@@ -811,7 +813,7 @@ describe('R3 regression — scoreBand must not read strong/adequate when a gover
     const db = freshDb();
     insertLoan(db, {
       id: 'loan-strong', property_id: 'prop-a', monthly_pmt: 100, ltv: 0.01,
-      months_to_maturity: 480, current_balance: 5_000,
+      months_to_maturity: 480, current_balance: 500_000, // was 5_000 (implausible since HIGH #6 residual)
     });
     const metricsStrong = [makePeriodMetrics({ propertyId: 'prop-a', noi: 500_000 })];
     const r = scoreDebtPositions(db, metricsStrong, null);
@@ -1140,5 +1142,65 @@ describe('HIGH #6 — a $0 balance beside a positive LTV withholds the property 
     const metrics = [makePeriodMetrics({ propertyId: 'prop-a', noi: 400_000 })];
     const s = scoreDebtPositions(db, metrics, MARKET_5Y).find((r) => r.propertyId === 'prop-a')!;
     expect(s.ltv).toBeCloseTo(0.30, 10);
+  });
+});
+
+// Residual of audit 2026-12-10 HIGH #6 (after #637): a tiny POSITIVE balance beside a real LTV
+// (`6` meaning $6M, `0.01`, or a balance below its own monthly payment) lost the largest-balance
+// pick, so the property LTV came from a smaller loan and cleared. Synthetic loans.
+describe('HIGH #6 residual — an implausibly small balance withholds the property LTV', () => {
+  it.each([
+    ['$6 meaning $6M', 6, 30_000],
+    ['$0.01', 0.01, 1_000], // a payment so DSCR is known and the LTV hold itself is exercised
+    ['below its own monthly payment', 120_000, 150_000],
+  ])('%s beside a smaller clearing loan nulls the LTV (no cash-out)', (_l, bal, pmt) => {
+    const db = freshDb();
+    insertLoan(db, { id: 'loan-known', property_id: 'prop-a', current_balance: 1_000_000, ltv: 0.30, rate: 0.055, monthly_pmt: 2_000, months_to_maturity: 36 });
+    insertLoan(db, { id: 'loan-tiny', property_id: 'prop-a', current_balance: bal, ltv: 0.55, rate: 0.055, monthly_pmt: pmt, months_to_maturity: 36 });
+    const metrics = [makePeriodMetrics({ propertyId: 'prop-a', noi: 5_000_000 })]; // DSCR clears
+    const s = scoreDebtPositions(db, metrics, MARKET_5Y, '2026-06-01').find((r) => r.propertyId === 'prop-a')!;
+    expect(s.ltv).toBeNull();
+    expect(s.signal).toBe('hold');
+    expect(s.signalReason).toMatch(/implausibl/);
+  });
+
+  it('a sole loan with an implausible balance nulls its own clearing LTV', () => {
+    const db = freshDb();
+    insertLoan(db, { id: 'loan-tiny', property_id: 'prop-a', current_balance: 6, ltv: 0.30, rate: 0.055, monthly_pmt: 30_000, months_to_maturity: 36 });
+    const metrics = [makePeriodMetrics({ propertyId: 'prop-a', noi: 2_000_000 })];
+    const s = scoreDebtPositions(db, metrics, MARKET_5Y, '2026-06-01').find((r) => r.propertyId === 'prop-a')!;
+    expect(s.ltv).toBeNull();
+    expect(s.signal).not.toBe('cash-out');
+  });
+
+  it('keeps an LTV that already breaches the ceiling (one-directional)', () => {
+    const db = freshDb();
+    insertLoan(db, { id: 'loan-known', property_id: 'prop-a', current_balance: 1_000_000, ltv: 0.45 });
+    insertLoan(db, { id: 'loan-tiny', property_id: 'prop-a', current_balance: 6, ltv: 0.30, monthly_pmt: 30_000 });
+    const metrics = [makePeriodMetrics({ propertyId: 'prop-a', noi: 400_000 })];
+    const s = scoreDebtPositions(db, metrics, MARKET_5Y).find((r) => r.propertyId === 'prop-a')!;
+    expect(s.ltv).toBeCloseTo(0.45, 10);
+    expect(s.signal).toBe('governor-block');
+  });
+
+  it('an affiliate note with a tiny balance does not withhold the third-party LTV', () => {
+    const db = freshDb();
+    insertLoan(db, { id: 'loan-known', property_id: 'prop-a', current_balance: 1_000_000, ltv: 0.30 });
+    insertLoan(db, { id: 'loan-aff', property_id: 'prop-a', current_balance: 6, ltv: 0.5, lender: 'Lender 05 / Oxford Capital' });
+    const metrics = [makePeriodMetrics({ propertyId: 'prop-a', noi: 400_000 })];
+    const s = scoreDebtPositions(db, metrics, MARKET_5Y).find((r) => r.propertyId === 'prop-a')!;
+    expect(s.ltv).toBeCloseTo(0.30, 10);
+  });
+});
+
+describe('HIGH #6 residual — hold reason names the balance cell when DSCR is also unknown (refute N3)', () => {
+  it('a tiny-balance property with no NOI says implausibly small balance, not "LTV unknown"', () => {
+    const db = freshDb();
+    insertLoan(db, { id: 'loan-known', property_id: 'prop-a', current_balance: 1_000_000, ltv: 0.30 });
+    insertLoan(db, { id: 'loan-tiny', property_id: 'prop-a', current_balance: 6, ltv: 0.55, monthly_pmt: 30_000 });
+    const s = scoreDebtPositions(db, [], MARKET_5Y).find((r) => r.propertyId === 'prop-a')!;
+    expect(s.ltv).toBeNull();
+    expect(s.signalReason).toMatch(/DSCR unknown/);
+    expect(s.signalReason).toMatch(/implausibly small balance/);
   });
 });

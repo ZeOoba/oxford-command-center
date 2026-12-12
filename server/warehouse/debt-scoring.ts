@@ -23,6 +23,7 @@ import { MONTH_MS } from './time-constants';
 // safe: both cross-bindings are consumed only inside function bodies, never at module init.
 import { RATE_LTV_COLLISION_EPSILON } from './debt-maturity';
 import { isAffiliateDebtPosition } from '../../src/analytics/debt-basis';
+import { isImplausibleLoanBalance } from '../../src/contracts/loan-plausibility';
 
 const DEBT_CONFIG = {
   fredSpreadBps: 200,          // D3: spread over 5-Year Treasury
@@ -396,6 +397,9 @@ export function scoreDebtPositionsWithTrust(
     // own contradiction rule), whatever its LTV cell holds -- $1.0M @ 0.30 plus a $0 / no-LTV /
     // $30K-a-month loan still scored 0.30 cash-out.
     let hasUnknownBalance = false;
+    // HIGH #6 residual: set alongside hasUnknownBalance when the unknown balance is a tiny positive
+    // one, so the hold reason can name the right cell problem.
+    let hasImplausibleBalance = false;
     // Round 2: the largest-balance pick skips a null-LTV loan, so a $6.0M loan with a blank LTV beside
     // a $1.0M loan @ 0.30 scored 0.30. When an unpicked null-LTV third-party loan is at least as large
     // as the picked one, the property's LTV is unknown -- same one-directional rule.
@@ -409,6 +413,15 @@ export function scoreDebtPositionsWithTrust(
           ((loan.ltv !== null && loan.ltv > 0) || (loan.monthly_pmt !== null && loan.monthly_pmt > 0))
         ) {
           hasUnknownBalance = true;
+        }
+        // HIGH #6 residual: a tiny POSITIVE balance (`6` meaning $6M, `0.01`, keyed in thousands,
+        // or below its own monthly payment) loses the largest-balance pick the same way a $0 does
+        // -- $1.0M @ 0.30 plus a `6`-celled loan @ 0.55 scored 0.30 cash-out -- and as a sole loan
+        // its own LTV cannot be trusted beside a balance that is not a real one. Same rule as
+        // parseLoans and the aggregate (isImplausibleLoanBalance); same one-directional hold.
+        if (!isAffiliateDebtPosition(loan) && isImplausibleLoanBalance(loan.current_balance, loan.monthly_pmt)) {
+          hasUnknownBalance = true;
+          hasImplausibleBalance = true;
         }
         if (!isAffiliateDebtPosition(loan) && loan.ltv === null && loan.current_balance > maxNullLtvBalance) {
           maxNullLtvBalance = loan.current_balance;
@@ -529,14 +542,22 @@ export function scoreDebtPositionsWithTrust(
       } else if (dscr === null && ltv === null) {
         signalReason = hasCollidedLtv
           ? `Governor check skipped — DSCR unknown (no warehouse NOI for this property); ${collidedLtvText}`
-          : 'Governor check skipped — DSCR unknown (no warehouse NOI for this property); LTV unknown at snapshot time. Re-run after populating both.';
+          // Refute N3 (HIGH #6 residual): name the balance cell here too, or a property withheld
+          // for a bad balance reads "LTV unknown" and sends the reader to the wrong column.
+          : hasImplausibleBalance
+            ? 'Governor check skipped — DSCR unknown (no warehouse NOI for this property); a loan on this property has an implausibly small balance (below $50,000 or below its own monthly payment) in the Loan Index. Re-run after fixing both.'
+            : hasUnknownBalance
+            ? 'Governor check skipped — DSCR unknown (no warehouse NOI for this property); a loan on this property has an unreadable or $0 balance (or a blank LTV on its largest loan) in the Loan Index. Re-run after fixing both.'
+            : 'Governor check skipped — DSCR unknown (no warehouse NOI for this property); LTV unknown at snapshot time. Re-run after populating both.';
       } else if (dscr === null) {
         signalReason =
           'Governor check skipped — DSCR unknown (no warehouse NOI for this property)';
       } else {
         signalReason = hasCollidedLtv
           ? `Governor check incomplete — ${collidedLtvText}`
-          : hasUnknownBalance
+          : hasImplausibleBalance
+            ? 'Governor check incomplete — a loan on this property has an implausibly small balance (below $50,000 or below its own monthly payment) in the Loan Index; confirm the cell is in whole dollars and re-run the snapshot'
+            : hasUnknownBalance
             ? 'Governor check incomplete — a loan on this property has an unreadable or $0 balance (or a blank LTV on its largest loan) in the Loan Index; fix those cells and re-run the snapshot'
             : 'Governor check incomplete — LTV unknown at snapshot time; re-run snapshot after workbook LTV column is populated';
       }

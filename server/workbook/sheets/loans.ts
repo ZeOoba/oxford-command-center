@@ -5,6 +5,7 @@
 import type ExcelJS from 'exceljs';
 import { slug, type Loan, type DataQualityFlag } from '../../../src/contracts/index';
 import { cv, isoOrNull, num, row, str } from './cells';
+import { MIN_PLAUSIBLE_LOAN_BALANCE, isImplausibleLoanBalance } from '../../../src/contracts/loan-plausibility';
 type Worksheet = ExcelJS.Worksheet;
 
 /**
@@ -97,14 +98,22 @@ export function parseLoans(ws: Worksheet, flags: DataQualityFlag[]): Loan[] {
     // internal rows are excluded by debt-snapshot, and the internal journal's columns differ).
     if (section === 'borrower') {
       const contradicted = balanceCell === 0 && ((ltvCell ?? 0) > 0 || (pmtCell ?? 0) > 0);
-      if (balanceCell === null || contradicted) {
+      // HIGH #6 residual: a tiny POSITIVE balance (`6` meaning $6M, `0.01`, a balance keyed in
+      // thousands, or one below its own monthly payment) is as unknown as a blank. The value is
+      // kept as typed; both governor paths apply the same isImplausibleLoanBalance rule.
+      // Tested on the MAGNITUDE: debt-snapshot stores absBalance, so a `-6` cell reaches the
+      // governors as 6 and is withheld there -- the flag must point at that same cell (refute C3).
+      const implausible = balanceCell !== null && isImplausibleLoanBalance(Math.abs(balanceCell), pmtCell);
+      if (balanceCell === null || contradicted || implausible) {
         flags.push({
           entity: 'loans',
           field: 'currentBalance',
           issue:
             balanceCell === null
               ? `Loan Index row ${r} (${name}) has no readable balance (blank, text or error cell); it is held at $0 and excluded from aggregate-LTV coverage`
-              : `Loan Index row ${r} (${name}) shows a $0 balance beside a positive LTV or payment; the balance is treated as unknown and excluded from aggregate-LTV coverage`,
+              : implausible
+                ? `Loan Index row ${r} (${name}) shows an implausibly small balance (below $${MIN_PLAUSIBLE_LOAN_BALANCE.toLocaleString('en-US')} or below its own monthly payment); it is treated as unknown and excluded from aggregate-LTV coverage -- check the cell is in whole dollars`
+                : `Loan Index row ${r} (${name}) shows a $0 balance beside a positive LTV or payment; the balance is treated as unknown and excluded from aggregate-LTV coverage`,
           rawValue: String(cv(ws.getRow(r).getCell(4).value) ?? ''),
           severity: 'warn',
         });
