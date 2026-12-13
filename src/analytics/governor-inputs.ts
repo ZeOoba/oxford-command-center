@@ -30,6 +30,23 @@ export const GOVERNOR_LENDER_NO_FIGURES_FIELD = 'governorLenderNoFigures';
  *  real balance (./debt-basis loanBalanceIssue); `rawValue` is the typed figure. */
 export const LOAN_BALANCE_UNUSABLE_FIELD = 'governorLoanBalanceUnusable';
 
+/** `DataQualityFlag.field` (warn) for a Debt Service cell typed as a negative number. The property
+ *  carries its magnitude; `rawValue` is the typed figure. */
+export const DEBT_SERVICE_SIGN_FIELD = 'governorDebtServiceSign';
+
+/** Past rounding: a sheet DSCR this far from NOI / Debt Service contradicts it. */
+export const DSCR_DISAGREEMENT = 0.005;
+
+/**
+ * True when the row's Debt Service cell was sign-flipped AND the DSCR it carries is a sheet figure
+ * below NOI / Debt Service. Which of the two is wrong is unknown, so the lower one stands, and a
+ * scenario must not replace it with the higher. Always false for a positive, zero or blank cell.
+ */
+export function keepsLowerSheetDscr(p: Flagged & { readonly noi: number; readonly debtService: number; readonly dscr: number | null }): boolean {
+  return (p.flags ?? []).some((f) => f.field === DEBT_SERVICE_SIGN_FIELD)
+    && p.dscr !== null && p.debtService > 0 && p.dscr < p.noi / p.debtService - DSCR_DISAGREEMENT;
+}
+
 /** Display text for a blank governor input on per-property surfaces — never "$0". */
 export const BLANK_IN_WORKBOOK = '— (blank in workbook)';
 
