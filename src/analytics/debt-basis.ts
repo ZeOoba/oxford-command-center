@@ -19,6 +19,8 @@
 // third-party debt, so that phrase is explicitly excluded. Whitespace (incl. NBSP / newlines) is
 // collapsed before matching. Known limit: a property row carries ONE lender string and is classified
 // whole — a row mixing third-party and affiliate debt is not split.
+import { GOVERNOR_FALLBACK } from '../contracts/index';
+import { isImplausibleLoanBalance } from '../contracts/loan-plausibility';
 import { fmtPct, fmtUsdCompact } from './format';
 
 /** Oxford lending entities. A note owed TO one of these BY an Oxford property is an affiliate note. */
@@ -44,6 +46,8 @@ export function namesAffiliateLender(text: string | null | undefined): boolean {
 type DebtRow = {
   readonly lender?: string | null;
   readonly loanBalance?: number | null;
+  /** Annual. */
+  readonly debtService?: number | null;
   readonly flags?: readonly { readonly field: string; readonly rawValue?: string | undefined }[];
 };
 
@@ -104,14 +108,38 @@ export function investmentLoanBalance(p: DebtRow): number {
   return typeof bal === 'number' && Number.isFinite(bal) ? bal : 0;
 }
 
-/** Per-property LTV on the investment basis: null when the row's only debt is an affiliate note. */
-export function investmentLtv(p: DebtRow & { readonly ltv: number | null }): number | null {
-  return isAffiliateNoteProperty(p) ? null : p.ltv;
+export type LoanBalanceIssue = 'too-small' | 'negative';
+
+/**
+ * Why the row's typed Loan Balance cannot be a real balance, or null when it can (audit 2026-12-10
+ * HIGH #6). Too small (`6` meaning $6M): the shared rule of the loan paths (contracts/loan-plausibility);
+ * Debt Service is annual, so the payment test uses one twelfth of it. Negative (a sign flip): it would
+ * SUBTRACT from Σ debt. It is unknown rather than its magnitude: on the Loan Index a negative is a
+ * lender-side row (Oxford's own receivable), so the sign alone cannot say which error was made.
+ */
+export function loanBalanceIssue(p: Pick<DebtRow, 'loanBalance' | 'debtService'>): LoanBalanceIssue | null {
+  const bal = p.loanBalance ?? 0;
+  if (bal < 0) return 'negative';
+  return isImplausibleLoanBalance(bal, (p.debtService ?? 0) / 12) ? 'too-small' : null;
+}
+
+/**
+ * Per-property LTV on the investment basis: null when the row's only debt is an affiliate note. Beside
+ * a disputed Loan Balance it is one-directional, as in debt-scoring: an LTV already above the ceiling is
+ * kept (its alert must fire), anything else is withheld, since it is often just the formula result over
+ * the bad cell. `ltvCeiling` defaults to the ratified fallback; governor callers pass the snapshot's.
+ */
+export function investmentLtv(p: DebtRow & { readonly ltv: number | null }, ltvCeiling: number = GOVERNOR_FALLBACK.ltvCeiling): number | null {
+  if (isAffiliateNoteProperty(p)) return null;
+  if (loanBalanceIssue(p) !== null && p.ltv !== null && p.ltv <= ltvCeiling) return null;
+  return p.ltv;
 }
 
 /** Display label for a per-property LTV cell — names the exclusion rather than showing a number. */
 export function propertyLtvLabel(p: DebtRow & { readonly ltv: number | null }): string {
-  return isAffiliateNoteProperty(p) ? 'affiliate note' : fmtPct(p.ltv);
+  if (isAffiliateNoteProperty(p)) return 'affiliate note';
+  const ltv = investmentLtv(p);
+  return ltv === null && loanBalanceIssue(p) !== null ? '— (check Loan Balance)' : fmtPct(ltv);
 }
 
 /**

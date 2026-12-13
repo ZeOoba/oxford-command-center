@@ -46,7 +46,7 @@ export interface PortfolioKpis {
   propertyCount: Cell;
   tenantCount: Cell;
   totalDebt: Cell;
-  /** Investment rows whose blank third-party Loan Balance makes `ltv` null and `totalDebt` a lower
+  /** Investment rows whose blank, implausibly small or negative third-party Loan Balance makes `ltv` null and `totalDebt` a lower
    *  bound (./governor-inputs ltvIncompleteRows; audit 2026-11-12 HIGH #2). Empty when complete.
    *  Optional so hand-built KPI objects (tests, legacy callers) stay valid; absent = complete. */
   ltvIncomplete?: IncompleteGovernorRow[];

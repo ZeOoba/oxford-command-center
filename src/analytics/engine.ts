@@ -1,5 +1,6 @@
 import {
   cell,
+  GOVERNOR_FALLBACK,
   SCENARIO_PRESETS,
   type PortfolioSnapshot,
   type Lease,
@@ -11,8 +12,8 @@ import {
 import { evaluateConditions } from './conditions';
 import { isInvestmentProperty } from './property-basis';
 import { contractAnnualRent } from './lease-rent';
-import { investmentLoanBalance, isAffiliateNoteProperty, isAffiliateBorrowerLoan, namesAffiliateLender } from './debt-basis';
-import { hasBlankGovernorInput, incompleteGovernorRows, ltvIncompleteRows } from './governor-inputs';
+import { investmentLoanBalance, investmentLtv, isAffiliateNoteProperty, isAffiliateBorrowerLoan, loanBalanceIssue, namesAffiliateLender } from './debt-basis';
+import { hasBlankGovernorInput, incompleteGovernorRows, loanBalanceGapText, ltvIncompleteRows } from './governor-inputs';
 import type {
   AnalyticsBundle,
   CriticalDate,
@@ -38,6 +39,8 @@ const daysBetween = (isoTarget: string, isoFrom: string): number =>
  */
 export const DEFAULT_NOTICE_WINDOW_DAYS = 90;
 
+const higherLtv = (a: number | null, b: number | null): number | null => (a === null ? b : b === null ? a : Math.max(a, b));
+
 /**
  * Apply a scenario's revenue / vacancy / exit-cap factors to the portfolio.
  * Returns a transformed snapshot so every downstream metric moves coherently.
@@ -45,6 +48,7 @@ export const DEFAULT_NOTICE_WINDOW_DAYS = 90;
 export function applyScenario(s: PortfolioSnapshot, scenario: ScenarioName): PortfolioSnapshot {
   if (scenario === 'Base') return s;
   const f = SCENARIO_PRESETS[scenario];
+  const ltvCeiling = (s.governors ?? GOVERNOR_FALLBACK).ltvCeiling;
   const properties: Property[] = s.properties.map((p) => {
     // Non-investment rows (the residence; ratified 2026-09-23) have no revenue and no cap-rate exposure,
     // so a revenue / exit-cap shock cannot move them. Pass the row through untouched — otherwise the
@@ -69,8 +73,15 @@ export function applyScenario(s: PortfolioSnapshot, scenario: ScenarioName): Por
     const dscr = hasBlankGovernorInput(p, 'noi') || hasBlankGovernorInput(p, 'debtService')
       ? p.dscr
       : p.debtService > 0 ? noi / p.debtService : p.dscr;
+    // An implausibly small balance (`6` meaning $6M, audit 2026-12-10 HIGH #6) would recompute to ~0%
+    // and drop the alert Base fires; a negative one is no more usable. Take the higher of the
+    // recomputed LTV (so a breach that appears only under stress still alerts) and the workbook LTV,
+    // kept unshocked on purpose so no Base alert is dropped (it can overstate Upside, never clear);
+    // investmentLtv withholds the result unless it breaches.
     const ltv = hasBlankGovernorInput(p, 'loanBalance')
       ? p.ltv
+      : loanBalanceIssue(p) !== null && !isAffiliateNoteProperty(p)
+      ? investmentLtv({ ...p, ltv: higherLtv(p.ltv, oxfordValue > 0 ? p.loanBalance / oxfordValue : null) }, ltvCeiling)
       : (p.loanBalance > 0 && oxfordValue > 0) ? p.loanBalance / oxfordValue : p.ltv;
     return { ...p, noi, noiScenarioAdj: noi, occPct, capRate, oxfordValue, dscr, ltv };
   });
@@ -102,9 +113,12 @@ export function portfolioKpis(
   const value = sum(p.map((x) => x.oxfordValue));
   // Ratified 2026-09-24 (Gabriel): Oxford-to-Oxford (affiliate) notes are excluded from Total Debt and
   // the aggregate LTV and disclosed separately — the single rule lives in ./debt-basis.
-  const debt = sum(p.map(investmentLoanBalance));
   const affiliateDebt = sum(p.filter(isAffiliateNoteProperty).map((x) => x.loanBalance));
   const ltvIncomplete = ltvIncompleteRows(p);
+  // Known debt only: a disputed balance (blank, implausibly small, negative) is not counted, so beside
+  // one the sum really is a lower bound. A negative balance would otherwise subtract from it.
+  const disputedIds = new Set(ltvIncomplete.map((r) => r.id));
+  const debt = sum(p.filter((x) => !disputedIds.has(x.id)).map(investmentLoanBalance));
   // A blank NOI (parse flag) is summed as $0: Σ NOI and the weighted cap rate are then incomplete,
   // with no bound direction since the true NOI may be negative (refute wf_406ad3ef-7de,
   // wf_c93c6154-6b8). Disclose it on both cells.
@@ -123,10 +137,11 @@ export function portfolioKpis(
       : cell(noi, tag('Property NOI · Σ NOI (Oxford)'), sourced),
     value: cell(value, tag('Property NOI · Σ Oxford value'), sourced),
     // Fails closed (audit 2026-11-12 HIGH #2): a levered investment row whose Loan Balance cell is
-    // blank would otherwise contribute $0 debt and falsely clear the aggregate LTV governor.
+    // blank would otherwise contribute $0 debt and falsely clear the aggregate LTV governor. So would
+    // an implausibly small one (`6` meaning $6M) or a negative one (audit 2026-12-10 HIGH #6).
     ltv: ltvIncomplete.length > 0
       ? cell(null, DERIVED, 'derived', {
-          formula: `incomplete: blank Loan Balance on ${ltvIncomplete.map((r) => r.name).join(', ')} — Σ third-party loan balance / Σ value (affiliate notes excluded)`,
+          formula: `incomplete: ${loanBalanceGapText(ltvIncomplete)} — Σ third-party loan balance / Σ value (affiliate notes excluded)`,
         })
       : cell(value ? debt / value : null, DERIVED, 'derived', { formula: 'Σ third-party loan balance / Σ value (affiliate notes excluded)' }),
     weightedCapRate: cell(value ? noi / value : null, DERIVED, 'derived', {
@@ -138,10 +153,10 @@ export function portfolioKpis(
     ltvIncomplete: ltvIncomplete,
     noiIncomplete,
     affiliateIncomplete: affiliateBlank,
-    // With a blank third-party Loan Balance the sum is a LOWER BOUND, not a confirmed total.
+    // With a blank, implausibly small or negative third-party Loan Balance the sum is a LOWER BOUND, not a confirmed total.
     totalDebt: ltvIncomplete.length > 0
       ? cell(debt, 'Property NOI · Σ loan balance (affiliate notes excluded)', 'derived', {
-          formula: `incomplete (lower bound): blank Loan Balance on ${ltvIncomplete.map((r) => r.name).join(', ')}`,
+          formula: `incomplete (lower bound): ${loanBalanceGapText(ltvIncomplete)}`,
         })
       : cell(debt, 'Property NOI · Σ loan balance (affiliate notes excluded)', 'confirmed'),
     // An affiliate-lender row with a blank balance makes this incomplete (refute wf_2f05948b-aae). No

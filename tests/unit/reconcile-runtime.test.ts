@@ -612,6 +612,15 @@ describe('checkDebtBasis — per-row, affiliate notes excluded on both sides (20
     expect(root.issue).toMatch(/^Overview Total Debt \(Σ investment-row loan balances, Property NOI sheet\) \$2,658,787 \(incomplete: blank Loan Balance on Charlie Flex\) vs /);
   });
 
+  it('the residual guard says which rows Overview Total Debt leaves out when a Loan Balance is disputed (refute 2026-12-12)', () => {
+    const beta: P = { id: 'p-beta', name: 'Beta Flex', type: 'Flex', lender: 'Bank B', loanBalance: 200_999 };
+    const betaLoan: L = { id: 'b-beta', name: 'Beta Loan', direction: 'borrower', absBalance: 200_000, lender: 'Bank B', counterparty: 'Bank B', collateralProperty: 'Beta Flex' };
+    const tiny: P = { id: 'p-tiny', name: 'Delta Flex', type: 'Flex', lender: 'Bank D', loanBalance: 600 };
+    const flags = checkDebtBasis(debtSnap([{ ...EASTON, loanBalance: 2_457_788.12 }, beta, tiny], [EASTON_LOAN, betaLoan]));
+    const root = flags.find((f) => f.field === 'debt.basis')!;
+    expect(root.issue).toMatch(/\$2,659,387 \(including rows Overview leaves out: implausibly small Loan Balance on Delta Flex\) vs /);
+  });
+
   it('the affiliate-notes flag names a blank affiliate balance instead of printing it as $0 (refute wf_da5abccb-d31)', () => {
     const blankRarig = { ...RARIG, loanBalance: 0, flags: [{ entity: 'p-rarig', field: 'governorInputBlank', issue: 'blank', rawValue: 'loanBalance', severity: 'warn' }] };
     const flags = checkDebtBasis(debtSnap([blankRarig as P], [LOAN_3883]));
