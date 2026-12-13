@@ -136,3 +136,12 @@ export const DEBT_BASIS_FIELD = 'debt.basis';
 export function isDebtBasisFlag(f: { readonly entity: string; readonly field: string }): boolean {
   return f.entity === 'debt' && (f.field === DEBT_BASIS_FIELD || f.field.startsWith(`${DEBT_BASIS_FIELD}.`));
 }
+
+/**
+ * `issue` code on the Loan record's OWN flags when its balance cell could not be read (blank, text,
+ * error, or a formula with no cached result). currentBalance is held at 0, so without this mark a
+ * blank cell beside a typed 0 payment and no LTV is indistinguishable downstream from a paid-off
+ * loan. writeDebtSnapshot persists it for debt-scoring. Carries no loan name by design: record
+ * flags travel with the portfolio payload.
+ */
+export const UNREADABLE_BALANCE_ISSUE = 'balance-unreadable';

@@ -679,41 +679,32 @@ describe('computePortfolioAggregateLtv — balance-sign guard (H1)', () => {
     expect(agg.aggregateLtv).not.toBeCloseTo(0.396, 3);
   });
 
-  // CONTRACT CORRECTION (same-day refute-review): a strictly negative balance is what deflates
-  // the aggregate (H1's actual attack) — a genuinely active ZERO-balance loan (undrawn revolver,
-  // blank cell parsed as 0) contributes exactly 0 to both sums and cannot deflate anything, so
-  // excluding it too would needlessly downgrade a real, correct verdict to no-verdict with no
-  // data actually missing. It IS covered, contributing nothing.
-  it('a zero-balance loan is covered — it cannot deflate the aggregate, unlike a negative one', () => {
+  // CONTRACT REVERSED (audit 2026-12-10 HIGH #6): the same-day refute correction counted a $0
+  // balance beside a positive LTV as covered, reasoning that it cannot deflate the RATIO. It can
+  // still falsify COVERAGE: that row is exactly what a blank Loan Index balance cell becomes, and
+  // counting it covered lets the aggregate be computed over the other loans only. A covered loan
+  // needs ltv > 0, so a genuine undrawn revolver (no positive LTV) was never covered anyway.
+  it('a zero-balance loan beside a positive LTV is NOT covered, so the verdict is withheld', () => {
     const db = freshDb();
     seedProperty(db, 'p1');
     seedProperty(db, 'p2');
     seedLoan(db, { propertyId: 'p1', currentBalance: 4_000_000, ltv: 0.35 });
-    seedLoan(db, { propertyId: 'p2', currentBalance: 0, ltv: 0.5 }); // undrawn revolver
+    seedLoan(db, { propertyId: 'p2', currentBalance: 0, ltv: 0.5 }); // blank cell parsed as 0
     const agg = computePortfolioAggregateLtv(db, loadGovernors(db));
-    expect(agg.coveredLoanCount).toBe(2);
-    expect(agg.complete).toBe(true);
-    // The zero-balance loan contributes nothing to either sum — the aggregate is exactly the
-    // real loan's own LTV, unaffected by the revolver's presence.
-    expect(agg.aggregateLtv).toBeCloseTo(0.35, 10);
-    expect(agg.clearedConservatively).toBe(true);
+    expect(agg.coveredLoanCount).toBe(1);
+    expect(agg.complete).toBe(false);
+    expect(agg.clearedConservatively).toBeNull();
   });
 
-  // Round-2 refute-review regression (determinism lens): the >=0 relaxation reopened a
-  // reachable degenerate state — complete coverage but every covered loan has a zero balance
-  // (aggregateLtv null, since coveredImpliedValue stays 0). The note ternary used to be binary
-  // over what is really a three-way verdict, so this state silently fell into the ABOVE-CEILING
-  // wording despite no ceiling comparison ever running.
-  it('an all-zero-balance covered cohort gets its own note, not the above-ceiling wording', () => {
+  it('a sole zero-balance loan with a positive LTV yields no verdict and never the above-ceiling wording', () => {
     const db = freshDb();
     seedProperty(db, 'p1');
-    seedLoan(db, { propertyId: 'p1', currentBalance: 0, ltv: 0.5 }); // undrawn revolver, sole loan
+    seedLoan(db, { propertyId: 'p1', currentBalance: 0, ltv: 0.5 });
     const agg = computePortfolioAggregateLtv(db, loadGovernors(db));
-    expect(agg.complete).toBe(true);
+    expect(agg.complete).toBe(false);
     expect(agg.aggregateLtv).toBeNull();
     expect(agg.clearedConservatively).toBeNull();
     expect(agg.note).not.toMatch(/above the aggregate ceiling/i);
-    expect(agg.note).toMatch(/zero balance/i);
   });
 
   it('a strictly negative balance is still excluded (the actual H1 attack, unaffected by the >=0 relaxation)', () => {

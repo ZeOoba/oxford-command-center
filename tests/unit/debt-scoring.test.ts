@@ -54,6 +54,7 @@ function insertLoan(
     ltv?: number | null;
     status?: string;
     snapshot_date?: string;
+    lender?: string;
   } = {},
 ): void {
   const row = {
@@ -61,7 +62,7 @@ function insertLoan(
     snapshot_date: overrides.snapshot_date ?? '2026-06-01',
     property_id: overrides.property_id ?? 'prop-a',
     loan_name: 'Test Mortgage',
-    lender: 'Test Bank',
+    lender: overrides.lender ?? 'Test Bank',
     original_principal: 1_000_000,
     current_balance: overrides.current_balance ?? 800_000,
     rate: overrides.rate !== undefined ? overrides.rate : 0.065,
@@ -1065,5 +1066,127 @@ describe('cc-audit-army finding dscr-100pct-noi-over-oxford-share-debt-service �
     expect(s.dscr).toBeCloseTo(140_000 / 120_000, 6); // ≈1.167x — below the 1.25x floor
     expect(s.signal).toBe('governor-block');
     expect(s.signalReason).toContain('DSCR');
+  });
+});
+
+// Audit 2026-12-10 HIGH #6 (refute follow-on): a loan held at $0 beside a positive LTV is a blank
+// Loan Index balance. It lost the largest-balance pick, so the property LTV came from a smaller
+// loan: $1.0M @ 0.30 + blank-celled @ 0.55 scored ltv 0.30 and cash-out. Round 3: when the blank-celled
+// loan's own LTV is above the ceiling the property blocks; otherwise it holds. Synthetic loans.
+describe('HIGH #6 — a $0 balance beside a positive LTV withholds the property LTV', () => {
+  it('nulls the LTV (no clearance, no cash-out) when another loan on the property has an unknown balance', () => {
+    const db = freshDb();
+    insertLoan(db, { id: 'loan-known', property_id: 'prop-a', current_balance: 1_000_000, ltv: 0.30, rate: 0.055, monthly_pmt: 2_000, months_to_maturity: 36 });
+    insertLoan(db, { id: 'loan-blank', property_id: 'prop-a', current_balance: 0, ltv: 0.35, rate: 0.055, monthly_pmt: 3_000, months_to_maturity: 36 });
+    const metrics = [makePeriodMetrics({ propertyId: 'prop-a', noi: 400_000 })];
+    const s = scoreDebtPositions(db, metrics, MARKET_5Y, '2026-06-01').find((r) => r.propertyId === 'prop-a')!;
+    expect(s.ltv).toBeNull();
+    expect(s.signal).not.toBe('cash-out');
+    expect(s.signal).not.toBe('refi');
+  });
+
+  it('pins the positive-LTV arm alone: payment 0, so only the LTV contradicts the $0', () => {
+    const db = freshDb();
+    insertLoan(db, { id: 'loan-known', property_id: 'prop-a', current_balance: 1_000_000, ltv: 0.30, monthly_pmt: 2_000 });
+    insertLoan(db, { id: 'loan-blank', property_id: 'prop-a', current_balance: 0, ltv: 0.35, monthly_pmt: 0 });
+    const s = scoreDebtPositions(db, [makePeriodMetrics({ propertyId: 'prop-a', noi: 400_000 })], MARKET_5Y, '2026-06-01')[0]!;
+    expect(s.ltv).toBeNull();
+    expect(s.signal).toBe('hold');
+  });
+
+  it('an unknown-balance loan whose own LTV breaches keeps the block (round 3)', () => {
+    const db = freshDb();
+    insertLoan(db, { id: 'loan-known', property_id: 'prop-a', current_balance: 1_000_000, ltv: 0.30, monthly_pmt: 2_000 });
+    insertLoan(db, { id: 'loan-blank-low', property_id: 'prop-a', current_balance: 0, ltv: 0.45, monthly_pmt: 0 });
+    insertLoan(db, { id: 'loan-blank-high', property_id: 'prop-a', current_balance: 0, ltv: 0.55, monthly_pmt: 0 });
+    insertLoan(db, { id: 'loan-blank-mid', property_id: 'prop-a', current_balance: 0, ltv: 0.50, monthly_pmt: 0 });
+    const s = scoreDebtPositions(db, [makePeriodMetrics({ propertyId: 'prop-a', noi: 400_000 })], MARKET_5Y, '2026-06-01')[0]!;
+    expect(s.ltv).toBeCloseTo(0.55, 10);
+    expect(s.signal).toBe('governor-block');
+    expect(s.signalReason).toMatch(/balance is unreadable or \$0/);
+  });
+
+  it('neither a rate-colliding nor an affiliate unknown-balance loan can mint a breach', () => {
+    const db = freshDb();
+    insertLoan(db, { id: 'loan-known', property_id: 'prop-a', current_balance: 1_000_000, ltv: 0.30 });
+    insertLoan(db, { id: 'loan-collide', property_id: 'prop-a', current_balance: 0, ltv: 0.55, rate: 0.55 });
+    insertLoan(db, { id: 'loan-aff', property_id: 'prop-a', current_balance: 0, ltv: 0.6, lender: 'Lender 05 / Oxford Capital' });
+    const s = scoreDebtPositions(db, [makePeriodMetrics({ propertyId: 'prop-a', noi: 400_000 })], MARKET_5Y, '2026-06-01')[0]!;
+    expect(s.ltv).toBeNull();
+    expect(s.signal).toBe('hold');
+  });
+
+  it('a blank-LTV loan exactly as large as the picked one withholds the LTV (tie)', () => {
+    const db = freshDb();
+    insertLoan(db, { id: 'loan-a', property_id: 'prop-a', current_balance: 1_000_000, ltv: 0.30 });
+    insertLoan(db, { id: 'loan-b', property_id: 'prop-a', current_balance: 1_000_000, ltv: null });
+    const s = scoreDebtPositions(db, [makePeriodMetrics({ propertyId: 'prop-a', noi: 400_000 })], MARKET_5Y)[0]!;
+    expect(s.ltv).toBeNull();
+  });
+
+  it('a larger affiliate note with a blank LTV does not withhold the third-party LTV', () => {
+    const db = freshDb();
+    insertLoan(db, { id: 'loan-known', property_id: 'prop-a', current_balance: 1_000_000, ltv: 0.30 });
+    insertLoan(db, { id: 'loan-aff', property_id: 'prop-a', current_balance: 6_000_000, ltv: null, lender: 'Lender 05 / Oxford Capital' });
+    const s = scoreDebtPositions(db, [makePeriodMetrics({ propertyId: 'prop-a', noi: 2_000_000 })], MARKET_5Y)[0]!;
+    expect(s.ltv).toBeCloseTo(0.30, 10);
+  });
+
+  it('keeps an LTV that already breaches the ceiling (one-directional, like the rate-collision rule)', () => {
+    const db = freshDb();
+    insertLoan(db, { id: 'loan-known', property_id: 'prop-a', current_balance: 1_000_000, ltv: 0.45 });
+    insertLoan(db, { id: 'loan-blank', property_id: 'prop-a', current_balance: 0, ltv: 0.3 });
+    const metrics = [makePeriodMetrics({ propertyId: 'prop-a', noi: 400_000 })];
+    const s = scoreDebtPositions(db, metrics, MARKET_5Y).find((r) => r.propertyId === 'prop-a')!;
+    expect(s.ltv).toBeCloseTo(0.45, 10);
+    expect(s.signal).toBe('governor-block');
+  });
+
+  it('a $0 loan with a payment but no LTV withholds the LTV (round 2)', () => {
+    const db = freshDb();
+    insertLoan(db, { id: 'loan-known', property_id: 'prop-a', current_balance: 1_000_000, ltv: 0.30, rate: 0.055, monthly_pmt: 2_000, months_to_maturity: 36 });
+    insertLoan(db, { id: 'loan-blank', property_id: 'prop-a', current_balance: 0, ltv: null, rate: 0.055, monthly_pmt: 30_000, months_to_maturity: 36 });
+    const metrics = [makePeriodMetrics({ propertyId: 'prop-a', noi: 2_000_000 })];
+    const s = scoreDebtPositions(db, metrics, MARKET_5Y, '2026-06-01').find((r) => r.propertyId === 'prop-a')!;
+    expect(s.ltv).toBeNull();
+    expect(s.signal).not.toBe('cash-out');
+    expect(s.signalReason).toMatch(/unreadable or \$0 balance/);
+  });
+
+  it('a larger loan with a blank LTV withholds the LTV picked from a smaller loan (round 2)', () => {
+    const db = freshDb();
+    insertLoan(db, { id: 'loan-small', property_id: 'prop-a', current_balance: 1_000_000, ltv: 0.30, rate: 0.055, monthly_pmt: 2_000, months_to_maturity: 36 });
+    insertLoan(db, { id: 'loan-big', property_id: 'prop-a', current_balance: 6_000_000, ltv: null, rate: 0.055, monthly_pmt: 30_000, months_to_maturity: 36 });
+    const metrics = [makePeriodMetrics({ propertyId: 'prop-a', noi: 2_000_000 })];
+    const s = scoreDebtPositions(db, metrics, MARKET_5Y, '2026-06-01').find((r) => r.propertyId === 'prop-a')!;
+    expect(s.ltv).toBeNull();
+    expect(s.signal).not.toBe('cash-out');
+  });
+
+  it('a smaller loan with a blank LTV does not withhold the larger loan LTV', () => {
+    const db = freshDb();
+    insertLoan(db, { id: 'loan-big', property_id: 'prop-a', current_balance: 6_000_000, ltv: 0.30 });
+    insertLoan(db, { id: 'loan-small', property_id: 'prop-a', current_balance: 500_000, ltv: null });
+    const metrics = [makePeriodMetrics({ propertyId: 'prop-a', noi: 2_000_000 })];
+    const s = scoreDebtPositions(db, metrics, MARKET_5Y).find((r) => r.propertyId === 'prop-a')!;
+    expect(s.ltv).toBeCloseTo(0.30, 10);
+  });
+
+  it('an affiliate note at $0 beside a positive LTV does not withhold the third-party LTV', () => {
+    const db = freshDb();
+    insertLoan(db, { id: 'loan-known', property_id: 'prop-a', current_balance: 1_000_000, ltv: 0.30 });
+    insertLoan(db, { id: 'loan-aff', property_id: 'prop-a', current_balance: 0, ltv: 0.5, lender: 'Lender 05 / Oxford Capital' });
+    const metrics = [makePeriodMetrics({ propertyId: 'prop-a', noi: 400_000 })];
+    const s = scoreDebtPositions(db, metrics, MARKET_5Y).find((r) => r.propertyId === 'prop-a')!;
+    expect(s.ltv).toBeCloseTo(0.30, 10);
+  });
+
+  it('a $0 loan with no LTV (paid off) does not withhold the property LTV', () => {
+    const db = freshDb();
+    insertLoan(db, { id: 'loan-known', property_id: 'prop-a', current_balance: 1_000_000, ltv: 0.30 });
+    insertLoan(db, { id: 'loan-paid', property_id: 'prop-a', current_balance: 0, ltv: null, monthly_pmt: null });
+    const metrics = [makePeriodMetrics({ propertyId: 'prop-a', noi: 400_000 })];
+    const s = scoreDebtPositions(db, metrics, MARKET_5Y).find((r) => r.propertyId === 'prop-a')!;
+    expect(s.ltv).toBeCloseTo(0.30, 10);
   });
 });

@@ -1,5 +1,6 @@
 import type { Database } from 'better-sqlite3';
 import type { Loan } from '../../src/contracts/index';
+import { UNREADABLE_BALANCE_ISSUE } from '../../src/analytics/debt-basis';
 
 export interface DebtSnapshotResult {
   written: number;
@@ -67,6 +68,31 @@ export const MIN_SUPERSEDED_ROWS_FOR_SHRINKAGE_GUARD = 2;
  * confirmation exactly like anything strictly above it.
  */
 export const MAX_SUPERSEDE_SHARE_WITHOUT_CONFIRMATION = 0.5;
+
+/** warehouse_meta key: JSON array of active loan ids whose Loan Index balance cell was unreadable at
+ *  the last write (audit 2026-12-10 HIGH #6). current_balance is NOT NULL, so such a loan is stored
+ *  at 0 and would otherwise look paid off. */
+const UNREADABLE_BALANCE_IDS_KEY = 'debt_unreadable_balance_ids';
+
+/** Ids of loans stored at $0 because their balance cell was unreadable. Read it inside the same
+ *  transaction as the rows it describes. A value that does not parse THROWS: treating it as "none
+ *  unreadable" would turn a damaged marker into a clearance. */
+export function readUnreadableBalanceIds(db: Database): Set<string> {
+  const found = db
+    .prepare('SELECT value FROM warehouse_meta WHERE key = ?')
+    .get(UNREADABLE_BALANCE_IDS_KEY) as { value: string } | undefined;
+  if (found === undefined) return new Set();
+  let ids: unknown = null;
+  try {
+    ids = JSON.parse(found.value);
+  } catch {
+    // falls through to the malformed error below
+  }
+  if (!Array.isArray(ids) || !ids.every((id) => typeof id === 'string')) {
+    throw new Error(`warehouse_meta ${UNREADABLE_BALANCE_IDS_KEY} is malformed; re-run the debt snapshot`);
+  }
+  return new Set(ids);
+}
 
 /** warehouse_meta key for the persisted refusal marker (migration 026). */
 const REFUSAL_MARKER_KEY = 'debt_snapshot.last_write_refused';
@@ -688,6 +714,32 @@ export function writeDebtSnapshot(
       } catch (e) {
         errors.push(`loan ${loan.id}: ${e instanceof Error ? e.message : String(e)}`);
       }
+    }
+
+    // Audit 2026-12-10 HIGH #6: persist which written loans had an unreadable balance, atomically
+    // with the rows. An id NOT rewritten by this snapshot (slug collision, failed insert) keeps its
+    // prior mark, because its prior row is what any reader still sees.
+    // A damaged mark must not block the write that repairs it: which ids it named is then unknown,
+    // so every previously-active loan this snapshot did not rewrite is marked (withhold, not clear).
+    let priorUnreadable: Iterable<string>;
+    try {
+      priorUnreadable = readUnreadableBalanceIds(db);
+    } catch {
+      priorUnreadable = activeIds;
+    }
+    const unreadableIds = new Set([...priorUnreadable].filter((id) => !writtenIds.has(id)));
+    for (const loan of borrowerLoans) {
+      if (
+        writtenIds.has(loan.id) &&
+        loan.flags?.some((f) => f.field === 'currentBalance' && f.issue === UNREADABLE_BALANCE_ISSUE)
+      ) {
+        unreadableIds.add(loan.id);
+      }
+    }
+    if (unreadableIds.size > 0) {
+      upsertMarker.run(UNREADABLE_BALANCE_IDS_KEY, JSON.stringify([...unreadableIds].sort()));
+    } else {
+      deleteMarker.run(UNREADABLE_BALANCE_IDS_KEY);
     }
 
     // Marker lifecycle, non-refused branch (round-9 correction — fifth adversarial pass, edges
