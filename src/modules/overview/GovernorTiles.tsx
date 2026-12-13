@@ -7,9 +7,10 @@
 // the abnormal state is coloured.
 import { useMemo, type ReactNode } from 'react';
 import { GOVERNOR_FALLBACK, LIQUIDITY_POLICY, type PortfolioSnapshot, type Provenance as ProvenanceData } from '@contracts/index';
+import { MIN_PLAUSIBLE_LOAN_BALANCE } from '@contracts/loan-plausibility';
 import {
   applyScenario, cashHeadroom, dscrHeadroom, firmCashBalance, fmtPct, fmtUsdCompact, GOVERNOR_INPUT_FIELDS, GOVERNOR_INPUT_LABEL,
-  isInvestmentProperty, ltvHeadroom, ltvIncompleteRows, type IncompleteGovernorRow, type PortfolioKpis,
+  isInvestmentProperty, loanBalanceGapKinds, loanBalanceGapText, ltvHeadroom, ltvIncompleteRows, type IncompleteGovernorRow, type PortfolioKpis,
 } from '@analytics/index';
 import { Card } from '@/primitives/Card';
 import { Provenance } from '@/primitives/Provenance';
@@ -86,6 +87,15 @@ const incompleteText = (rows: readonly IncompleteGovernorRow[]): { short: string
   };
 };
 
+/** LTV version: a typed but unusable Loan Balance (`6` meaning $6M, or a negative) is not called blank. */
+const ltvIncompleteText = (rows: readonly IncompleteGovernorRow[]): { short: string; long: string } => {
+  const n = rows.length;
+  return {
+    short: `incomplete · ${loanBalanceGapKinds(rows).map((k) => k.word).join(' or ')} ${GOVERNOR_INPUT_LABEL.loanBalance} on ${n} levered row${n === 1 ? '' : 's'}`,
+    long: loanBalanceGapText(rows),
+  };
+};
+
 export function GovernorTiles({ snapshot, kpis }: { snapshot: PortfolioSnapshot; kpis: PortfolioKpis }) {
   const { scenario } = useUi();
   // Same scenario basis as the analytics bundle the rest of the strip reads (useAnalytics).
@@ -97,14 +107,24 @@ export function GovernorTiles({ snapshot, kpis }: { snapshot: PortfolioSnapshot;
   // (dscrHeadroom / portfolioKpis.ltv return null) — the tile says so and names the cells to fill.
   const dscrGap = dscr.incomplete.length > 0 ? incompleteText(dscr.incomplete) : null;
   const ltvRows = ltvIncompleteRows(properties.filter(isInvestmentProperty));
-  const ltvGap = ltvRows.length > 0 ? incompleteText(ltvRows) : null;
+  const ltvGap = ltvRows.length > 0 ? ltvIncompleteText(ltvRows) : null;
   // With a blank loan the known third-party debt / Σ value is a LOWER BOUND on aggregate LTV (balances
   // are non-negative). Above the ceiling, the breach is certain whatever the blank holds, so it is
   // shown as a breach, never as "no verdict" (refute wf_fe0c7b48-326). Below it, the tile stays unknown.
   // Only a bound when every blank-loan row carries a known (positive) value. A row whose Value is also
   // blank (0) understates Σ value, the DENOMINATOR, so known debt / Σ value could OVERSTATE the true
   // LTV; withholding the breach there is fail-safe (unknown, never ok).
-  const boundable = ltvRows.every((r) => (properties.find((p) => p.id === r.id)?.oxfordValue ?? 0) > 0);
+  // kpis.totalDebt already leaves a disputed balance out of known debt. A row with a mis-keyed balance
+  // (audit 2026-12-10 HIGH #6) may be keyed in millions throughout, so its value must itself be
+  // plausible to bound anything.
+  const misKeyed = ltvRows.some((r) => r.loanBalanceIssue !== undefined);
+  const boundable = ltvRows.every((r) => {
+    // The workbook value, never the scenario-shocked one: a shock must not lift a mis-keyed value over the floor.
+    const value = snapshot.properties.find((p) => p.id === r.id)?.oxfordValue ?? 0;
+    return r.loanBalanceIssue !== undefined ? value >= MIN_PLAUSIBLE_LOAN_BALANCE : value > 0;
+  });
+  // The LTV cell of a disputed row is NOT evidence here: stale or percent-text cells made a false
+  // "at least" breach (refute 2026-12-13). Its own per-property alert still fires on that cell.
   const ltvLowerBound = ltvGap && boundable && kpis.totalDebt.value !== null && kpis.value.value ? kpis.totalDebt.value / kpis.value.value : null;
   const ltvLowerBoundBreach = ltvLowerBound !== null && ltvLowerBound > ltv.ceiling;
   // Firm cash = the "Oxford" Cash Balances entity — Gabriel's INTERIM PROXY (2026-11-02) for the
@@ -147,7 +167,7 @@ export function GovernorTiles({ snapshot, kpis }: { snapshot: PortfolioSnapshot;
   const ltvSummary = ltvGap && ltvLowerBoundBreach
     ? `LTV at least ${fmtLtv(ltvLowerBound, ltv.ceiling)} against the ${fmtPct(ltv.ceiling)} ceiling, above ceiling (incomplete — ${ltvGap.long}; the known debt alone breaches).`
     : ltvGap
-    ? `LTV incomplete — ${ltvGap.long}. Ceiling ${fmtPct(ltv.ceiling)}. No governor verdict until the workbook cells are filled.`
+    ? `LTV incomplete — ${ltvGap.long}. Ceiling ${fmtPct(ltv.ceiling)}. No governor verdict until the workbook cells are filled${misKeyed ? ' or corrected' : ''}.`
     : ltv.value === null
     ? `LTV not available. Ceiling ${fmtPct(ltv.ceiling)}.`
     : `LTV ${fmtLtv(ltv.value, ltv.ceiling)} against the ${fmtPct(ltv.ceiling)} ceiling, ${ltv.breached ? 'above ceiling' : 'within governor'}. Basis: aggregate third-party loan balance / Σ value, affiliate notes excluded.`;

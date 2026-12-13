@@ -12,7 +12,7 @@
 // figure, never a placeholder verdict either way.
 //
 // Mechanism only: no governor constant is read or restated here (Invariant 4).
-import { namesAffiliateLender } from './debt-basis';
+import { loanBalanceIssue, namesAffiliateLender, type LoanBalanceIssue } from './debt-basis';
 
 /** `DataQualityFlag.field` for a blank governor input; `rawValue` names the Property field. */
 export const GOVERNOR_INPUT_BLANK_FIELD = 'governorInputBlank';
@@ -25,6 +25,10 @@ export type GovernorInputField = (typeof GOVERNOR_INPUT_FIELDS)[number];
  *  free-text notes like 'Unlevered' blanked both portfolio governors), so the row is not flagged
  *  blank; this note asks for the debt figures to be filled or the lender cell cleared. */
 export const GOVERNOR_LENDER_NO_FIGURES_FIELD = 'governorLenderNoFigures';
+
+/** `DataQualityFlag.field` (warn) for a third-party Loan Balance cell holding a figure that cannot be a
+ *  real balance (./debt-basis loanBalanceIssue); `rawValue` is the typed figure. */
+export const LOAN_BALANCE_UNUSABLE_FIELD = 'governorLoanBalanceUnusable';
 
 /** Display text for a blank governor input on per-property surfaces — never "$0". */
 export const BLANK_IN_WORKBOOK = '— (blank in workbook)';
@@ -67,6 +71,8 @@ export interface IncompleteGovernorRow {
   id: string;
   name: string;
   fields: GovernorInputField[];
+  /** Set when the Loan Balance cell holds a figure that cannot be a real balance, not a blank. */
+  loanBalanceIssue?: LoanBalanceIssue;
 }
 
 const byId = (x: { id: string }, y: { id: string }): number => (x.id < y.id ? -1 : x.id > y.id ? 1 : 0);
@@ -94,15 +100,43 @@ export function dscrIncompleteRows<T extends Flagged & { readonly id: string; re
     .sort(byId);
 }
 
+export const LOAN_BALANCE_ISSUE_WORD: Record<LoanBalanceIssue, string> = { 'too-small': 'implausibly small', negative: 'negative' };
+
+/** The rows grouped by what is wrong with the Loan Balance cell, in fixed order, empty groups dropped. */
+export function loanBalanceGapKinds(rows: readonly IncompleteGovernorRow[]): { word: string; rows: IncompleteGovernorRow[] }[] {
+  return [
+    { word: 'blank', rows: rows.filter((r) => r.loanBalanceIssue === undefined) },
+    { word: LOAN_BALANCE_ISSUE_WORD['too-small'], rows: rows.filter((r) => r.loanBalanceIssue === 'too-small') },
+    { word: LOAN_BALANCE_ISSUE_WORD.negative, rows: rows.filter((r) => r.loanBalanceIssue === 'negative') },
+  ].filter((k) => k.rows.length > 0);
+}
+
+/** "blank Loan Balance on A; implausibly small Loan Balance on B": a typed figure is never called blank. */
+export function loanBalanceGapText(rows: readonly IncompleteGovernorRow[]): string {
+  const names = (xs: readonly IncompleteGovernorRow[]): string => xs.map((r) => r.name).join(', ');
+  return loanBalanceGapKinds(rows)
+    .map(({ word, rows: hit }) => `${word} ${GOVERNOR_INPUT_LABEL.loanBalance} on ${names(hit)}`)
+    .join('; ');
+}
+
 /**
- * Rows whose blank Loan Balance makes the aggregate LTV (third-party debt / Σ value) uncomputable. An
+ * Rows whose blank, implausibly small or negative Loan Balance makes the aggregate LTV (third-party
+ * debt / Σ value) uncomputable. An
  * affiliate-lender row is excluded: its note is excluded from the LTV basis whatever its balance
  * (./debt-basis, ratified 2026-09-24), so its blank cannot move the aggregate (refute wf_fe0c7b48-326).
  */
-export function ltvIncompleteRows<T extends Flagged & { readonly id: string; readonly name: string; readonly lender?: string | null }>(
-  properties: readonly T[],
-): IncompleteGovernorRow[] {
-  return incompleteGovernorRows(properties.filter((p) => !namesAffiliateLender(p.lender)), ['loanBalance']);
+export function ltvIncompleteRows<
+  T extends Flagged & {
+    readonly id: string; readonly name: string; readonly lender?: string | null;
+    readonly loanBalance: number; readonly debtService: number;
+  },
+>(properties: readonly T[]): IncompleteGovernorRow[] {
+  const thirdParty = properties.filter((p) => !namesAffiliateLender(p.lender));
+  const disputed = thirdParty.flatMap((p): IncompleteGovernorRow[] => {
+    const issue = hasBlankGovernorInput(p, 'loanBalance') ? null : loanBalanceIssue(p);
+    return issue === null ? [] : [{ id: p.id, name: p.name, fields: ['loanBalance'], loanBalanceIssue: issue }];
+  });
+  return [...incompleteGovernorRows(thirdParty, ['loanBalance']), ...disputed].sort(byId);
 }
 
 /** Rows whose blank inputs include any of `fields`, id-sorted (deterministic tile text). */

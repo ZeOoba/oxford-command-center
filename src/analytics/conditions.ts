@@ -426,7 +426,7 @@ export function evaluateConditions(s: PortfolioSnapshot, opts: EvaluateOpts = {}
     // debt is an Oxford-affiliate note (src/analytics/debt-basis.ts) has no third-party LTV, so
     // neither the 65% ceiling nor the 40% governor-deviation signal applies. Governor constants are
     // unchanged; ids unchanged.
-    const ltv = investmentLtv(p);
+    const ltv = investmentLtv(p, gov.ltvCeiling);
     if (ltv !== null && ltv > T.refiLtvCeilingPerProperty) {
       out.push({
         id: `ltv-${p.id}`, severity: 'warning', category: 'debt',

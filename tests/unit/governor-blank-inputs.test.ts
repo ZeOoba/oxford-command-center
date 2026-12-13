@@ -11,11 +11,13 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
+import { IMPLAUSIBLE_BALANCE_RULE_TEXT } from '../../src/contracts/loan-plausibility';
 import { parseWorkbook } from '../../server/workbook/parse';
 import { slug, RATIFIED_GOVERNORS, type PortfolioSnapshot, type Property } from '@contracts/index';
 import {
   GOVERNOR_INPUT_BLANK_FIELD,
   GOVERNOR_LENDER_NO_FIGURES_FIELD,
+  LOAN_BALANCE_UNUSABLE_FIELD,
   BLANK_IN_WORKBOOK,
   blankGovernorInputs,
   governorFieldValue,
@@ -45,6 +47,9 @@ const FREE_NA_LENDER = 'Fixture Free India';
 const LENDER_NOTE_ONLY = 'Fixture Note Juliet';
 const ZERO_LOAN_POS_DS = 'Fixture Levered Kilo';
 const ZERO_DS_POS_LOAN = 'Fixture Levered Lima';
+const NEGATIVE_LOAN = 'Fixture Levered Mike';
+const TINY_LOAN = 'Fixture Levered November';
+const NEGATIVE_AFFILIATE = 'Fixture Levered Oscar';
 
 type Cell = number | string | Date | null;
 // col: idx, name, type, sf, tenantCount, occ, acqDate, estValue100, oxfordOwnPct, oxfordValue,
@@ -80,6 +85,12 @@ async function parsed() {
   props.addRow(row(11, ZERO_LOAN_POS_DS, { noi: 200_000, ds: 150_000, lender: 'Fixture Bank', loan: 0, dscr: null, ltv: 0 }));
   // Typed $0 debt service beside a positive third-party loan, DSCR blank.
   props.addRow(row(12, ZERO_DS_POS_LOAN, { noi: 200_000, ds: 0, lender: 'Fixture Bank', loan: 500_000, dscr: null, ltv: 0.25 }));
+  // Sign-flipped balance.
+  props.addRow(row(13, NEGATIVE_LOAN, { noi: 200_000, ds: 100_000, lender: 'Fixture Bank', loan: -800_000, dscr: 2, ltv: -0.4 }));
+  // `6` meaning $6M.
+  props.addRow(row(14, TINY_LOAN, { noi: 200_000, ds: 100_000, lender: 'Fixture Bank', loan: 6, dscr: 2, ltv: 0.6 }));
+  // An affiliate note is outside the LTV basis, so its sign is not flagged.
+  props.addRow(row(15, NEGATIVE_AFFILIATE, { noi: 200_000, ds: 100_000, lender: 'Oxford Capital', loan: -12_500, dscr: 2, ltv: null }));
   // Typed $0 balance contradicted by the row's own 60% LTV cell.
   props.addRow(row(7, LEV_TYPED_ZERO_LOAN, { noi: 200_000, ds: 100_000, lender: 'Fixture Bank', loan: 0, dscr: 2, ltv: 0.6 }));
   wb.addWorksheet('Master Tenant Rent Roll');
@@ -202,6 +213,30 @@ describe('parseWorkbook — blank governor inputs on a levered row (audit HIGH #
     const free = snapshot.properties.find((p) => p.id === slug(FREE))!;
     expect(blankGovernorInputs(free).filter((f) => f !== 'noi')).toEqual([]);
     expect(free.encumbered).toBe(false);
+  });
+
+  it('flags a negative or implausibly small third-party Loan Balance cell, keeping the typed figure', async () => {
+    const { snapshot } = await parsed();
+    const listed = snapshot.dataQuality.filter((f) => f.field === LOAN_BALANCE_UNUSABLE_FIELD);
+    expect(listed.map((f) => [f.entity, f.rawValue, f.severity]).sort()).toEqual([
+      [slug(NEGATIVE_LOAN), '-800000', 'warn'], [slug(TINY_LOAN), '6', 'warn'],
+    ].sort());
+    expect(listed.find((f) => f.rawValue === '-800000')!.issue).toMatch(/^negative Loan Balance/);
+    const tiny = listed.find((f) => f.rawValue === '6')!.issue;
+    expect(tiny).toContain(`implausibly small Loan Balance (${IMPLAUSIBLE_BALANCE_RULE_TEXT}, taken as Debt Service / 12 ignoring its sign)`);
+    // A real loan near payoff trips the rule too, and no correction will clear it: the flag must not say one will.
+    expect(tiny).toMatch(/If the balance is right \(a loan near payoff\), it stays withheld until the loan is paid off and its debt figures are cleared$/);
+    const negative = listed.find((f) => f.rawValue!.startsWith('-'))!.issue;
+    expect(negative).toMatch(/^negative Loan Balance: .*until the cell is corrected$/);
+    const p = snapshot.properties.find((x) => x.id === slug(NEGATIVE_LOAN))!;
+    expect(p.loanBalance).toBe(-800_000);
+    expect(p.flags.map((f) => f.field)).toContain(LOAN_BALANCE_UNUSABLE_FIELD);
+    expect(blankGovernorInputs(p)).toEqual([]);
+  });
+
+  it('never calls a row with a negative loan balance free and clear', async () => {
+    const { snapshot } = await parsed();
+    expect(snapshot.properties.find((p) => p.id === slug(NEGATIVE_LOAN))!.encumbered).toBe(true);
   });
 
   it('keeps a levered row with a blank loan balance encumbered (unknown balance, not free and clear)', async () => {

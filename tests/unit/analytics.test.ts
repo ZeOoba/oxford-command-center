@@ -152,15 +152,15 @@ function snap(s: Partial<PortfolioSnapshot>): PortfolioSnapshot {
 describe('portfolioKpis', () => {
   const s = snap({
     properties: [
-      prop({ id: 'a', sf: 100, occPct: 1, noi: 100, oxfordValue: 1000, loanBalance: 400, equityInvested: 200, tenantCount: 2 }),
-      prop({ id: 'b', sf: 100, occPct: 0.5, noi: 50, oxfordValue: 1000, loanBalance: 0, equityInvested: 200, tenantCount: 1 }),
+      prop({ id: 'a', sf: 100, occPct: 1, noi: 100_000, oxfordValue: 1_000_000, loanBalance: 400_000, equityInvested: 200, tenantCount: 2 }),
+      prop({ id: 'b', sf: 100, occPct: 0.5, noi: 50_000, oxfordValue: 1_000_000, loanBalance: 0, equityInvested: 200, tenantCount: 1 }),
     ],
   });
   const k = portfolioKpis(s);
   it('sums SF, NOI, value and weights occupancy', () => {
     expect(k.totalSf.value).toBe(200);
-    expect(k.noi.value).toBe(150);
-    expect(k.value.value).toBe(2000);
+    expect(k.noi.value).toBe(150_000);
+    expect(k.value.value).toBe(2_000_000);
     expect(k.occupancy.value).toBeCloseTo(0.75, 6);
     expect(k.tenantCount.value).toBe(3);
   });
@@ -388,9 +388,9 @@ describe('applyScenario — value basis (H4 regression)', () => {
 // but left dscr/ltv stale — governor alerts evaluated the Base case under Downside/Upside,
 // giving a false "safe" signal).
 describe('applyScenario — DSCR/LTV recomputed from shocked values', () => {
-  // Property: NOI 100, debt service 80, value 1000, loan 400 → base DSCR 1.25, LTV 0.40
+  // Property: NOI 100K, debt service 80K, value $1M, loan 400K → base DSCR 1.25, LTV 0.40
   const leveraged = snap({
-    properties: [prop({ id: 'b', noi: 100, debtService: 80, oxfordValue: 1000, loanBalance: 400, dscr: 1.25, ltv: 0.40 })],
+    properties: [prop({ id: 'b', noi: 100_000, debtService: 80_000, oxfordValue: 1_000_000, loanBalance: 400_000, dscr: 1.25, ltv: 0.40 })],
   });
 
   it('Downside DSCR reflects shocked NOI (90) / debtService (80) = 1.125, not stale 1.25', () => {

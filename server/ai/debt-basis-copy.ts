@@ -8,6 +8,7 @@ import type { DataQualityFlag } from '../../src/contracts/index';
 import type { DebtSummary, PortfolioKpis } from '../../src/analytics/types';
 import { DEBT_BASIS_FIELD, isDebtBasisFlag } from '../../src/analytics/debt-basis';
 import { fmtPct, fmtUsdCompact } from '../../src/analytics/format';
+import { loanBalanceGapText } from '../../src/analytics/governor-inputs';
 
 export const TOTAL_DEBT_BASIS = 'Σ investment-property loan balances (Property NOI sheet); Oxford-affiliate notes excluded';
 export const EXTERNAL_DEBT_BASIS = 'Σ third-party borrower loans (loan schedule); Oxford-affiliate notes excluded';
@@ -22,7 +23,7 @@ export function externalDebtSentence(d: DebtSummary): string {
   return `External debt ${fmtUsdCompact(d.externalDebt)} at ${rate} weighted (loan schedule, third-party borrower loans).${aff}`;
 }
 
-/** Names of the rows whose blank Loan Balance makes aggregate LTV incomplete (structural, never parsed
+/** Names of the rows whose blank, implausibly small or negative Loan Balance makes aggregate LTV incomplete (structural, never parsed
  *  from prose — a name may itself contain a dash). Empty when complete. */
 export function ltvIncompleteNames(k: Pick<PortfolioKpis, 'ltvIncomplete'>): string[] {
   return (k.ltvIncomplete ?? []).map((r) => r.name);
@@ -61,9 +62,9 @@ export function portfolioDebtLine(k: PortfolioKpis): string {
   const aff = k.affiliateDebt.value
     ? ` · +${fmtUsdCompact(k.affiliateDebt.value)} affiliate notes excluded${blankAff.length > 0 ? ` (incomplete: balance blank on ${blankAff.join(', ')})` : ''}`
     : blankAff.length > 0 ? ` · affiliate notes excluded (balance blank on ${blankAff.join(', ')})` : '';
-  const gap = ltvIncompleteNames(k);
+  const gap = k.ltvIncomplete ?? [];
   return gap.length > 0
-    ? `• Debt at least ${fmtUsdCompact(k.totalDebt.value)} (property loan balances; LTV incomplete — blank Loan Balance on ${gap.join(', ')})${aff}.`
+    ? `• Debt at least ${fmtUsdCompact(k.totalDebt.value)} (property loan balances; LTV incomplete — ${loanBalanceGapText(gap)})${aff}.`
     : `• Debt ${fmtUsdCompact(k.totalDebt.value)} (property loan balances; LTV ${fmtPct(k.ltv.value)})${aff}.`;
 }
 
@@ -74,8 +75,8 @@ export function portfolioLtvSentence(k: PortfolioKpis): string {
     : blankAff.length > 0 ? `; affiliate notes excluded (balance blank on ${blankAff.join(', ')})` : '';
   // Audit 2026-11-12 HIGH #2: a blank Loan Balance makes the aggregate incomplete. Say so, and name
   // the debt as a lower bound, rather than printing a bare dash beside an understated total.
-  const gap = ltvIncompleteNames(k);
-  if (gap.length > 0) return `Portfolio LTV incomplete (blank Loan Balance on ${gap.join(', ')}); property loan balances of at least ${fmtUsdCompact(k.totalDebt.value)} ÷ investment value${aff}.`;
+  const gap = k.ltvIncomplete ?? [];
+  if (gap.length > 0) return `Portfolio LTV incomplete (${loanBalanceGapText(gap)}); property loan balances of at least ${fmtUsdCompact(k.totalDebt.value)} ÷ investment value${aff}.`;
   return `Portfolio LTV ${fmtPct(k.ltv.value)} (property loan balances ${fmtUsdCompact(k.totalDebt.value)} ÷ investment value${aff}).`;
 }
 

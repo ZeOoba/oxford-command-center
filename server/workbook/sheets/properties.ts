@@ -4,8 +4,9 @@
 // server/workbook/parse.ts (2026-11-24 split, no behaviour change); parse.ts re-exports its public names.
 import type ExcelJS from 'exceljs';
 import { slug, type Property, type DataQualityFlag } from '../../../src/contracts/index';
-import { GOVERNOR_INPUT_BLANK_FIELD, GOVERNOR_INPUT_LABEL, GOVERNOR_LENDER_NO_FIGURES_FIELD, type GovernorInputField } from '../../../src/analytics/governor-inputs';
-import { namesAffiliateLender } from '../../../src/analytics/debt-basis';
+import { GOVERNOR_INPUT_BLANK_FIELD, GOVERNOR_INPUT_LABEL, GOVERNOR_LENDER_NO_FIGURES_FIELD, LOAN_BALANCE_ISSUE_WORD, LOAN_BALANCE_UNUSABLE_FIELD, type GovernorInputField } from '../../../src/analytics/governor-inputs';
+import { loanBalanceIssue, namesAffiliateLender } from '../../../src/analytics/debt-basis';
+import { IMPLAUSIBLE_BALANCE_RULE_TEXT } from '../../../src/contracts/loan-plausibility';
 import { inferMarket, inferType, isoOrNull, num, row, str } from './cells';
 import { disambiguatePropertyIds } from './ids';
 type Worksheet = ExcelJS.Worksheet;
@@ -129,7 +130,8 @@ export function parseProperties(ws: Worksheet, flags: DataQualityFlag[]): Proper
       cashOnCash: cashOnCashOut,
       holdYrs: num(row(ws, r, 26)),
       // A levered row with a blank balance is encumbered by an UNKNOWN amount, not free and clear.
-      encumbered: loanBalance > 0 || blanks.includes('loanBalance'),
+      // A negative balance is a sign flip, not free and clear either.
+      encumbered: loanBalance !== 0 || blanks.includes('loanBalance'),
       flags: [],
     });
     if (blanks.length > 0) pendingBlanks.push({ prop: out[out.length - 1]!, blanks });
@@ -155,6 +157,24 @@ export function parseProperties(ws: Worksheet, flags: DataQualityFlag[]): Proper
       prop.flags.push(flag);
       flags.push(flag);
     }
+  }
+  // A typed balance that cannot be real (audit 2026-12-10 HIGH #6). The figure is kept as typed; the
+  // LTV surfaces apply the same rule and fail closed. Affiliate notes are outside the LTV basis.
+  for (const prop of properties) {
+    const issue = namesAffiliateLender(prop.lender) ? null : loanBalanceIssue(prop);
+    if (issue === null) continue;
+    const withheld = 'treated as unknown, so it is left out of Total Debt and the LTV governor cannot clear';
+    const flag: DataQualityFlag = {
+      entity: prop.id,
+      field: LOAN_BALANCE_UNUSABLE_FIELD,
+      issue: issue === 'negative'
+        ? `${LOAN_BALANCE_ISSUE_WORD[issue]} Loan Balance: ${withheld} until the cell is corrected`
+        : `${LOAN_BALANCE_ISSUE_WORD[issue]} Loan Balance (${IMPLAUSIBLE_BALANCE_RULE_TEXT}, taken as Debt Service / 12 ignoring its sign): ${withheld}. Confirm the Loan Balance and Debt Service cells. If the balance is right (a loan near payoff), it stays withheld until the loan is paid off and its debt figures are cleared`,
+      rawValue: String(prop.loanBalance),
+      severity: 'warn',
+    };
+    prop.flags.push(flag);
+    flags.push(flag);
   }
   for (const prop of pendingLenderNotes) {
     const flag: DataQualityFlag = {

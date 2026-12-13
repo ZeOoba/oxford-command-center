@@ -4,10 +4,12 @@
 // (DSCR vs the 1.25x floor, aggregate LTV vs the 40% ceiling, total cash vs the $1.5M firm floor).
 // Each tile is neutral until breached, and each bullet graph has a text alternative that states the
 // value, the governor and the basis. Fixture style mirrors tests/unit/overview-kpi-other-holdings.test.tsx.
+import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, cleanup } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import type { PortfolioSnapshot, Property } from '../../src/contracts/index';
+import type { PortfolioSnapshot, Property, ScenarioName } from '../../src/contracts/index';
+import { UiContext, useUi } from '../../src/brain/ui-context';
 import { SNAPSHOT_KEY } from '../../src/data/queries';
 import { OVERVIEW_WIDGETS } from '../../src/modules/overview/widgets';
 
@@ -45,7 +47,7 @@ function snapshot(properties: Property[], oxfordCash: number | null, totalCash: 
   } as unknown as PortfolioSnapshot;
 }
 
-function renderStrip(s: PortfolioSnapshot, widgetId = 'kpis') {
+function renderStrip(s: PortfolioSnapshot, widgetId = 'kpis', scenario: ScenarioName = 'Base') {
   const def = OVERVIEW_WIDGETS.find((w) => w.id === widgetId);
   if (!def) throw new Error(`widget not registered: ${widgetId}`);
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity, gcTime: Infinity } } });
@@ -53,9 +55,14 @@ function renderStrip(s: PortfolioSnapshot, widgetId = 'kpis') {
   const Component = def.Component;
   return render(
     <QueryClientProvider client={qc}>
-      <Component />
+      <UiScenario scenario={scenario}><Component /></UiScenario>
     </QueryClientProvider>,
   );
+}
+
+function UiScenario({ scenario, children }: { scenario: ScenarioName; children: ReactNode }) {
+  const ui = useUi();
+  return <UiContext.Provider value={{ ...ui, scenario }}>{children}</UiContext.Provider>;
 }
 
 const tile = (name: string) => screen.getByRole('group', { name });
@@ -150,6 +157,64 @@ describe('Overview KpiStripWidget — governor bullet tiles', () => {
     const noValue = { ...levered, id: 'p3', index: 3, name: 'Charlie Flex', oxfordValue: 0, loanBalance: 0, ltv: null, flags: [blank] } as Property;
     renderStrip(snapshot([heavy, noValue], 2_000_000));
     expect(tile('LTV vs governor').getAttribute('data-state')).toBe('unknown');
+  });
+
+  it('shows LTV unknown, never ok, on a `6` that means $6M, and names the cell (audit 2026-12-10 HIGH #6)', () => {
+    renderStrip(snapshot([levered, { ...thin, dscr: 2, noi: 200_000, loanBalance: 6 } as Property], 2_400_000));
+    const t = tile('LTV vs governor');
+    expect(t.getAttribute('data-state')).toBe('unknown');
+    expect(t.textContent).toMatch(/incomplete · implausibly small Loan Balance on 1 levered row/);
+    expect(screen.getByRole('img', { name: /LTV incomplete — implausibly small Loan Balance on Bravo Flex.*until the workbook cells are filled or corrected/ })).toBeTruthy();
+  });
+
+  describe('certain-breach claim beside an implausible balance (refute 2026-12-12)', () => {
+    const big = (loanBalance: number) => ({ ...levered, oxfordValue: 10_000_000, loanBalance, ltv: loanBalance / 10_000_000 }) as Property;
+    const odd = (loanBalance: number, oxfordValue: number) => ({ ...thin, dscr: 2, noi: 200_000, loanBalance, oxfordValue, ltv: null }) as Property;
+    const state = () => tile('LTV vs governor').getAttribute('data-state');
+
+    it('makes no claim when the row is keyed entirely in millions: Σ value is understated too (true LTV 27.5%)', () => {
+      renderStrip(snapshot([big(4_500_000), odd(1, 10)], 2_400_000));
+      expect(state()).toBe('unknown');
+    });
+
+    it.each([
+      ['a stale cell: real $40K loan on $5M reading 60% (true LTV 27.6%)', 4_100_000, 40_000, 5_000_000, 0.6],
+      ['percent text parsed as 35 (true LTV 39.0%)', 4_100_000, 6, 5_000_000, 35],
+      ['a credible 60% beside trusted debt that does not breach alone', 6_000_000, 6, 10_000_000, 0.6],
+    ])('never turns the LTV cell of a disputed row into a portfolio breach: %s (refute 2026-12-13)', (_label, trusted, loan, value, ltv) => {
+      renderStrip(snapshot([big(trusted), { ...odd(loan, value), ltv }], 2_400_000));
+      expect(state()).toBe('unknown');
+      expect(tile('LTV vs governor').textContent).not.toMatch(/≥/);
+    });
+
+    it('tests the value floor on the workbook value, so Upside cannot lift a mis-keyed row over it', () => {
+      renderStrip(snapshot([big(6_000_000), odd(45, 45_000)], 2_400_000), 'kpis', 'Upside');
+      expect(state()).toBe('unknown');
+    });
+
+    it('does not count the disputed balance as known debt (39.7% without it)', () => {
+      renderStrip(snapshot([big(3_990_000), odd(49_000, 50_000)], 2_400_000));
+      expect(state()).toBe('unknown');
+    });
+
+    it('shows a sign-flipped full-size loan as unknown, never ok', () => {
+      renderStrip(snapshot([big(3_500_000), odd(-6_000_000, 10_000_000)], 2_400_000));
+      expect(state()).toBe('unknown');
+      expect(tile('LTV vs governor').textContent).toMatch(/incomplete · negative Loan Balance on 1 levered row/);
+    });
+
+    it('a sign-flipped loan does not hide a breach the trusted loans prove on their own', () => {
+      renderStrip(snapshot([big(9_000_000), odd(-6_000_000, 10_000_000)], 2_400_000));
+      expect(state()).toBe('breach');
+      expect(tile('LTV vs governor').textContent).toMatch(/≥45\.0%/);
+    });
+
+    it('still shows a breach the trusted loans prove on their own', () => {
+      renderStrip(snapshot([big(6_000_000), odd(6, 2_000_000)], 2_400_000));
+      expect(state()).toBe('breach');
+      expect(screen.getByRole('img', { name: /implausibly small Loan Balance on .*; the known debt alone breaches/ })).toBeTruthy();
+      expect(tile('LTV vs governor').textContent).toMatch(/≥50\.0%/);
+    });
   });
 
   it('keeps DSCR "watch" when the aggregate is incomplete but a known property is below the floor (refute wf_fe0c7b48-326)', () => {

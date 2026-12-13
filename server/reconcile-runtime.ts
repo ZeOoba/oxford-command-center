@@ -1,6 +1,6 @@
 import type { PortfolioSnapshot, DataQualityFlag } from '../src/contracts/index';
 import { isInvestmentProperty } from '../src/analytics/property-basis';
-import { hasBlankGovernorInput } from '../src/analytics/governor-inputs';
+import { hasBlankGovernorInput, loanBalanceGapText, ltvIncompleteRows } from '../src/analytics/governor-inputs';
 import { findDuplicateDealRows, keyDigest } from './sources/deal-name';
 import { DEBT_BASIS_FIELD, investmentLoanBalance, isAffiliateBorrowerLoan, isAffiliateNoteProperty } from '../src/analytics/debt-basis';
 import { buildLoanPropertyMap } from './warehouse/property-crosswalk';
@@ -305,12 +305,15 @@ export function checkDebtBasis(s: Pick<PortfolioSnapshot, 'properties' | 'loans'
   const propTotalText = blankThirdParty.length > 0
     ? `${usd(sumPropCents / 100)} (incomplete: blank Loan Balance on ${blankNames(blankThirdParty)})`
     : usd(sumPropCents / 100);
+  // A typed but disputed balance is in this raw sheet sum, yet Overview Total Debt leaves it out: say so.
+  const disputed = ltvIncompleteRows(investment.map((p) => ({ ...p, debtService: p.debtService ?? 0, loanBalance: p.loanBalance ?? 0 }))).filter((r) => r.loanBalanceIssue !== undefined);
+  const disputedText = disputed.length > 0 ? ` (including rows Overview leaves out: ${loanBalanceGapText(disputed)})` : '';
   if (Math.abs(residual) > tol) {
     flags.push({
       entity: 'debt',
       field: DEBT_BASIS_FIELD,
       issue:
-        `Overview Total Debt (Σ investment-row loan balances, Property NOI sheet) ${propTotalText} vs ` +
+        `Overview Total Debt (Σ investment-row loan balances, Property NOI sheet) ${propTotalText}${disputedText} vs ` +
         `Σ attributed third-party loans (loan schedule) ${usd(sumSchedCents / 100)} — ` +
         `residual gap across rows within tolerance ${usd(Math.abs(residual) / 100)} ` +
         `(each under the ${usd(DEBT_BASIS_TOLERANCE)} per-row tolerance; flagged rows excluded)`,
