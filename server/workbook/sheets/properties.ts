@@ -4,7 +4,7 @@
 // server/workbook/parse.ts (2026-11-24 split, no behaviour change); parse.ts re-exports its public names.
 import type ExcelJS from 'exceljs';
 import { slug, type Property, type DataQualityFlag } from '../../../src/contracts/index';
-import { GOVERNOR_INPUT_BLANK_FIELD, GOVERNOR_INPUT_LABEL, GOVERNOR_LENDER_NO_FIGURES_FIELD, LOAN_BALANCE_ISSUE_WORD, LOAN_BALANCE_UNUSABLE_FIELD, type GovernorInputField } from '../../../src/analytics/governor-inputs';
+import { DEBT_SERVICE_SIGN_FIELD, DSCR_DISAGREEMENT, GOVERNOR_INPUT_BLANK_FIELD, GOVERNOR_INPUT_LABEL, GOVERNOR_LENDER_NO_FIGURES_FIELD, LOAN_BALANCE_ISSUE_WORD, LOAN_BALANCE_UNUSABLE_FIELD, type GovernorInputField } from '../../../src/analytics/governor-inputs';
 import { loanBalanceIssue, namesAffiliateLender } from '../../../src/analytics/debt-basis';
 import { IMPLAUSIBLE_BALANCE_RULE_TEXT } from '../../../src/contracts/loan-plausibility';
 import { inferMarket, inferType, isoOrNull, num, row, str } from './cells';
@@ -30,6 +30,7 @@ export function parseProperties(ws: Worksheet, flags: DataQualityFlag[]): Proper
   let workbookValueTotal: number | null = null;
   let foundPortfolioTotalRow = false;
   const pendingBlanks: { prop: Property; blanks: GovernorInputField[] }[] = [];
+  const pendingSignFlips: { prop: Property; typed: number; sheetDscr: number | null; dscrFromNoi: number | null }[] = [];
   const pendingLenderNotes: Property[] = [];
   for (let r = 1; r <= ws.rowCount; r++) {
     const idx = num(row(ws, r, 1));
@@ -51,7 +52,10 @@ export function parseProperties(ws: Worksheet, flags: DataQualityFlag[]): Proper
     // non-governor surface keeps its number, but on a LEVERED row the blank is recorded and flagged
     // after id disambiguation, and the governor surfaces fail closed on it (src/analytics/governor-inputs).
     const noiCell = num(row(ws, r, 13));
-    const debtServiceCell = num(row(ws, r, 15));
+    // A negative payment is a sign error (the sheet types Debt Service positive). Read as typed it drops
+    // the row out of portfolio DSCR, so a breach could read as a pass; its magnitude is used and flagged.
+    const debtServiceTyped = num(row(ws, r, 15));
+    const debtServiceCell = debtServiceTyped === null ? null : Math.abs(debtServiceTyped);
     const loanCell = num(row(ws, r, 20));
     const lender = str(row(ws, r, 19));
     const dscrCell = num(row(ws, r, 18));
@@ -84,6 +88,13 @@ export function parseProperties(ws: Worksheet, flags: DataQualityFlag[]): Proper
     // blank NOI fired a critical 0.00x DSCR alert on Base (refute wf_fe0c7b48-326). A non-zero cell
     // is kept: it is evidence (a typed figure), and the per-property alerts read it.
     const dscrOut = dscrCell === 0 && (blanks.includes('noi') || blanks.includes('debtService')) ? null : dscrCell;
+    // Sign-flipped Debt Service: work DSCR out from NOI. A sheet formula divided by the negative cell,
+    // so its figure is compared by size (-0.80x is 0.80x), and one that reads lower stands: which is
+    // wrong is unknown, and a breach must not be lost. With NOI blank nothing can be recomputed and the
+    // sheet cell is kept as it is.
+    const dsFlipped = debtServiceTyped !== null && debtServiceTyped < 0;
+    const dscrFromNoi = dsFlipped && noiCell !== null && debtServiceCell ? noiCell / debtServiceCell : null;
+    const dscr = dscrFromNoi === null ? dscrOut : dscrOut ? Math.min(Math.abs(dscrOut), dscrFromNoi) : dscrFromNoi;
     const ltvOut = ltvCell === 0 && blanks.includes('loanBalance') ? null : ltvCell;
     // Same rule for the NOI-derived ratios: a 0 cap rate / cash-on-cash over a blank NOI is formula
     // output, not a measurement (refute wf_2f05948b-aae: surfaces showed "NOI blank" beside "Cap 0.0%").
@@ -120,7 +131,7 @@ export function parseProperties(ws: Worksheet, flags: DataQualityFlag[]): Proper
       debtService: debtServiceCell ?? 0,
       netCashFlow: num(row(ws, r, 16)) ?? 0,
       capRate: capRateOut,
-      dscr: dscrOut,
+      dscr,
       lender,
       loanBalance,
       ltv: ltvOut,
@@ -135,6 +146,7 @@ export function parseProperties(ws: Worksheet, flags: DataQualityFlag[]): Proper
       flags: [],
     });
     if (blanks.length > 0) pendingBlanks.push({ prop: out[out.length - 1]!, blanks });
+    if (dsFlipped) pendingSignFlips.push({ prop: out[out.length - 1]!, typed: debtServiceTyped, sheetDscr: dscrCell, dscrFromNoi });
     if (lenderWithoutFigures) pendingLenderNotes.push(out[out.length - 1]!);
   }
   // Guarantee distinct property ids before leases/counterparties resolve against them.
@@ -157,6 +169,29 @@ export function parseProperties(ws: Worksheet, flags: DataQualityFlag[]): Proper
       prop.flags.push(flag);
       flags.push(flag);
     }
+  }
+  for (const { prop, typed, sheetDscr, dscrFromNoi } of pendingSignFlips) {
+    const used =
+      dscrFromNoi === null
+        ? prop.dscr === null
+          ? 'DSCR is unknown while NOI is blank.'
+          : 'NOI is blank, so DSCR cannot be checked and the sheet figure is shown as it stands.'
+        : !sheetDscr
+          ? 'DSCR is worked out from NOI.'
+          : dscrFromNoi < 0 && Math.abs(sheetDscr - dscrFromNoi) < DSCR_DISAGREEMENT
+          ? `DSCR matches NOI / Debt Service (${dscrFromNoi.toFixed(3)}x).`
+          : Math.abs(Math.abs(sheetDscr) - dscrFromNoi) >= DSCR_DISAGREEMENT
+            ? `The sheet DSCR (${sheetDscr.toFixed(3)}x) and NOI / Debt Service (${dscrFromNoi.toFixed(3)}x) disagree, so the lower is used (ignoring the sheet sign).`
+            : 'DSCR is the lower of the sheet figure (ignoring its sign) and NOI / Debt Service.';
+    const flag: DataQualityFlag = {
+      entity: prop.id,
+      field: DEBT_SERVICE_SIGN_FIELD,
+      issue: `negative Debt Service: read as its positive amount. ${used} Net Cash Flow and Cash-on-Cash still come from the sheet and may be overstated. Correct the sign in the workbook`,
+      rawValue: String(typed),
+      severity: 'warn',
+    };
+    prop.flags.push(flag);
+    flags.push(flag);
   }
   // A typed balance that cannot be real (audit 2026-12-10 HIGH #6). The figure is kept as typed; the
   // LTV surfaces apply the same rule and fail closed. Affiliate notes are outside the LTV basis.

@@ -13,7 +13,7 @@ import { evaluateConditions } from './conditions';
 import { isInvestmentProperty } from './property-basis';
 import { contractAnnualRent } from './lease-rent';
 import { investmentLoanBalance, investmentLtv, isAffiliateNoteProperty, isAffiliateBorrowerLoan, loanBalanceIssue, namesAffiliateLender } from './debt-basis';
-import { hasBlankGovernorInput, incompleteGovernorRows, loanBalanceGapText, ltvIncompleteRows } from './governor-inputs';
+import { hasBlankGovernorInput, incompleteGovernorRows, keepsLowerSheetDscr, loanBalanceGapText, ltvIncompleteRows } from './governor-inputs';
 import type {
   AnalyticsBundle,
   CriticalDate,
@@ -72,6 +72,8 @@ export function applyScenario(s: PortfolioSnapshot, scenario: ScenarioName): Por
     // ratio cell derived from a blank, so a fabricated 0x never reaches here (audit 2026-11-12 HIGH #2).
     const dscr = hasBlankGovernorInput(p, 'noi') || hasBlankGovernorInput(p, 'debtService')
       ? p.dscr
+      // The lower sheet DSCR of a sign-flipped Debt Service row: stress it, but never raise it.
+      : keepsLowerSheetDscr(p) ? p.dscr! * Math.min(1, f.revenueFactor)
       : p.debtService > 0 ? noi / p.debtService : p.dscr;
     // An implausibly small balance (`6` meaning $6M, audit 2026-12-10 HIGH #6) would recompute to ~0%
     // and drop the alert Base fires; a negative one is no more usable. Take the higher of the
