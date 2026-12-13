@@ -323,7 +323,7 @@ export function buildRefiWindows(
  * Aggregate LTV vs the ratified aggregate governor (governors.ltvCeiling), on a deliberately
  * CONSERVATIVE basis:
  *
- *   covered loan  = the ONLY active loan on its property, with known ltv > 0, a NON-NEGATIVE
+ *   covered loan  = the ONLY active loan on its property, with known ltv > 0, a POSITIVE
  *                   current_balance, and an ltv that does NOT exactly collide with the loan's
  *                   own rate (multi-loan properties are excluded — the workbook's per-loan LTV
  *                   semantics for stacked loans are unconfirmed, and blending a single loan's
@@ -342,7 +342,10 @@ export function buildRefiWindows(
  * every covered loan has a zero balance ⇒ no verdict; since audit 2026-12-10 HIGH #6 a covered
  * loan needs a balance > 0, so that last state is unreachable and kept only defensively). Never a
  * fabricated figure (Hard
- * Invariant 7). 2026-07-24 integrity sweep: H1 (balance-sign guard), H2a/H2b (empty-cohort
+ * Invariant 7). One incomplete case still reads false: when the covered loans alone are above the
+ * ceiling (or, with nothing covered, a tiny positive balance is) and every UNCOVERED third-party
+ * loan is alone on its property, non-negative, and has its own usable LTV at or above the ceiling, no set of positive balances can bring the aggregate back under
+ * it, so a $0-held or implausibly small balance does not silence that alarm. 2026-07-24 integrity sweep: H1 (balance-sign guard), H2a/H2b (empty-cohort
  * handling), M2 (float epsilon) all hardened this function against false clearances; see each
  * fix's own inline comment below for the concrete attack it closes.
  *
@@ -417,6 +420,15 @@ export function computePortfolioAggregateLtv(
   let coveredImpliedValue = 0;
   let coveredLoanCount = 0;
   let totalBalance = 0;
+  // Audit 2026-12-10 HIGH #6, round 3: the `> 0` rule below also turned a standing above-ceiling
+  // verdict into null ($4.0M @ 0.55 plus a blank-celled loan @ 0.50: false -> null). The aggregate
+  // is a weighted harmonic mean of the loans' own LTVs: when the covered blend is above the ceiling
+  // and so is every uncovered loan, the total is too, whatever the missing balances are. `>= 0`
+  // keeps H1: a negative (sign-error) row still withholds the verdict.
+  // A gap loan exactly AT the ceiling cannot pull a blend that is above it back under, so the test
+  // below is `<`, not `<=`.
+  let noGapCanUndoBreach = !affiliateRowCollided;
+  let gapLoanBreaches = false;
   for (const l of loans) {
     // coveredBalancePct guard (2026-07-24, refute-review on the H1 fix below): sum over
     // max(balance, 0), not the raw signed value. A negative balance is EXCLUDED from
@@ -455,11 +467,11 @@ export function computePortfolioAggregateLtv(
     // (incomplete), and the parser flags the cell. A $0 row with no LTV was already uncovered.
     //
     // HIGH #6 residual: `> 0` is not enough either. A tiny POSITIVE balance beside a real LTV (`6`
-    // meaning $6M, `0.01`, a balance keyed in thousands, or one below its own monthly payment) has
+    // meaning $6M, `0.01`, a balance keyed in thousands, or one below 24x its own monthly payment) has
     // a near-zero implied value, so covered it adds almost nothing to either sum and the aggregate
     // is the other loans' figure: $4.0M @ 0.35 plus a `6`-celled $6.0M @ 0.55 (truly 44.8%)
     // reported ~35% and cleared. isImplausibleLoanBalance (shared with parseLoans and
-    // debt-scoring) makes such a row uncovered, so the verdict is null (incomplete).
+    // debt-scoring) makes such a row uncovered, so the verdict can no longer be a clearance.
     const usableBalance =
       l.current_balance > 0 && !isImplausibleLoanBalance(l.current_balance, l.monthly_pmt);
     // Round 7: exclude an ltv that exactly collides with this loan's own rate — see the
@@ -471,6 +483,17 @@ export function computePortfolioAggregateLtv(
       coveredBalance += l.current_balance;
       coveredImpliedValue += l.current_balance / l.ltv;
       coveredLoanCount++;
+    } else if (
+      !soleLoan ||
+      rateCollision ||
+      l.ltv === null ||
+      l.ltv < g.ltvCeiling ||
+      l.current_balance < 0
+    ) {
+      noGapCanUndoBreach = false;
+    } else if (l.current_balance > 0 && l.ltv > g.ltvCeiling + GOVERNOR_LTV_EPSILON) {
+      // Implausibly small, so its size is unknown, but it is real outstanding debt above the ceiling.
+      gapLoanBreaches = true;
     }
   }
 
@@ -504,8 +527,18 @@ export function computePortfolioAggregateLtv(
   // M2: the ceiling comparison carries GOVERNOR_LTV_EPSILON so the RATIFIED INCLUSIVE ceiling
   // survives floating-point roundtrip and summation-order noise. See the constant's note.
   // The verdict the current rows produce ON THEIR OWN, before the staleness marker is applied.
+  // aggregateLtv is null when nothing is covered. A book of only $0-held balances then keeps "no
+  // verdict" (they may be paid off); one with a tiny positive balance above the ceiling is a breach,
+  // and so is such a loan beside a covered blend sitting exactly AT the ceiling.
+  const aboveCeilingDespiteGaps =
+    !complete &&
+    noGapCanUndoBreach &&
+    ((aggregateLtv !== null && aggregateLtv > g.ltvCeiling + GOVERNOR_LTV_EPSILON) ||
+      (gapLoanBreaches && (aggregateLtv === null || aggregateLtv >= g.ltvCeiling - GOVERNOR_LTV_EPSILON)));
   const trustedRowsVerdict = !complete
-    ? null
+    ? aboveCeilingDespiteGaps
+      ? false
+      : null
     : emptyCohort
       ? null
       : aggregateLtv !== null
@@ -562,8 +595,10 @@ export function computePortfolioAggregateLtv(
         : `STALE — the last debt-snapshot write was REFUSED (${refusal!.refusedAt} UTC), so the active book may be frozen at an outdated state and no aggregate-LTV verdict is issued. Resolve it (verify the workbook parse, or confirm the loss via allowEmptySupersede) and re-run the snapshot. Marker: ${refusal!.reason}`
     : emptyCohort
     ? 'No active debt positions in the warehouse. This is NOT a clearance: an empty cohort is indistinguishable from a wiped or never-loaded snapshot, so no aggregate-LTV verdict is issued. Confirm the debt snapshot loaded before reading this as an unlevered portfolio.'
+    : aboveCeilingDespiteGaps
+      ? `Partial coverage (${coveredLoanCount}/${totalLoanCount} active loans; the rest carry an unreadable, $0 or implausibly small balance), but at least one loan is above the aggregate ceiling, what can be measured is not below it, and no remaining loan's own LTV is either, so no missing balance can bring this conservative basis under it. NOT proof of a true breach (unlevered-property value is excluded). Fix the balance cells and re-run the snapshot.`
     : !complete
-      ? `Partial coverage (${coveredLoanCount}/${totalLoanCount} active loans; multi-loan properties, zero- or negative-balance loans, unknown-LTV/unattributed loans, and loans whose ltv exactly collides with their own rate (a likely column-drift, see round 7) excluded) — no aggregate verdict. See DESIGN.md [GG: confirm] on per-loan LTV semantics.`
+      ? `Partial coverage (${coveredLoanCount}/${totalLoanCount} active loans; multi-loan properties, zero-, negative- or implausibly-small-balance loans, unknown-LTV/unattributed loans, and loans whose ltv exactly collides with their own rate (a likely column-drift, see round 7) excluded) — no aggregate verdict. See DESIGN.md [GG: confirm] on per-loan LTV semantics.`
       : clearedConservatively === true
         ? 'Complete coverage on an LTV-overstating basis (unlevered-property value excluded from the denominator) — true portfolio aggregate LTV is at or below this figure.'
         : clearedConservatively === false

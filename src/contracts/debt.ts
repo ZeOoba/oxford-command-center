@@ -204,9 +204,8 @@ export type RefiWindowEntry = z.infer<typeof RefiWindowEntry>;
 
 /** Conservative portfolio-aggregate LTV vs the ratified aggregate governor.
  *  Basis: implied collateral value (balance ÷ per-loan LTV) for single-active-loan
- *  properties with a NON-NEGATIVE balance (a zero balance, e.g. an undrawn revolver,
- *  contributes nothing to either sum and cannot deflate the aggregate — only a strictly
- *  negative balance is excluded); unlevered-property value is NOT in the denominator, so
+ *  properties with a plausible POSITIVE balance (a zero, negative or implausibly small balance
+ *  leaves the loan uncovered; see loan-plausibility.ts); unlevered-property value is NOT in the denominator, so
  *  the basis OVERSTATES true aggregate LTV. Therefore complete coverage AND ≤ ceiling is a
  *  TRUE clearance; anything else is false/null — never a fabricated verdict. */
 export const PortfolioAggregateLtv = z.object({

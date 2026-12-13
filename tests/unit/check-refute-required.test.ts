@@ -377,6 +377,7 @@ describe('check-refute-required — financial-source classification', () => {
   // file, which drives BOTH the contract and the governor's fail-closed check — one edit there must demand a refute.
   it('flags the DSCR-governor input bounds shared by the contract and the governor (2026-11-17)', () => {
     expect(isFinancialSourcePath('src/contracts/acquisition-bounds.ts')).toBe(true);
+    expect(isFinancialSourcePath('src/contracts/loan-plausibility.ts')).toBe(true);
     expect(isFinancialSourcePath('SRC\\contracts\\Acquisition-Bounds.ts')).toBe(true);
   });
   it('is case- and separator-insensitive for the 2026-11-08 additions, like every other entry', () => {

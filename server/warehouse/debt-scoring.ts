@@ -16,6 +16,7 @@ import type { PeriodMetrics } from '../../src/contracts/warehouse';
 import { loadGovernors } from './governors';
 import type { DebtScore, DebtSignal, DebtScoreBand, DebtBookTrust } from '../../src/contracts/debt';
 import { readDebtBookTrust } from './debt-trust';
+import { readUnreadableBalanceIds } from './debt-snapshot';
 import { clamp } from './clamp';
 import { referenceDate } from '../config';
 import { MONTH_MS } from './time-constants';
@@ -23,7 +24,7 @@ import { MONTH_MS } from './time-constants';
 // safe: both cross-bindings are consumed only inside function bodies, never at module init.
 import { RATE_LTV_COLLISION_EPSILON } from './debt-maturity';
 import { isAffiliateDebtPosition } from '../../src/analytics/debt-basis';
-import { isImplausibleLoanBalance } from '../../src/contracts/loan-plausibility';
+import { IMPLAUSIBLE_BALANCE_RULE_TEXT, isImplausibleLoanBalance } from '../../src/contracts/loan-plausibility';
 
 const DEBT_CONFIG = {
   fredSpreadBps: 200,          // D3: spread over 5-Year Treasury
@@ -259,8 +260,9 @@ export function scoreDebtPositionsWithTrust(
   // REPORTING trust is not the same guarantee as one gate for WITHHOLDING it — readDebtBookTrust
   // is now the single source for BOTH, closing the gap at its root rather than patching each
   // consumer's display logic separately.
-  const { bookTrust, activePropertyIds, loansByProperty, nameByProperty } = db.transaction(() => {
+  const { bookTrust, activePropertyIds, loansByProperty, nameByProperty, unreadableBalanceIds } = db.transaction(() => {
     const trust = readDebtBookTrust(db);
+    const unreadable = readUnreadableBalanceIds(db);
     const ids = (selectActiveProperties.all() as Array<{ property_id: string }>).map(
       (r) => r.property_id,
     );
@@ -271,7 +273,13 @@ export function scoreDebtPositionsWithTrust(
       const nameRow = getPropertyName.get(id) as { name: string } | undefined;
       nameBy.set(id, nameRow?.name ?? id);
     }
-    return { bookTrust: trust, activePropertyIds: ids, loansByProperty: loansBy, nameByProperty: nameBy };
+    return {
+      bookTrust: trust,
+      activePropertyIds: ids,
+      loansByProperty: loansBy,
+      nameByProperty: nameBy,
+      unreadableBalanceIds: unreadable,
+    };
   })();
 
   const scores: DebtScore[] = [];
@@ -311,13 +319,16 @@ export function scoreDebtPositionsWithTrust(
       let hasUnknownLoan = false;
       for (const loan of loans) {
         if (loan.monthly_pmt !== null) {
-          sum += loan.monthly_pmt * 12;
+          // MAGNITUDE (2026-12-12), as conditions.ts does and as balances are stored: summed with its
+          // sign, a payment keyed `-30,000` was a credit against the sibling loan's service, and a
+          // property at 0.64x scored 8.33x, cash-out.
+          sum += Math.abs(loan.monthly_pmt) * 12;
         } else if (loan.annual_interest !== null && loan.annual_principal !== null) {
           // R1: BOTH fields must be known before treating the pair as a real total — a single
           // known field (e.g. principal) standing in for the other via `?? 0` previously let a
           // genuinely unrecorded interest amount silently vanish, understating debt service and
           // therefore inflating DSCR past the governor floor on data that was actually incomplete.
-          sum += loan.annual_interest + loan.annual_principal;
+          sum += Math.abs(loan.annual_interest) + Math.abs(loan.annual_principal);
         } else {
           hasUnknownLoan = true;
         }
@@ -393,38 +404,51 @@ export function scoreDebtPositionsWithTrust(
     // loses the largest-balance pick below, so the property LTV would come from a smaller loan:
     // $1.0M @ 0.30 plus a blank-celled loan @ 0.55 scored 0.30, trusted, cash-out. Same
     // one-directional rule as the rate collision: null the LTV (hold) unless it already breaches.
-    // Round 2: a $0 balance beside a positive monthly payment is the same blank cell (the parser's
+    // Round 2: a $0 balance beside a non-zero monthly payment is the same blank cell (the parser's
     // own contradiction rule), whatever its LTV cell holds -- $1.0M @ 0.30 plus a $0 / no-LTV /
     // $30K-a-month loan still scored 0.30 cash-out.
+    // Round 3: a blank balance beside a typed $0 payment and a blank LTV contradicts nothing, so it
+    // read as paid off; the parser's own unreadable mark (readUnreadableBalanceIds) settles it.
     let hasUnknownBalance = false;
     // HIGH #6 residual: set alongside hasUnknownBalance when the unknown balance is a tiny positive
     // one, so the hold reason can name the right cell problem.
     let hasImplausibleBalance = false;
+    // Round 3: the highest LTV among third-party loans whose BALANCE is unknown but whose own LTV is
+    // readable and not rate-colliding. Nulling a property whose blank-celled loan itself measures
+    // above the ceiling silenced a real breach ($1.0M @ 0.30 plus "4,000,000 TBD" @ 0.55 went from
+    // governor-block to hold). An unknown balance withholds a clearance, never an alarm.
+    let unknownBalanceLtv: number | null = null;
+    let ltvFromUnknownBalance = false;
     // Round 2: the largest-balance pick skips a null-LTV loan, so a $6.0M loan with a blank LTV beside
     // a $1.0M loan @ 0.30 scored 0.30. When an unpicked null-LTV third-party loan is at least as large
     // as the picked one, the property's LTV is unknown -- same one-directional rule.
-    let maxNullLtvBalance = -Infinity;
+    // SUMMED, not the largest one: two $0.9M blank-LTV loans outweigh a $1.0M loan @ 0.30 together.
+    // An LTV typed as 0 (or negative) is as unknown as a blank, matching the aggregate's `ltv > 0`: a
+    // $6.0M loan with LTV 0 used to win the pick and score the property 0%, cash-out.
+    let unknownLtvBalance = 0;
     {
       let maxBalance = -Infinity;
+      let pickedBalanceUnknown = false;
       for (const loan of loans) {
-        if (
-          !isAffiliateDebtPosition(loan) &&
-          loan.current_balance <= 0 &&
-          ((loan.ltv !== null && loan.ltv > 0) || (loan.monthly_pmt !== null && loan.monthly_pmt > 0))
-        ) {
-          hasUnknownBalance = true;
-        }
         // HIGH #6 residual: a tiny POSITIVE balance (`6` meaning $6M, `0.01`, keyed in thousands,
-        // or below its own monthly payment) loses the largest-balance pick the same way a $0 does
-        // -- $1.0M @ 0.30 plus a `6`-celled loan @ 0.55 scored 0.30 cash-out -- and as a sole loan
-        // its own LTV cannot be trusted beside a balance that is not a real one. Same rule as
-        // parseLoans and the aggregate (isImplausibleLoanBalance); same one-directional hold.
-        if (!isAffiliateDebtPosition(loan) && isImplausibleLoanBalance(loan.current_balance, loan.monthly_pmt)) {
-          hasUnknownBalance = true;
-          hasImplausibleBalance = true;
-        }
-        if (!isAffiliateDebtPosition(loan) && loan.ltv === null && loan.current_balance > maxNullLtvBalance) {
-          maxNullLtvBalance = loan.current_balance;
+        // or below 24x its own monthly payment) is as unknown as a blank: it loses the largest-balance
+        // pick the same way -- $1.0M @ 0.30 plus a `6`-celled loan @ 0.55 scored 0.30 cash-out -- and
+        // as a sole loan its own LTV cannot clear beside a balance that is not a real one. Same rule
+        // as parseLoans and the aggregate (isImplausibleLoanBalance).
+        const balanceImplausible =
+          !isAffiliateDebtPosition(loan) && isImplausibleLoanBalance(loan.current_balance, loan.monthly_pmt);
+        if (balanceImplausible) hasImplausibleBalance = true;
+        const balanceUnknown =
+          balanceImplausible ||
+          (!isAffiliateDebtPosition(loan) &&
+            loan.current_balance <= 0 &&
+            (unreadableBalanceIds.has(loan.id) ||
+              (loan.ltv !== null && loan.ltv > 0) ||
+              (loan.monthly_pmt !== null && loan.monthly_pmt !== 0)));
+        if (balanceUnknown) hasUnknownBalance = true;
+        const ltvKnown = loan.ltv !== null && loan.ltv > 0;
+        if (!isAffiliateDebtPosition(loan) && !ltvKnown) {
+          unknownLtvBalance += Math.max(loan.current_balance, 0);
         }
         const rateCollision =
           loan.rate !== null &&
@@ -435,17 +459,26 @@ export function scoreDebtPositionsWithTrust(
           continue;
         }
         if (isAffiliateDebtPosition(loan)) continue;
-        if (loan.ltv !== null && loan.current_balance > maxBalance) {
+        if (balanceUnknown && loan.ltv !== null && (unknownBalanceLtv === null || loan.ltv > unknownBalanceLtv)) {
+          unknownBalanceLtv = loan.ltv;
+        }
+        if (ltvKnown && loan.current_balance > maxBalance) {
           maxBalance = loan.current_balance;
           ltv = loan.ltv;
+          pickedBalanceUnknown = balanceUnknown;
         }
       }
       // The keep predicate MUST stay the exact complement of governorsClear's LTV conjunct
       // (`ltv <= governors.ltvCeiling`, below): kept ⇒ isGovernorBlock fires, nulled ⇒ hold —
       // no gap. Do NOT "harmonize" it with the aggregate's GOVERNOR_LTV_EPSILON; an epsilon
       // here would open a kept-but-not-blocked sliver on a poisoned snapshot.
-      if (ltv !== null && maxNullLtvBalance > 0 && maxNullLtvBalance >= maxBalance) hasUnknownBalance = true;
-      if ((hasCollidedLtv || hasUnknownBalance) && !(ltv !== null && ltv > governors.ltvCeiling)) ltv = null;
+      if (ltv !== null && unknownLtvBalance > 0 && unknownLtvBalance >= maxBalance) hasUnknownBalance = true;
+      if ((hasCollidedLtv || hasUnknownBalance) && !(ltv !== null && ltv > governors.ltvCeiling)) {
+        ltvFromUnknownBalance = unknownBalanceLtv !== null && unknownBalanceLtv > governors.ltvCeiling;
+        ltv = ltvFromUnknownBalance ? unknownBalanceLtv : null;
+      } else if (pickedBalanceUnknown) {
+        ltvFromUnknownBalance = true; // same breach, kept above; the reason still names the bad cell
+      }
     }
     const ltvHeadroom = ltv !== null ? governors.ltvCeiling - ltv : null;
 
@@ -513,7 +546,11 @@ export function scoreDebtPositionsWithTrust(
       if (dscr !== null && dscr < governors.dscrFloor) {
         signalReason = `DSCR ${dscr.toFixed(2)}x below floor ${governors.dscrFloor}x`;
       } else {
-        signalReason = `LTV ${((ltv ?? 0) * 100).toFixed(1)}% above ceiling ${(governors.ltvCeiling * 100).toFixed(1)}%`;
+        signalReason = `LTV ${((ltv ?? 0) * 100).toFixed(1)}% above ceiling ${(governors.ltvCeiling * 100).toFixed(1)}%${
+          ltvFromUnknownBalance
+            ? ' (from a loan whose Loan Index balance is unreadable or $0, or implausibly small; fix that cell and re-run the snapshot)'
+            : ''
+        }`;
       }
     } else if (!governorsClear) {
       // Unknown governor — cannot recommend action signals; fall through to hold.
@@ -545,9 +582,9 @@ export function scoreDebtPositionsWithTrust(
           // Refute N3 (HIGH #6 residual): name the balance cell here too, or a property withheld
           // for a bad balance reads "LTV unknown" and sends the reader to the wrong column.
           : hasImplausibleBalance
-            ? 'Governor check skipped — DSCR unknown (no warehouse NOI for this property); a loan on this property has an implausibly small balance (below $50,000 or below its own monthly payment) in the Loan Index. Re-run after fixing both.'
+            ? `Governor check skipped — DSCR unknown (no warehouse NOI for this property); a loan on this property has an implausibly small balance (${IMPLAUSIBLE_BALANCE_RULE_TEXT}) in the Loan Index. Re-run after fixing both.`
             : hasUnknownBalance
-            ? 'Governor check skipped — DSCR unknown (no warehouse NOI for this property); a loan on this property has an unreadable or $0 balance (or a blank LTV on its largest loan) in the Loan Index. Re-run after fixing both.'
+            ? 'Governor check skipped — DSCR unknown (no warehouse NOI for this property); a loan on this property has an unreadable or $0 balance (or a blank or 0 LTV on loans as large as the one measured) in the Loan Index. Re-run after fixing both.'
             : 'Governor check skipped — DSCR unknown (no warehouse NOI for this property); LTV unknown at snapshot time. Re-run after populating both.';
       } else if (dscr === null) {
         signalReason =
@@ -556,9 +593,9 @@ export function scoreDebtPositionsWithTrust(
         signalReason = hasCollidedLtv
           ? `Governor check incomplete — ${collidedLtvText}`
           : hasImplausibleBalance
-            ? 'Governor check incomplete — a loan on this property has an implausibly small balance (below $50,000 or below its own monthly payment) in the Loan Index; confirm the cell is in whole dollars and re-run the snapshot'
+            ? `Governor check incomplete — a loan on this property has an implausibly small balance (${IMPLAUSIBLE_BALANCE_RULE_TEXT}) in the Loan Index; confirm its balance and payment cells and re-run the snapshot`
             : hasUnknownBalance
-            ? 'Governor check incomplete — a loan on this property has an unreadable or $0 balance (or a blank LTV on its largest loan) in the Loan Index; fix those cells and re-run the snapshot'
+            ? 'Governor check incomplete — a loan on this property has an unreadable or $0 balance (or a blank or 0 LTV on loans as large as the one measured) in the Loan Index; fix those cells and re-run the snapshot'
             : 'Governor check incomplete — LTV unknown at snapshot time; re-run snapshot after workbook LTV column is populated';
       }
     } else if (

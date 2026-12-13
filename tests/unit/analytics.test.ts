@@ -421,3 +421,13 @@ describe('applyScenario — DSCR/LTV recomputed from shocked values', () => {
     expect(down.properties[0]!.ltv).toBeNull();  // falls through to p.ltv (null) — value > 0 but loan 0
   });
 });
+
+describe('debtSummary annual debt service', () => {
+  it('counts a sign-flipped payment at its full size', () => {
+    const d = debtSummary([
+      loan({ direction: 'borrower', absBalance: 400, monthlyPmt: 10 }),
+      loan({ direction: 'borrower', absBalance: 400, monthlyPmt: -10 }),
+    ]);
+    expect(d.annualDebtService).toBe(240);
+  });
+});

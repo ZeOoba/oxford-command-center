@@ -132,6 +132,9 @@ export const DELIVERY_ONLY_PATHS: ReadonlySet<string> = new Set([
 // the ones whose fields are consumed by governor/scoring math.
 const FINANCIAL_CONTRACT_PATHS: ReadonlySet<string> = new Set([
   'src/contracts/loan.ts',
+  // loan-plausibility.ts (2026-12-12, refute on PR 638): the $50,000 floor and 24x payment multiple decide
+  // whether a balance counts toward the LTV governors, so loosening either can mint a false clearance.
+  'src/contracts/loan-plausibility.ts',
   'src/contracts/debt.ts',
   // deal.ts (2026-08-12): carries estPrice / capRate / irr / equityMultiple, the `confidential`
   // flag the bake redaction acts on, and notionDealId — the join key that decides which live
