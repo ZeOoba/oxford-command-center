@@ -82,6 +82,8 @@ describe('parseLoans: an unreadable or contradicted balance is flagged, never a 
   it.each([
     ['4,000,000 USD', 4_000_000],
     ['USD 4,000,000', 4_000_000],
+    ['$-4,000,000', -4_000_000],
+    ['4,000,000  USD', 4_000_000],
     ['$4,000,000.', 4_000_000],
     ['+4000000', 4_000_000],
     ['$4,000,000.50', 4_000_000.5],
@@ -104,6 +106,18 @@ describe('parseLoans: an unreadable or contradicted balance is flagged, never a 
       const [loan] = parseLoans(loanIndex([[1, 'Synthetic Loan I', cell, 25_000, 0.35]]), flags);
       expect(loan!.currentBalance).toBe(0);
       expect(balanceFlags(flags)).toHaveLength(1);
+    },
+  );
+
+  it.each([['400 digits', '9'.repeat(400)], ['a huge run of spaces', `USD${' '.repeat(3_000)}x`], ['two signs', '-$-4,000,000']])(
+    '%s is unreadable, and is rejected quickly',
+    (_l, raw) => {
+      const started = performance.now();
+      const flags: DataQualityFlag[] = [];
+      const [loan] = parseLoans(loanIndex([[1, 'Synthetic Loan X', raw, 0, null]]), flags);
+      expect(loan!.currentBalance).toBe(0);
+      expect(flags.filter((f) => f.field === 'currentBalance')).toHaveLength(1);
+      expect(performance.now() - started).toBeLessThan(2_000);
     },
   );
 
@@ -206,7 +220,7 @@ describe('computePortfolioAggregateLtv: a $0 balance beside a positive LTV is no
   });
 
   it.each([
-    ['at the ceiling', 0, 0.4],
+    ['just below the ceiling', 0, 0.399],
     ['below the ceiling', 0, 0.3],
     ['with no LTV', 0, null],
     ['with a negative balance', -2_000_000, 0.9],

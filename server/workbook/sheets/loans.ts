@@ -6,6 +6,7 @@ import type ExcelJS from 'exceljs';
 import { slug, type Loan, type DataQualityFlag } from '../../../src/contracts/index';
 import { UNREADABLE_BALANCE_ISSUE } from '../../../src/analytics/debt-basis';
 import { cv, isoOrNull, num, row, str } from './cells';
+import { IMPLAUSIBLE_BALANCE_RULE_TEXT, isImplausibleLoanBalance } from '../../../src/contracts/loan-plausibility';
 type Worksheet = ExcelJS.Worksheet;
 
 /**
@@ -49,11 +50,20 @@ export function isTombstonedLoanRow(name: string): boolean {
  *  never a guess. Digits are never joined across a space: "1,000,000 900,000" is two numbers, and
  *  reading it as 1,000,000,900,000 cleared a book that truly breached. */
 const TEXT_BALANCE_RE =
-  /^(?:USD\s*)?([+-]?)\s*\$?\s*(\d{1,3}(?:,\d{3})+|\d+)(\.\d*)?\s*(?:USD)?$/i;
+  /^(?:USD ?)?(?:([+-]) ?)?(?:\$ ?(?:([+-]) ?)?)?(\d{1,3}(?:,\d{3})+|\d+)(\.\d*)? ?(?:USD)?$/i;
 
 function textBalance(raw: string): number | null {
-  const m = TEXT_BALANCE_RE.exec(raw.trim());
-  return m === null ? null : Number(`${m[1]}${m[2]!.replace(/,/g, '')}${m[3] ?? ''}`);
+  // Whitespace runs are collapsed first so a huge run of spaces cannot make the match backtrack.
+  const m = TEXT_BALANCE_RE.exec(raw.trim().replace(/\s+/g, ' '));
+  if (m === null || (m[1] !== undefined && m[2] !== undefined)) return null;
+  const n = Number(`${m[1] ?? m[2] ?? ''}${m[3]!.replace(/,/g, '')}${m[4] ?? ''}`);
+  return Number.isFinite(n) ? n : null;
+}
+
+/** The error text (`#REF!`) of an error cell or of a formula whose result is an error, else null. */
+function cellError(v: ExcelJS.CellValue): string | null {
+  const holder = typeof v === 'object' && v !== null && 'result' in v ? v.result : v;
+  return typeof holder === 'object' && holder !== null && 'error' in holder ? String(holder.error) : null;
 }
 
 // ── loans (Loan Index — section-aware) ────────────────────────────────────────
@@ -107,15 +117,23 @@ export function parseLoans(ws: Worksheet, flags: DataQualityFlag[]): Loan[] {
     // Borrower rows only: they alone reach debt_positions and the governor (lender-side and
     // internal rows are excluded by debt-snapshot, and the internal journal's columns differ).
     if (section === 'borrower') {
-      const contradicted = balanceCell === 0 && ((ltvCell ?? 0) > 0 || (pmtCell ?? 0) > 0);
-      if (balanceCell === null || contradicted) {
+      const contradicted = balanceCell === 0 && ((ltvCell ?? 0) > 0 || (pmtCell ?? 0) !== 0);
+      // HIGH #6 residual: a tiny POSITIVE balance (`6` meaning $6M, `0.01`, a balance keyed in
+      // thousands, or one below 24x its own monthly payment) is as unknown as a blank. The value is
+      // kept as typed; both governor paths apply the same isImplausibleLoanBalance rule.
+      // Tested on the MAGNITUDE: debt-snapshot stores absBalance, so a `-6` cell reaches the
+      // governors as 6 and is withheld there -- the flag must point at that same cell (refute C3).
+      const implausible = balanceCell !== null && isImplausibleLoanBalance(Math.abs(balanceCell), pmtCell);
+      if (balanceCell === null || contradicted || implausible) {
         flags.push({
           entity: 'loans',
           field: 'currentBalance',
           issue:
             balanceCell === null
-              ? `Loan Index row ${r} (${name}) has no readable balance (blank, text or error cell, or a formula that returned 0 or was never calculated); it is held at $0 and excluded from aggregate-LTV coverage`
-              : `Loan Index row ${r} (${name}) shows a $0 balance beside a positive LTV or payment; the balance is treated as unknown and excluded from aggregate-LTV coverage`,
+              ? `Loan Index row ${r} (${name}) has no readable balance (blank, text or error cell, or a formula that returned 0 or was never calculated); it is held at $0 and, for third-party debt, excluded from aggregate-LTV coverage`
+              : implausible
+                ? `Loan Index row ${r} (${name}) shows an implausibly small balance (${IMPLAUSIBLE_BALANCE_RULE_TEXT}); for third-party debt it is treated as unknown and excluded from aggregate-LTV coverage -- confirm the balance and payment cells`
+                : `Loan Index row ${r} (${name}) shows a $0 balance beside a positive LTV or a payment; for third-party debt the balance is treated as unknown and excluded from aggregate-LTV coverage`,
           rawValue:
             typeof rawBalance === 'object' && rawBalance !== null && 'error' in rawBalance
               ? String((rawBalance as { error: unknown }).error)
@@ -123,6 +141,38 @@ export function parseLoans(ws: Worksheet, flags: DataQualityFlag[]): Loan[] {
           severity: 'warn',
         });
       }
+    }
+    // An LTV of 0 beside a real balance is a mis-keyed cell: both governor paths treat it as unknown.
+    if (section === 'borrower' && balance !== 0 && ltvCell !== null && ltvCell <= 0) {
+      flags.push({
+        entity: 'loans',
+        field: 'ltv',
+        issue: `Loan Index row ${r} (${name}) shows an LTV of 0 or less beside a loan balance; for third-party debt the LTV is treated as unknown`,
+        rawValue: String(cv(ws.getRow(r).getCell(9).value) ?? ''),
+        severity: 'warn',
+      });
+    }
+    // The payment cell now decides whether a balance is believed, and num() runs parseFloat: `38k`
+    // reads as 38, which switches the payment rule off. Flag only; the value is left as num() reads
+    // it because it also feeds DSCR. Text without a digit (`n/a`, a dash) is a plain "no payment".
+    const rawPmt = cv(ws.getRow(r).getCell(6).value);
+    const pmtError = cellError(ws.getRow(r).getCell(6).value);
+    const pmtProblem =
+      pmtError !== null
+        ? 'a formula error in its monthly payment (read as no payment), so DSCR and the balance check against the payment cannot be relied on'
+        : typeof rawPmt === 'string' && /\d/.test(rawPmt) && (pmtCell === null || textBalance(rawPmt) !== pmtCell)
+          ? `a monthly payment typed as text that is not a plain number (read as ${pmtCell ?? 'no payment'}), so DSCR and the balance check against the payment cannot be relied on`
+          : pmtCell !== null && pmtCell < 0
+            ? 'a negative monthly payment (counted at its full size in debt service)'
+            : null;
+    if (section === 'borrower' && pmtProblem !== null) {
+      flags.push({
+        entity: 'loans',
+        field: 'monthlyPmt',
+        issue: `Loan Index row ${r} (${name}) has ${pmtProblem} -- retype it as a positive whole-dollar number`,
+        rawValue: pmtError ?? String(rawPmt ?? ''),
+        severity: 'warn',
+      });
     }
     const maturityStr = section === 'internal' ? null : str(row(ws, r, 7));
     const isDemand = (maturityStr ?? '').toLowerCase() === 'demand' || section === 'internal';

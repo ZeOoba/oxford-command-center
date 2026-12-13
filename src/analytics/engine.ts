@@ -340,7 +340,8 @@ export function debtSummary(loans: Loan[]): DebtSummary {
   const affiliateDebt = sum(affiliates.map((l) => l.absBalance));
   const lenderDeployed = sum(lenders.map((l) => l.absBalance));
   const internalOutstanding = sum(internal.map((l) => l.absBalance));
-  const annualDebtService = sum(borrowers.map((l) => (l.monthlyPmt ?? 0) * 12));
+  // Magnitude: a sign-flipped payment cell must not reduce the total (same rule as debt-scoring).
+  const annualDebtService = sum(borrowers.map((l) => Math.abs(l.monthlyPmt ?? 0) * 12));
 
   const rated = borrowers.filter((l) => l.rate !== null && l.absBalance > 0);
   const wb = sum(rated.map((l) => l.absBalance));
