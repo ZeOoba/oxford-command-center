@@ -13,6 +13,7 @@
 // that series' NEWEST report specifically (not merely "somewhere in the sweep").
 import { describe, it, expect } from 'vitest';
 import { reportSeriesKey, computeDroppedLeaseClears, applyWritesAndClears } from '../../server/ar/clear-dropped-leases';
+import { resolveLatestArrears } from '../../server/ar/resolve-latest';
 import type { TenantArrears } from '../../src/contracts/index';
 
 function rec(
@@ -203,6 +204,7 @@ describe('applyWritesAndClears (correct write-then-clear ordering)', () => {
       persisted,
       [report(oldFile, new Date('2026-07-15')), report(newFile, new Date('2026-08-21'))],
       toWrite,
+      [],
     );
     expect(clearedLeaseIds).toContain('lamar');
     expect(newArrears.lamar).toEqual({
@@ -219,6 +221,7 @@ describe('applyWritesAndClears (correct write-then-clear ordering)', () => {
       persisted,
       [report(newFile, new Date('2026-08-21'))],
       [{ leaseId: 'haul-foods', arrears: freshWrite }],
+      [],
     );
     expect(clearedLeaseIds).toEqual([]);
     expect(newArrears['haul-foods']).toEqual(freshWrite);
@@ -228,7 +231,7 @@ describe('applyWritesAndClears (correct write-then-clear ordering)', () => {
     const persisted: Record<string, TenantArrears> = {
       'mlc-academy': rec({ d30: 4321.09, asOfDate: '2026-07-15', sourceFile: oldFile }),
     };
-    const { newArrears, clearedLeaseIds } = applyWritesAndClears(persisted, [report(newFile, new Date('2026-08-21'))], []);
+    const { newArrears, clearedLeaseIds } = applyWritesAndClears(persisted, [report(newFile, new Date('2026-08-21'))], [], []);
     expect(clearedLeaseIds).toContain('mlc-academy');
     expect(newArrears['mlc-academy']).toEqual({
       d30: 0, d60: 0, d90: 0, d90plus: 0, asOfDate: new Date('2026-08-21'), sourceFile: newFile,
@@ -261,5 +264,61 @@ describe('hadUnresolvedRow: a cached SKIP must not exempt a series (unlike a gen
     expect(clears['mlc-academy']).toEqual({
       d30: 0, d60: 0, d90: 0, d90plus: 0, asOfDate: new Date('2026-08-21'), sourceFile: newFile,
     });
+  });
+});
+
+describe('an unresolved tie at the series newest date blocks the clear; an older or undated tie does not (OI-239)', () => {
+  // Real defect (2026-12-14): resolveLatestArrears refuses to pick a side when two reports share an
+  // as-of date but disagree, so the lease gets no write. "No write" then read as "absent from the
+  // newer report" and the persisted balance was zeroed, although BOTH reports say money is owed.
+  // Driven through the real resolver so the two modules' seam is what is pinned.
+  const oldFile = 'Sample Delinquency 8.21.2026.xlsx';
+  const tieA = 'Sample Delinquency 9.18.2026.xlsx';
+  const tieB = 'Sample Delinquency 2026-09-18.xlsx'; // same series key, other date convention
+  const asOf = new Date('2026-09-18');
+  const reports = [
+    { sourceFile: tieA, asOfDate: asOf, hadUnresolvedRow: false },
+    { sourceFile: tieB, asOfDate: asOf, hadUnresolvedRow: false },
+  ];
+  const persisted: Record<string, TenantArrears> = {
+    disputed: rec({ d30: 5000, asOfDate: '2026-08-21', sourceFile: oldFile }),
+    'paid-off': rec({ d30: 700, asOfDate: '2026-08-21', sourceFile: oldFile }),
+  };
+  const tiedRows = [
+    { leaseId: 'disputed', tenant: 'Sample Tenant', arrears: rec({ d30: 4000, asOfDate: '2026-09-18', sourceFile: tieA }) },
+    { leaseId: 'disputed', tenant: 'Sample Tenant', arrears: rec({ d30: 6000, asOfDate: '2026-09-18', sourceFile: tieB }) },
+  ];
+  const tie = resolveLatestArrears(tiedRows);
+
+  it('keeps the persisted balance and its original stamp', () => {
+    expect(tie.ambiguousTies).toEqual(['disputed']);
+    const { newArrears, clearedLeaseIds } = applyWritesAndClears(persisted, reports, tie.resolved, tiedRows);
+    expect(clearedLeaseIds).not.toContain('disputed');
+    expect(newArrears).not.toHaveProperty('disputed');
+  });
+
+  it('protects only the tied lease: a genuinely dropped tenant in the same series still clears', () => {
+    const { clearedLeaseIds } = applyWritesAndClears(persisted, reports, tie.resolved, tiedRows);
+    expect(clearedLeaseIds).toEqual(['paid-off']);
+  });
+
+  // Refute wf_a6b9baee-55a (5/5 lenses): the first version of this hold ignored dates. The tied files
+  // stay in the inbox until a human resolves them, so they are re-read beside every later report; a
+  // tenant who then pays off has no row on that report to lift the tie, and kept a phantom balance.
+  it('an OLDER tie does not block a clear proven by a newer report that omits the tenant', () => {
+    const newer = { sourceFile: 'Sample Delinquency 10.16.2026.xlsx', asOfDate: new Date('2026-10-16'), hadUnresolvedRow: false };
+    const orders = [[...reports, newer], [newer, ...reports]];
+    for (const sweep of orders) {
+      const { newArrears } = applyWritesAndClears(persisted, sweep, tie.resolved, tiedRows);
+      expect(newArrears.disputed).toEqual({
+        d30: 0, d60: 0, d90: 0, d90plus: 0, asOfDate: newer.asOfDate, sourceFile: newer.sourceFile,
+      });
+    }
+  });
+
+  it('an UNDATED tie does not block a clear: a dated absence outranks a listing of unknown vintage', () => {
+    const undated = tiedRows.map((r) => ({ ...r, arrears: { ...r.arrears, asOfDate: null } }));
+    const { clearedLeaseIds } = applyWritesAndClears(persisted, reports, [], undated);
+    expect(clearedLeaseIds).toContain('disputed');
   });
 });

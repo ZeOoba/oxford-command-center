@@ -840,7 +840,10 @@ async function main(): Promise<void> {
     // the clear against the POST-write state and applies it last — round 3 found that computing
     // clears against the pre-write map and merging `toWrite` in afterward let a same-sweep write
     // sourced from an OLDER report of a series silently override a correct clear.
-    const { newArrears, clearedLeaseIds } = applyWritesAndClears(overlay.tenantArrears, sweepReportInfos, toWrite);
+    // Tied leases got no write above, so their rows are passed separately: a tie at the series' newest
+    // date must not read as "absent from the report" (OI-239).
+    const heldWrites = allWrites.filter((w) => ambiguousTies.includes(w.leaseId));
+    const { newArrears, clearedLeaseIds } = applyWritesAndClears(overlay.tenantArrears, sweepReportInfos, toWrite, heldWrites);
     if (clearedLeaseIds.length > 0) {
       console.log(`  ℹ ${clearedLeaseIds.length} lease(s) cleared — no fresh write this sweep from a newer report of the same, fully-attributed series: ${clearedLeaseIds.join(', ')}`);
     }
