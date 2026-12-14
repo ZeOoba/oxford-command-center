@@ -32,13 +32,18 @@ describe('leasesNamedBySkips', () => {
   });
   it('one shared word is not a match', () => {
     expect(named([row('Delta Gadgets')])).toEqual([]);
+    expect(named([row('Gadgets LLC')])).toEqual([]);
     expect(named([row('Delta Gadgets', { unit: '2050' })])).toEqual([]);
   });
   it('a current row at the suite of a live lease holds it whatever the name; a past row or an ended lease does not match on suite', () => {
-    expect(named([row('BGI Trading', { unit: '2004' })])).toEqual(['beta']);
-    expect(named([row('BGI Trading', { unit: '2004', pastTenant: true })])).toEqual([]);
-    expect(named([row('BGI Trading', { unit: '2006' })])).toEqual([]);
-    expect(named([row('BGI Trading', { unit: '<Multi>' })])).toEqual([]);
+    const roster = ROSTER.map((l) => ({ ...l, id: `sample-${l.id}` }));
+    const at = (unit: string, over: Partial<SkippedRow> = {}): string[] => [...leasesNamedBySkips([row('BGI Trading', { unit, property: '2000 Sample Rd', ...over })], roster.map((l) => l.id), roster, {}).keys()];
+    expect(at('2004')).toEqual(['sample-beta']);
+    expect([at('2004', { pastTenant: true }), at('2006'), at('<Multi>')]).toEqual([[], [], []]);
+    const ids = ['4595-e-5th-ave', '3540-e-5th-ave'].map((id) => lease(id, 'Plain Name Co', 'A'));
+    expect([...leasesNamedBySkips([row('BGI Trading', { unit: 'A', property: '4595 E 5th Ave' })], ids.map((l) => l.id), ids, {}).keys()]).toEqual(['4595-e-5th-ave']);
+    // The same suite label in another building, or in one the report does not name, is someone else's.
+    expect([at('2004', { property: '10 Other Ave' }), at('2004', { property: null }), at('2004', { property: '2000 N Street' })]).toEqual([[], [], []]);
   });
   it('a past account in another suite counts for an ended lease, never for a live one', () => {
     expect(named([row('Beta Gadgets Inc', { unit: '2099', pastTenant: true })])).toEqual([]);
@@ -73,7 +78,7 @@ describe('applyWritesAndClears: leases a SKIP row names', () => {
   const skip = { skippedLeaseIds: new Set(['beta']) };
   const persisted = { alpha: rec(40, '2026-08-21', file('2026-08-21')), beta: rec(700, '2026-08-21', file('2026-08-21')) };
   const run = (...reports: SweepReportInfo[]) => {
-    const { clearedLeaseIds, skipHeldLeaseIds, heldLeaseIds } = applyWritesAndClears(persisted, reports, [], [], []);
+    const { clearedLeaseIds, skipHeldLeaseIds, heldLeaseIds } = applyWritesAndClears(persisted, reports, [], []);
     return { cleared: clearedLeaseIds, skipHeld: skipHeldLeaseIds, held: heldLeaseIds };
   };
 
@@ -90,14 +95,15 @@ describe('applyWritesAndClears: leases a SKIP row names', () => {
   it('a hold found through another series that lists the lease on the same date is a SKIP hold too', () => {
     const other = file('2026-08-21', 'Annex Delinquency');
     const rows = [{ leaseId: 'beta', arrears: rec(700, '2026-08-21', other) }];
-    const out = applyWritesAndClears({ beta: persisted.beta }, [report('2026-10-13'), report('2026-10-13', { ...skip, sourceFile: file('2026-10-13', 'Annex Delinquency') })], [], [], rows);
+    const out = applyWritesAndClears({ beta: persisted.beta }, [report('2026-10-13'), report('2026-10-13', { ...skip, sourceFile: file('2026-10-13', 'Annex Delinquency') })], [], rows);
     expect([out.clearedLeaseIds, out.skipHeldLeaseIds, out.heldLeaseIds]).toEqual([[], ['beta'], []]);
   });
   it('a partial report still counts as naming the tenant', () => {
     expect(run(report('2026-10-13'), report('2026-10-13', { ...skip, partial: true })).skipHeld).toEqual(['beta']);
   });
-  it('an undated report or one of another series does not hold it', () => {
+  it('an undated report does not hold it; one of another series does, until a newer report', () => {
     expect(run(report('2026-10-13'), report(null, skip)).cleared).toEqual(['alpha', 'beta']);
-    expect(run(report('2026-10-13'), report('2026-10-13', { ...skip, sourceFile: file('2026-10-13', 'Other Delinquency') })).cleared).toEqual(['alpha', 'beta']);
+    expect(run(report('2026-10-13'), report('2026-10-13', { ...skip, sourceFile: file('2026-10-13', 'Other Delinquency') })).skipHeld).toEqual(['beta']);
+    expect(run(report('2026-10-20'), report('2026-10-13', { ...skip, sourceFile: file('2026-10-13', 'Other Delinquency') })).cleared).toEqual(['alpha', 'beta']);
   });
 });

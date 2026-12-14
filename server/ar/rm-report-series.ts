@@ -36,7 +36,15 @@ const SERIES_BY_PROPERTIES = new Map(KNOWN_SERIES.map((k) => [setKey(k.propertie
 /** A name the portal chose, which says nothing about the content. */
 const PORTAL_NAME_RE = /^delinquency[\s_-]*\d{12,}/i;
 
-const isPortalName = (fileName: string): boolean => /\.xls$/i.test(fileName) || PORTAL_NAME_RE.test(fileName);
+/** Must the series come from the file's properties? Yes for a portal name, for a name that does not end in a
+ *  report date (a browser's "(1)" copy), and for one that puts a known series' properties under another name.
+ *  Taken at its name, such a file starts a series no other export joins, so a later all-tenants export could
+ *  neither update what it wrote nor clear it. */
+function seriesFromContent(fileName: string, properties: readonly string[]): boolean {
+  if (/\.xls$/i.test(fileName) || PORTAL_NAME_RE.test(fileName) || !hasReportDate(fileName)) return true;
+  const known = parentSeries(properties);
+  return known !== null && known.toLowerCase() !== reportSeriesKey(fileName);
+}
 
 /** The known series whose property set contains all of these, or null. */
 function parentSeries(properties: readonly string[]): string | null {
@@ -45,22 +53,24 @@ function parentSeries(properties: readonly string[]): string | null {
   return KNOWN_SERIES.find((k) => [...has].every((p) => k.properties.some((q) => q.toLowerCase() === p)))?.series ?? null;
 }
 
-/** True for a portal export naming only some of its known series' properties: the rest may have been left
- *  out of the export, or have nobody delinquent, and the file cannot say which. A hand-named file is
- *  taken at its name, as before. */
+/** True for an export listing only some of its known series' properties: the rest may have been left out of
+ *  the export, or have nobody delinquent, and the file cannot say which. A dated file named for its series is
+ *  taken at its name. */
 export function coversOnlyPartOfSeries(fileName: string, properties: readonly string[]): boolean {
-  return isPortalName(fileName) && parentSeries(properties) !== null && !SERIES_BY_PROPERTIES.has(setKey(properties));
+  return seriesFromContent(fileName, properties) && parentSeries(properties) !== null && !SERIES_BY_PROPERTIES.has(setKey(properties));
 }
 
-/** One report per series for a portal export that spans several: each known series' properties together,
- *  and every other property on its own. Labelled as a whole, such a file would start a series of its own,
- *  so it would clear nobody and strand every balance it wrote. Null when a row names no property. */
+/** One report per series for an export that spans several: each known series' properties together, and every
+ *  other property on its own. A dated hand-named file is split only if it includes a known series. Labelled
+ *  as a whole, such a file would start a series of its own, so it would clear nobody and strand every balance
+ *  it wrote. Null when a row of a portal export names no property. */
 export function splitBySeries(fileName: string, parsed: RentManagerParseResult): RentManagerParseResult[] | null {
   const norm = (p: string): string => p.trim().toLowerCase();
   const groupOf = (p: string): string => parentSeries([p]) ?? norm(p);
   const groups = [...new Set(parsed.properties.map(groupOf))];
-  if (!isPortalName(fileName) || groups.length < 2) return [parsed];
-  if (parsed.rows.some((r) => r.property === null)) return null;
+  const unnamed = seriesFromContent(fileName, []);
+  if (groups.length < 2 || (!unnamed && !parsed.properties.some((p) => parentSeries([p]) !== null))) return [parsed];
+  if (parsed.rows.some((r) => r.property === null)) return unnamed ? null : [parsed];
   return groups.map((g) => {
     // A totals mismatch that names no property could be any of them, so it counts against all.
     const mine = <T extends { property: string | null }>(xs: readonly T[]): T[] => xs.filter((x) => x.property === null || groupOf(x.property) === g);
@@ -76,13 +86,14 @@ export function splitBySeries(fileName: string, parsed: RentManagerParseResult):
 
 export function provenanceLabel(
   fileName: string,
-  report: { audience: ReportAudience; asOfDate: Date; properties: readonly string[] },
+  /** `split`: one of several reports read from the file, so the file's name cannot stand for it. */
+  report: { audience: ReportAudience; asOfDate: Date; properties: readonly string[]; split?: boolean },
 ): string {
   const ext = extname(fileName);
   const who = report.audience === 'all' ? 'All tenants' : 'Current tenants';
-  if (isPortalName(fileName)) {
-    const key = setKey(report.properties);
-    const series = SERIES_BY_PROPERTIES.get(key) ?? parentSeries(report.properties) ?? `Rent Manager Delinquency ${key}`;
+  const known = parentSeries(report.properties);
+  if (report.properties.length > 0 && (seriesFromContent(fileName, report.properties) || (report.split === true && known === null))) {
+    const series = known ?? `Rent Manager Delinquency ${setKey(report.properties)}`;
     return `${series} [${who}, ${fileName.replace(/[[\]]/g, '')}] ${report.asOfDate.toISOString().slice(0, 10)}${ext}`;
   }
   // A hand-named .xlsx keeps its name; only an all-tenants one needs its audience recorded.
@@ -111,12 +122,13 @@ const rowKey = (r: RentManagerRow): string =>
 
 const idOf = (r: RmReport): string => r.id ?? r.file;
 
-/** Reports that add nothing to this sweep, with the reason (id → reason). Everything else is imported. */
+/** Reports that add nothing to this sweep, with the reason (id → reason). Everything else is imported, older
+ *  reports of a series included: the newer one may be unable to settle a lease the older one states. */
 export function planRentManagerReports(reports: readonly RmReport[]): Map<string, string> {
   const redundant = new Map<string, string>();
   const bySha = new Map<string, string>();
-  // Keep the copy whose name places it in a series: a "(1)" browser copy would strand its records.
-  const rank = (r: RmReport): string => `${hasReportDate(r.label) ? 0 : 1}${r.file}`;
+  // Keep the copy named for its series: a "(1)" browser copy of an unknown property would start another one.
+  const rank = (r: RmReport): string => `${hasReportDate(basename(r.file)) ? 0 : 1}${r.file}`;
   for (const r of [...reports].sort((a, b) => (rank(a) < rank(b) ? -1 : rank(a) > rank(b) ? 1 : 0))) {
     const first = bySha.get(r.sha256);
     if (first === undefined) bySha.set(r.sha256, r.file);
@@ -126,10 +138,6 @@ export function planRentManagerReports(reports: readonly RmReport[]): Map<string
   for (const r of distinct) {
     for (const all of distinct) {
       if (all === r || all.audience !== 'all' || all.suspect || reportSeriesKey(all.label) !== reportSeriesKey(r.label)) continue;
-      if (all.asOfDate.getTime() > r.asOfDate.getTime()) {
-        redundant.set(idOf(r), `superseded by the newer all-tenants export ${basename(all.file)}`);
-        break;
-      }
       // Same date: the current-tenants list must repeat the all-tenants list's current rows exactly. Any
       // difference is a real disagreement, so both are imported and the conflict is held for a person.
       if (

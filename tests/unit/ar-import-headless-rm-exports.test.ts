@@ -89,7 +89,7 @@ describe('ar-import-headless: Rent Manager portal exports', { timeout: 60_000 },
     await drop('Delinquency_202610131853569110.xlsx', currentTenantsGrid('10/13/26', pages([t('Alpha Widgets LLC', '2002', 300)])));
     await drop('Delinquency_202610131855502040.xlsx', allTenantsGrid('09/15/26', pages([t('Alpha Widgets LLC', '2002', 100), t('Beta Gadgets Inc', '2004', 80)])));
     const r = sweep({ leases: ROSTER, arrears: { beta: aug(700) } });
-    expect(r.out.match(/not imported:/g)).toHaveLength(3);
+    expect(r.out.match(/not imported:/g)).toHaveLength(2);
     expect(r.review).toEqual(['Old Co']);
     expect(r.arrears['alpha']).toMatchObject({ d30: 300 });
     expect(r.arrears['beta']).toMatchObject({ d30: 0, asOfDate: '2026-10-13T00:00:00.000Z' });

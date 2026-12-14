@@ -76,11 +76,10 @@ describe('planRentManagerReports', () => {
       expect(planRentManagerReports([all, cur]).size).toBe(0);
     }
   });
-  it('drops an older report of a series once a newer all-tenants one is present, never the reverse', () => {
+  it('keeps an older report beside a newer one, which may be unable to settle a lease the older one states', () => {
     const older = report('Delinquency_202609151855502040.xls', 'all', '2026-09-15', [r('Alpha', 80)]);
     const newerCurrent = report('Delinquency_202611131853569110.xls', 'current', '2026-11-13', [r('Alpha', 120)]);
-    expect([...planRentManagerReports([older, all]).keys()]).toEqual([older.file]);
-    expect(planRentManagerReports([all, newerCurrent]).size).toBe(0);
+    expect(planRentManagerReports([older, all, newerCurrent]).size).toBe(0);
   });
   it('never drops a report of a different series', () => {
     const other: RmReport = { ...report('Delinquency_202609151900000000.xls', 'all', '2026-09-15', [r('Zeta', 5)]), label: label('x.xls', 'all', '2026-09-15', ['99 Other Rd']) };
@@ -106,9 +105,20 @@ describe('splitBySeries', () => {
     expect(parts.map((p) => p.rows.length)).toEqual([5, 1, 1, 1]);
     expect(parts.map((p) => p.propertyTotalMismatches.length)).toEqual([0, 1, 0, 0]);
   });
-  it('leaves a single-series or hand-named file whole, and refuses a row it cannot place', () => {
+  it('leaves a single-series file whole, and refuses a portal row it cannot place', () => {
     expect(splitBySeries(file, parsed(SEPICH_PROPERTIES))).toHaveLength(1);
-    expect(splitBySeries('All of it 10.13.2026.xlsx', parsed(['10 Sample Rd', '1100 Rarig Ave']))).toHaveLength(1);
     expect(splitBySeries(file, parsed(['10 Sample Rd', '1100 Rarig Ave'], [row(null)]))).toBeNull();
+  });
+  it('splits a dated hand-named file only when it includes a known series', () => {
+    const named = 'All of it 10.13.2026.xlsx';
+    expect(splitBySeries(named, parsed(['10 Sample Rd', '1100 Rarig Ave']))).toHaveLength(2);
+    expect(splitBySeries(named, parsed(['10 Sample Rd', '20 Sample Rd']))).toHaveLength(1);
+    expect(splitBySeries(named, parsed(['10 Sample Rd', '1100 Rarig Ave'], [row(null)]))).toHaveLength(1);
+  });
+  it('takes the series from the properties when the name has no closing date or names another series', () => {
+    const series = (name: string, properties: readonly string[]) => reportSeriesKey(label(name, 'all', '2026-10-13', [...properties]));
+    const sepich = reportSeriesKey('Sepich Portfolio Delinquency 8.21.2026.xlsx');
+    expect(['Sepich Portfolio Delinquency 10.13.2026.xlsx', 'Sepich Portfolio Delinquency 10.13.2026 (1).xlsx', 'October aging 10.13.2026.xlsx'].map((n) => series(n, SEPICH_PROPERTIES))).toEqual([sepich, sepich, sepich]);
+    expect(series('Sample Delinquency 10.13.2026.xlsx', ['10 Sample Rd'])).toBe(reportSeriesKey('Sample Delinquency 8.21.2026.xlsx'));
   });
 });

@@ -109,8 +109,8 @@ export interface SweepReportInfo {
   audience?: ReportAudience;
   /** Leases whose absence from THIS report does not prove they paid (past-tenants.ts). */
   holdLeaseIds?: ReadonlySet<string>;
-  /** Leases named by a SKIP row of a CURRENT tenant that still owes on this report (skipped-rows.ts). Only a
-   *  strictly newer report of the series may clear them. Any format. A past account's go in `holdLeaseIds`. */
+  /** Leases named by a SKIP row that still owes on this report (skipped-rows.ts). Only a strictly newer report
+   *  may clear them, whatever its series. Any format. A past account's also go in `holdLeaseIds`. */
   skippedLeaseIds?: ReadonlySet<string>;
   /** True when the report covers only some of its series' properties: it never proves an absent tenant
    *  paid, but an all-tenants one can still hold a lease (holdLeaseIds), and its unresolved rows count.
@@ -155,12 +155,12 @@ function computeClearsAndHolds(
   sweepWrites: ReadonlyArray<SweepWrite>,
 ): { clears: Record<string, TenantArrears>; held: string[]; skipHeld: string[] } {
   // The reports at the newest date of each series, the all-tenants ones at THEIR newest date (the stronger
-  // proof), and which series had ANY unresolved row. Every report at a date is kept, in a fixed order: two
-  // can share one, and file order must not choose between them.
+  // proof), and when each series last had ANY unresolved row. Every report at a date is kept, in a fixed
+  // order: two can share one, and file order must not choose between them.
   const seriesNewest = new Map<string, Proof[]>();
   const seriesNewestAll = new Map<string, Proof[]>();
   const seriesHolders = new Map<string, Proof[]>(); // every dated all-tenants report, partial ones included
-  const seriesUnresolved = new Set<string>();
+  const unresolvedAt = new Map<string, number>(); // an undated report counts as the newest
   const addNewest = (map: Map<string, Proof[]>, key: string, proof: Proof): void => {
     const cur = map.get(key);
     const diff = cur ? proof.asOfDate.getTime() - cur[0]!.asOfDate.getTime() : 1;
@@ -169,8 +169,9 @@ function computeClearsAndHolds(
   };
   for (const r of [...sweepReports].sort((a, b) => (preferredSource(a.sourceFile, b.sourceFile) ? -1 : preferredSource(b.sourceFile, a.sourceFile) ? 1 : 0))) {
     const key = reportSeriesKey(r.sourceFile);
-    if (r.hadUnresolvedRow) seriesUnresolved.add(key);
-    if (!r.asOfDate || Number.isNaN(r.asOfDate.getTime())) continue;
+    const dated = r.asOfDate !== null && !Number.isNaN(r.asOfDate.getTime());
+    if (r.hadUnresolvedRow) unresolvedAt.set(key, Math.max(unresolvedAt.get(key) ?? -Infinity, dated ? r.asOfDate!.getTime() : Infinity));
+    if (!r.asOfDate || !dated) continue;
     const proof: Proof = { ...r, asOfDate: r.asOfDate };
     if (r.audience === 'all') seriesHolders.set(key, [...(seriesHolders.get(key) ?? []), proof]);
     if (r.partial) continue;
@@ -191,9 +192,11 @@ function computeClearsAndHolds(
     if (!existing.sourceFile) continue; // no report provenance (manual entry) -- never auto-cleared
     if (asOfMs(existing) === -Infinity) continue; // undated vintage is unproven, not "old" -- never auto-cleared
     const key = reportSeriesKey(existing.sourceFile);
-    if (seriesUnresolved.has(key)) continue; // this series had a row this sweep we could not attribute -- can't prove absence
     const series = seriesNewest.get(key);
     if (!series) continue; // no report of this lease's series ran this sweep
+    // A row we could not attribute might be this tenant, so neither that report nor an older one proves absence.
+    const unresolved = unresolvedAt.get(key) ?? -Infinity;
+    if (unresolved >= series[0]!.asOfDate.getTime()) continue;
     if (series.some((p) => writtenFromFile.has(`${leaseId}::${p.sourceFile}`))) continue; // written from THIS series' newest report this sweep
     if (asOfMs(existing) >= series[0]!.asOfDate.getTime()) continue; // already current (or already the zero record)
     const all = (seriesNewestAll.get(key) ?? []).filter((p) => p.asOfDate.getTime() > asOfMs(existing));
@@ -211,12 +214,12 @@ function computeClearsAndHolds(
     const newestSpeaks =
       !sameDateAsAll && !holds(series) && !(labelAudience(existing.sourceFile) === 'all' && series.some((p) => p.audience === 'current'));
     const proof = holds(holders) ? undefined : newestSpeaks ? series[0] : all[0];
-    if (!proof) {
+    if (!proof || unresolved >= proof.asOfDate.getTime()) {
       held.push(leaseId);
       continue;
     }
     const namedBySkip = sweepReports.some(
-      (r) => r.skippedLeaseIds?.has(leaseId) && r.asOfDate !== null && r.asOfDate.getTime() >= proof.asOfDate.getTime() && reportSeriesKey(r.sourceFile) === key,
+      (r) => r.skippedLeaseIds?.has(leaseId) && r.asOfDate !== null && r.asOfDate.getTime() >= proof.asOfDate.getTime(),
     );
     if (namedBySkip) {
       skipHeld.push(leaseId);
@@ -239,40 +242,42 @@ function computeClearsAndHolds(
  * sourceFile-scoped protection checks run against the same staged state a caller would otherwise
  * have to reconstruct by hand.
  *
- * `heldWrites` are rows of leases a report DID name this sweep, written or not. The importer passes every
- * row it attributed, so a row refused for any reason (two reports that disagree on one date, part of a
- * combined balance) can never read as "absent from the newer report": that zeroed balances the reports
- * themselves said were owed (OI-239, OI-415). A held row
- * cancels a clear only when it is at least as recent as the report behind that clear; the persisted
- * record is then left exactly as it is, old stamp included. A strictly newer report that omits the
+ * `listed` names every lease a report tied a row to this sweep, written or not: a row refused for any reason
+ * (two reports that disagree on one date, a subtotal that does not add up, part of a combined balance) can
+ * never read as "absent from the newer report". That zeroed balances the reports themselves said were owed
+ * (OI-239, OI-415). A listing cancels a clear only when it is at least as recent as the report behind that
+ * clear; the persisted record is then left exactly as it is, old stamp included. A strictly newer report that omits the
  * tenant still clears it: the tied files stay in the inbox and are re-read every sweep, so a hold
  * that ignored dates would keep a paid-off balance indefinitely. An undated row never cancels a
  * clear, the same precedence an undated report gets elsewhere in this pipeline (`undatedConflict`).
  * Required, not optional, so a caller cannot omit it unnoticed.
+ *
+ * `earlierReports` are this sweep's reports of older dates. They clear nobody here; they only say whether a
+ * second series that listed the lease has since dropped it.
  */
 export function applyWritesAndClears(
   persisted: Readonly<Record<string, TenantArrears>>,
   sweepReports: ReadonlyArray<SweepReportInfo>,
   toWrite: ReadonlyArray<{ leaseId: string; arrears: TenantArrears }>,
-  heldWrites: ReadonlyArray<{ leaseId: string; arrears: TenantArrears }>,
-  sweepRows: ReadonlyArray<{ leaseId: string; arrears: TenantArrears }>,
+  listed: ReadonlyArray<{ leaseId: string; arrears: TenantArrears }>,
+  earlierReports: ReadonlyArray<SweepReportInfo> = [],
 ): { newArrears: Record<string, TenantArrears>; clearedLeaseIds: string[]; heldLeaseIds: string[]; skipHeldLeaseIds: string[] } {
   const staged: Record<string, TenantArrears> = { ...persisted };
   for (const r of toWrite) staged[r.leaseId] = r.arrears;
   const sweepWrites: SweepWrite[] = toWrite.map((r) => ({ leaseId: r.leaseId, sourceFile: r.arrears.sourceFile ?? null }));
   const { clears, held, skipHeld } = computeClearsAndHolds(staged, sweepReports, sweepWrites);
-  for (const h of heldWrites) {
+  for (const h of listed) {
     const clear = clears[h.leaseId];
     if (clear && asOfMs(h.arrears) >= asOfMs(clear)) delete clears[h.leaseId];
   }
   // Two series can list one lease for the same date; the record keeps only one of their names. The other
   // series' report is still evidence the money is owed, so it must be answered by a newer report too.
-  for (const row of sweepRows) {
+  for (const row of listed) {
     const { leaseId, arrears } = row;
     const record = staged[leaseId];
     if (!clears[leaseId] || !record || !arrears.sourceFile || asOfMs(arrears) !== asOfMs(record)) continue;
     if (reportSeriesKey(arrears.sourceFile) === reportSeriesKey(record.sourceFile ?? '')) continue;
-    const other = computeClearsAndHolds({ [leaseId]: arrears }, sweepReports, []);
+    const other = computeClearsAndHolds({ [leaseId]: arrears }, [...earlierReports, ...sweepReports], []);
     if (other.clears[leaseId]) continue;
     delete clears[leaseId];
     (other.skipHeld.length > 0 ? skipHeld : held).push(leaseId);

@@ -147,8 +147,8 @@ describe('ar-import-headless: a SKIP row still proves the tenant is on the repor
 
   it('holds the tenant listed at the lease\'s own suite under another name', async () => {
     await drop(OCT, currentTenantsGrid('10/13/26', pages([t('BGI Trading', '2004', 700)])));
-    const r = sweep({ arrears: { beta: owed(700) }, cache: { 'bgi trading': 'SKIP' } });
-    expect(r.arrears['beta'], r.out).toMatchObject({ d30: 700, sourceFile: AUG });
+    const r = sweep({ leases: [lease('zettler-2004', 'Beta Gadgets Inc', '2004')], arrears: { 'zettler-2004': owed(700) }, cache: { 'bgi trading': 'SKIP' } });
+    expect(r.arrears['zettler-2004'], r.out).toMatchObject({ d30: 700, sourceFile: AUG });
   });
 
   it('names an owing SKIP row that matched no lease when the series cleared someone', async () => {

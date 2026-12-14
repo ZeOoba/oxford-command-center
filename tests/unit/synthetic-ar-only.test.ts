@@ -120,6 +120,7 @@ describe('synthetic generator: AR-only registry stand-in', () => {
     const root = mkdtempSync(join(tmpdir(), 'synthetic-past-queue-'));
     put(root, SNAP, JSON.parse(readFileSync(join(FIXTURES, SNAP), 'utf8')));
     put(root, CACHE, { entries: { 'past::quillon movers inc': 'SKIP' }, savedAt: '' });
+    put(root, 'config/local/ar-seed-mappings.json', { confirmed: [{ name: 'Quillon Movers', leaseId: 'SKIP', why: 'x', past: true }, { name: 'Other Co', leaseId: 'SKIP', why: 'x' }] });
     const names = ['Wexlorne Upholstery LLC', 'Dorvane, Hilbert'];
     const { review } = partitionPastTenantRows(names.map((tenant) => ({ tenant, property: '10 Sample Rd', d30: 1, d60: 0, d90: 0, d90plus: 0 })), {}, [], []);
     const unitRow = { ...review[0]!, tenant: '10 Sample Rd / C 4 (storage)' };
@@ -130,5 +131,7 @@ describe('synthetic generator: AR-only registry stand-in', () => {
     const keys = Object.keys((JSON.parse(out.contents.get(CACHE)!) as { entries: O }).entries);
     expect(keys).toEqual([expect.stringMatching(/^past::/)]);
     expect(keys[0]).not.toContain('quillon');
+    const seeds = (JSON.parse(out.contents.get('config/local/ar-seed-mappings.json')!) as { confirmed: O[] }).confirmed;
+    expect(seeds.map((c) => c['past'])).toEqual([true, undefined]);
   }, 120_000);
 });

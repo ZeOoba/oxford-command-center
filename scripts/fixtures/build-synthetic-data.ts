@@ -2726,6 +2726,7 @@ export async function build(
       name: ctx.a.alias('arName', str(c['name'])),
       leaseId: refLeaseId(ctx, ids, String(c['leaseId'])),
       why: ctx.free('ar seed reason', c['why']),
+      ...(c['past'] === true ? { past: true } : {}),
     }));
     outputs.push([arSeedRel, () => json({ confirmed } as unknown as Json)]);
   }
