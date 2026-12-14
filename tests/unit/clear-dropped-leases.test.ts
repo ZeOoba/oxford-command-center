@@ -63,10 +63,10 @@ describe('computeDroppedLeaseClears', () => {
 
   it('zero-stamps a persisted lease whose tenant is absent from a newer same-series report', () => {
     const persisted: Record<string, TenantArrears> = {
-      'mlc-academy': rec({ d30: 4321.09, asOfDate: '2026-07-15', sourceFile: oldFile }),
+      'tenant-a': rec({ d30: 4321.09, asOfDate: '2026-07-15', sourceFile: oldFile }),
     };
     const clears = computeDroppedLeaseClears(persisted, [report(newFile, new Date('2026-08-21'))], []);
-    expect(clears['mlc-academy']).toEqual({
+    expect(clears['tenant-a']).toEqual({
       d30: 0, d60: 0, d90: 0, d90plus: 0, asOfDate: new Date('2026-08-21'), sourceFile: newFile,
     });
   });
@@ -196,10 +196,10 @@ describe('applyWritesAndClears (correct write-then-clear ordering)', () => {
   // console falsely logged the lease as "cleared" while the stale balance survived untouched.
   it('a same-sweep write from an OLDER report of a series does NOT survive a clear from that series’ newest report', () => {
     const persisted: Record<string, TenantArrears> = {
-      lamar: rec({ d60: 500, d90plus: 500, asOfDate: '2026-07-15', sourceFile: oldFile }),
+      'tenant-b': rec({ d60: 500, d90plus: 500, asOfDate: '2026-07-15', sourceFile: oldFile }),
     };
-    // lamar is on the 7.15 report (auto-written) but absent from the 8.21 report this same sweep.
-    const toWrite = [{ leaseId: 'lamar', arrears: rec({ d60: 500, d90plus: 500, asOfDate: '2026-07-15', sourceFile: oldFile }) }];
+    // tenant-b is on the 7.15 report (auto-written) but absent from the 8.21 report this same sweep.
+    const toWrite = [{ leaseId: 'tenant-b', arrears: rec({ d60: 500, d90plus: 500, asOfDate: '2026-07-15', sourceFile: oldFile }) }];
     const { newArrears, clearedLeaseIds } = applyWritesAndClears(
       persisted,
       [report(oldFile, new Date('2026-07-15')), report(newFile, new Date('2026-08-21'))],
@@ -207,8 +207,8 @@ describe('applyWritesAndClears (correct write-then-clear ordering)', () => {
       [],
       [],
     );
-    expect(clearedLeaseIds).toContain('lamar');
-    expect(newArrears.lamar).toEqual({
+    expect(clearedLeaseIds).toContain('tenant-b');
+    expect(newArrears['tenant-b']).toEqual({
       d30: 0, d60: 0, d90: 0, d90plus: 0, asOfDate: new Date('2026-08-21'), sourceFile: newFile,
     });
   });
@@ -231,11 +231,11 @@ describe('applyWritesAndClears (correct write-then-clear ordering)', () => {
 
   it('a lease with no write this sweep and absent from the newer report is still cleared', () => {
     const persisted: Record<string, TenantArrears> = {
-      'mlc-academy': rec({ d30: 4321.09, asOfDate: '2026-07-15', sourceFile: oldFile }),
+      'tenant-a': rec({ d30: 4321.09, asOfDate: '2026-07-15', sourceFile: oldFile }),
     };
     const { newArrears, clearedLeaseIds } = applyWritesAndClears(persisted, [report(newFile, new Date('2026-08-21'))], [], [], []);
-    expect(clearedLeaseIds).toContain('mlc-academy');
-    expect(newArrears['mlc-academy']).toEqual({
+    expect(clearedLeaseIds).toContain('tenant-a');
+    expect(newArrears['tenant-a']).toEqual({
       d30: 0, d60: 0, d90: 0, d90plus: 0, asOfDate: new Date('2026-08-21'), sourceFile: newFile,
     });
   });
@@ -254,7 +254,7 @@ describe('hadUnresolvedRow: a cached SKIP must not exempt a series (unlike a gen
     const oldFile = `${property} 7.15.2026.xlsx`;
     const newFile = `${property} 8.21.2026.xlsx`;
     const persisted: Record<string, TenantArrears> = {
-      'mlc-academy': rec({ d30: 4321.09, asOfDate: '2026-07-15', sourceFile: oldFile }),
+      'tenant-a': rec({ d30: 4321.09, asOfDate: '2026-07-15', sourceFile: oldFile }),
     };
     // '(Past) Example Movers, Inc.' is a cached SKIP on this report -- NOT counted toward
     // hadUnresolvedRow (only genuine review rows are).
@@ -263,7 +263,7 @@ describe('hadUnresolvedRow: a cached SKIP must not exempt a series (unlike a gen
       [{ sourceFile: newFile, asOfDate: new Date('2026-08-21'), hadUnresolvedRow: false }],
       [],
     );
-    expect(clears['mlc-academy']).toEqual({
+    expect(clears['tenant-a']).toEqual({
       d30: 0, d60: 0, d90: 0, d90plus: 0, asOfDate: new Date('2026-08-21'), sourceFile: newFile,
     });
   });

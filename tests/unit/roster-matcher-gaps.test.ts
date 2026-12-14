@@ -13,6 +13,7 @@
 import { describe, it, expect } from 'vitest';
 import type { DealTerms } from '../../server/briefing/confidential';
 import { matchRosterTerms, rosterMatchWithTerms, normalizeRosterText } from '../../server/briefing/roster-match';
+import { expectLinearWork } from '../support/linear-work';
 
 const cp = (...n: number[]) => String.fromCodePoint(...n);
 
@@ -165,25 +166,7 @@ describe('(f) line-end hyphen: rejoined OR non-rejoined, NFKC before the rejoin'
 });
 
 describe('perf: the new passes stay linear', () => {
-  // Refute round 6, G5: the absolute 'under two seconds' bounds flaked under load. Each check now
-  // compares the cost at 1x and 4x the input (min of two runs each): linear is ~4x, quadratic ~16x,
-  // so a 10x bound catches a real quadratic without depending on machine speed. A loose absolute
-  // ceiling on the large run stays as a backstop against a pathological constant factor.
-  const minTime = (f: () => void) => {
-    let best = Infinity;
-    for (let i = 0; i < 2; i++) {
-      const t0 = performance.now();
-      f();
-      best = Math.min(best, performance.now() - t0);
-    }
-    return best;
-  };
-  const expectLinear = (small: () => void, large: () => void) => {
-    const ts = minTime(small);
-    const tl = minTime(large);
-    expect(tl / Math.max(ts, 5)).toBeLessThan(10);
-    expect(tl).toBeLessThan(20_000);
-  };
+  // 1x against 4x the input, counting the work done rather than the time taken (see linear-work.ts).
   const rowsOf = (n: number) => {
     const rows: Record<string, string[]> = {};
     for (let i = 0; i < n; i++) rows[`tenant-${i}-note`] = ['Lease renewal - 22,000 SF', 'clear height 24 ft; ', '-'.repeat(20) + '\n'];
@@ -192,7 +175,7 @@ describe('perf: the new passes stay linear', () => {
   it('many keys and many sibling leaves (~3 MB at 4x) scale linearly, and a split term is still found', () => {
     const small = rowsOf(7_500);
     const large = rowsOf(30_000);
-    expectLinear(() => expect(scan(small)).toBeNull(), () => expect(scan(large)).toBeNull());
+    expectLinearWork(() => expect(scan(small)).toBeNull(), () => expect(scan(large)).toBeNull());
     large['tenant-x'] = ['Kest', 'rel Ridge'];
     expect(scan(large)).toBe('Fold');
   });
@@ -201,6 +184,6 @@ describe('perf: the new passes stay linear', () => {
     const of = (bytes: number) => chunk.repeat(Math.ceil(bytes / chunk.length));
     const small = of(768 * 1024);
     const large = of(3 * 1024 * 1024);
-    expectLinear(() => expect(scan(small)).toBeNull(), () => expect(scan(large)).toBeNull());
+    expectLinearWork(() => expect(scan(small)).toBeNull(), () => expect(scan(large)).toBeNull());
   });
 });
