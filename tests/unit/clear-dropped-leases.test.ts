@@ -205,6 +205,7 @@ describe('applyWritesAndClears (correct write-then-clear ordering)', () => {
       [report(oldFile, new Date('2026-07-15')), report(newFile, new Date('2026-08-21'))],
       toWrite,
       [],
+      [],
     );
     expect(clearedLeaseIds).toContain('lamar');
     expect(newArrears.lamar).toEqual({
@@ -222,6 +223,7 @@ describe('applyWritesAndClears (correct write-then-clear ordering)', () => {
       [report(newFile, new Date('2026-08-21'))],
       [{ leaseId: 'haul-foods', arrears: freshWrite }],
       [],
+      [],
     );
     expect(clearedLeaseIds).toEqual([]);
     expect(newArrears['haul-foods']).toEqual(freshWrite);
@@ -231,7 +233,7 @@ describe('applyWritesAndClears (correct write-then-clear ordering)', () => {
     const persisted: Record<string, TenantArrears> = {
       'mlc-academy': rec({ d30: 4321.09, asOfDate: '2026-07-15', sourceFile: oldFile }),
     };
-    const { newArrears, clearedLeaseIds } = applyWritesAndClears(persisted, [report(newFile, new Date('2026-08-21'))], [], []);
+    const { newArrears, clearedLeaseIds } = applyWritesAndClears(persisted, [report(newFile, new Date('2026-08-21'))], [], [], []);
     expect(clearedLeaseIds).toContain('mlc-academy');
     expect(newArrears['mlc-academy']).toEqual({
       d30: 0, d60: 0, d90: 0, d90plus: 0, asOfDate: new Date('2026-08-21'), sourceFile: newFile,
@@ -292,13 +294,13 @@ describe('an unresolved tie at the series newest date blocks the clear; an older
 
   it('keeps the persisted balance and its original stamp', () => {
     expect(tie.ambiguousTies).toEqual(['disputed']);
-    const { newArrears, clearedLeaseIds } = applyWritesAndClears(persisted, reports, tie.resolved, tiedRows);
+    const { newArrears, clearedLeaseIds } = applyWritesAndClears(persisted, reports, tie.resolved, tiedRows, []);
     expect(clearedLeaseIds).not.toContain('disputed');
     expect(newArrears).not.toHaveProperty('disputed');
   });
 
   it('protects only the tied lease: a genuinely dropped tenant in the same series still clears', () => {
-    const { clearedLeaseIds } = applyWritesAndClears(persisted, reports, tie.resolved, tiedRows);
+    const { clearedLeaseIds } = applyWritesAndClears(persisted, reports, tie.resolved, tiedRows, []);
     expect(clearedLeaseIds).toEqual(['paid-off']);
   });
 
@@ -309,7 +311,7 @@ describe('an unresolved tie at the series newest date blocks the clear; an older
     const newer = { sourceFile: 'Sample Delinquency 10.16.2026.xlsx', asOfDate: new Date('2026-10-16'), hadUnresolvedRow: false };
     const orders = [[...reports, newer], [newer, ...reports]];
     for (const sweep of orders) {
-      const { newArrears } = applyWritesAndClears(persisted, sweep, tie.resolved, tiedRows);
+      const { newArrears } = applyWritesAndClears(persisted, sweep, tie.resolved, tiedRows, []);
       expect(newArrears.disputed).toEqual({
         d30: 0, d60: 0, d90: 0, d90plus: 0, asOfDate: newer.asOfDate, sourceFile: newer.sourceFile,
       });
@@ -318,7 +320,82 @@ describe('an unresolved tie at the series newest date blocks the clear; an older
 
   it('an UNDATED tie does not block a clear: a dated absence outranks a listing of unknown vintage', () => {
     const undated = tiedRows.map((r) => ({ ...r, arrears: { ...r.arrears, asOfDate: null } }));
-    const { clearedLeaseIds } = applyWritesAndClears(persisted, reports, [], undated);
+    const { clearedLeaseIds } = applyWritesAndClears(persisted, reports, [], undated, []);
     expect(clearedLeaseIds).toContain('disputed');
+  });
+});
+
+describe('all-tenants vs current-tenants reports (OI-415)', () => {
+  const ALL = 'Sample Delinquency [All tenants, Delinquency_202610131852502490.xls] 2026-10-13.xls';
+  const CUR = 'Sample Delinquency [Current tenants, Delinquency_202610201852502490.xls] 2026-10-20.xls';
+  const old = 'Sample Delinquency 8.21.2026.xlsx';
+  const info = (sourceFile: string, iso: string, audience: 'all' | 'current', holdLeaseIds: string[] = []) => ({
+    sourceFile, asOfDate: new Date(iso), hadUnresolvedRow: false, audience, holdLeaseIds: new Set(holdLeaseIds),
+  });
+
+  it('an all-tenants report clears a paid-off tenant last seen in the dated .xlsx of the same series', () => {
+    const { newArrears } = applyWritesAndClears({ paid: rec({ d30: 700, asOfDate: '2026-08-21', sourceFile: old }) }, [info(ALL, '2026-10-13', 'all')], [], [], []);
+    expect(newArrears['paid']).toMatchObject({ d30: 0, asOfDate: new Date('2026-10-13'), sourceFile: ALL });
+  });
+  it('a current-tenants report never clears a balance last seen on an all-tenants report', () => {
+    const persisted = { moved: rec({ d30: 700, asOfDate: '2026-10-13', sourceFile: ALL }) };
+    const r = applyWritesAndClears(persisted, [info(CUR, '2026-10-20', 'current')], [], [], []);
+    expect(r.clearedLeaseIds).toEqual([]);
+    expect(r.heldLeaseIds).toEqual(['moved']);
+  });
+  it('a lease on the report\'s hold list is kept and reported, others still clear', () => {
+    const persisted = { a: rec({ d30: 1, asOfDate: '2026-08-21', sourceFile: old }), b: rec({ d30: 2, asOfDate: '2026-08-21', sourceFile: old }) };
+    const r = applyWritesAndClears(persisted, [info(CUR, '2026-10-20', 'current', ['a'])], [], [], []);
+    expect(r.clearedLeaseIds).toEqual(['b']);
+    expect(r.heldLeaseIds).toEqual(['a']);
+  });
+  it('falls back to the older all-tenants report when the newest current-tenants one proves nothing', () => {
+    const persisted = { gone: rec({ d30: 700, asOfDate: '2026-08-21', sourceFile: old }) };
+    const r = applyWritesAndClears(persisted, [info(ALL, '2026-10-13', 'all'), info(CUR, '2026-10-20', 'current', ['gone'])], [], [], []);
+    expect(r.newArrears['gone']).toMatchObject({ d30: 0, asOfDate: new Date('2026-10-13'), sourceFile: ALL });
+  });
+  it('on one date, the all-tenants report decides, whichever came first', () => {
+    const cur = info('Sample Delinquency [Current tenants, x.xls] 2026-10-13.xls', '2026-10-13', 'current', ['gone']);
+    for (const reports of [[cur, info(ALL, '2026-10-13', 'all')], [info(ALL, '2026-10-13', 'all'), cur]]) {
+      const r = applyWritesAndClears({ gone: rec({ d30: 700, asOfDate: '2026-08-21', sourceFile: old }) }, reports, [], [], []);
+      expect(r.clearedLeaseIds).toEqual(['gone']);
+    }
+  });
+  it('two same-date reports of one audience clear or hold alike, whichever came first', () => {
+    const second = ALL.replace('0131852502490', '0131900000000');
+    const reports = [info(ALL, '2026-10-13', 'all'), info(second, '2026-10-13', 'all', ['paid'])];
+    for (const order of [reports, [...reports].reverse()]) {
+      const r = applyWritesAndClears({ paid: rec({ d30: 700, asOfDate: '2026-08-21', sourceFile: old }) }, order, [], [], []);
+      expect([r.clearedLeaseIds, r.heldLeaseIds]).toEqual([[], ['paid']]);
+    }
+  });
+  it('an all-tenants report that holds a lease also stops a same-date or newer current-tenants one clearing it', () => {
+    const all = info(ALL, '2026-10-13', 'all', ['beta']);
+    for (const cur of [info(CUR, '2026-10-20', 'current'), info('Sample Delinquency [Current tenants, x.xls] 2026-10-13.xls', '2026-10-13', 'current')]) {
+      for (const order of [[all, cur], [cur, all]]) {
+        const r = applyWritesAndClears({ beta: rec({ d30: 700, asOfDate: '2026-08-21', sourceFile: old }) }, order, [], [], []);
+        expect([r.clearedLeaseIds, r.heldLeaseIds]).toEqual([[], ['beta']]);
+      }
+    }
+  });
+  it('a report covering part of its series proves nobody paid, and hides no older full one', () => {
+    const persisted = { a: rec({ d30: 1, asOfDate: '2026-08-21', sourceFile: old }) };
+    const partial = { ...info(CUR, '2026-10-20', 'current'), partial: true };
+    expect(applyWritesAndClears(persisted, [partial], [], [], []).clearedLeaseIds).toEqual([]);
+    expect(applyWritesAndClears(persisted, [partial, info(ALL, '2026-10-13', 'all')], [], [], []).newArrears['a']).toMatchObject({ d30: 0, sourceFile: ALL });
+  });
+  it('a balance two series agreed on clears only when each has a newer report without it', () => {
+    const a = 'Alpha Delinquency 8.21.2026.xlsx';
+    const b = 'Beta Delinquency 8.21.2026.xlsx';
+    const row = (sourceFile: string) => ({ leaseId: 'L', tenant: 'L', arrears: rec({ d30: 200, asOfDate: '2026-08-21', sourceFile }) });
+    const rep = (sourceFile: string, iso: string) => ({ sourceFile, asOfDate: new Date(iso), hadUnresolvedRow: false });
+    const base = [rep(a, '2026-08-21'), rep(b, '2026-08-21'), rep('Alpha Delinquency 9.18.2026.xlsx', '2026-09-18')];
+    for (const rows of [[row(a), row(b)], [row(b), row(a)]]) {
+      const { resolved } = resolveLatestArrears(rows);
+      const one = applyWritesAndClears({}, base, resolved, [], rows);
+      expect([one.newArrears['L']!.d30, one.heldLeaseIds]).toEqual([200, ['L']]);
+      const both = applyWritesAndClears({}, [...base, rep('Beta Delinquency 9.18.2026.xlsx', '2026-09-18')], resolved, [], rows);
+      expect(both.newArrears['L']!.d30).toBe(0);
+    }
   });
 });

@@ -75,6 +75,18 @@ describe('resolveLatestArrears — cross-report supersede (never sum)', () => {
   // scan order — but conditions.ts fires CRITICAL only on d90+d90plus dollars, so this was flipping a
   // real collections alert tier on a coin-flip (an invoice re-dated from d60 into d90plus keeps the
   // $5,000 total identical while turning a WARNING into a CRITICAL, or vice versa).
+  // Deferred from wf_453f974a-6a3 to OI-415: the kept row's sourceFile is the record's report series, so
+  // a tie won by scan order let inbox file order decide whether a later report could clear the balance.
+  it('an equal-bucket tie keeps the same source file whatever the scan order, an all-tenants report first', () => {
+    const day = new Date('2026-10-13');
+    const all = w('L1', 500, day, 'Zeta Delinquency [All tenants, x.xls] 2026-10-13.xls');
+    const a = w('L1', 500, day, 'Alpha Delinquency 10.13.2026.xlsx');
+    const b = w('L1', 500, day, 'Beta Delinquency 10.13.2026.xlsx');
+    const kept = (rows: DatedArrearsWrite[]) => resolveLatestArrears(rows).resolved[0]!.arrears.sourceFile;
+    expect([kept([a, b]), kept([b, a])]).toEqual([a.arrears.sourceFile, a.arrears.sourceFile]);
+    expect([kept([all, a, b]), kept([b, a, all])]).toEqual([all.arrears.sourceFile, all.arrears.sourceFile]);
+  });
+
   it('an exact as-of tie with EQUAL totals but DIFFERENT bucket distribution is ambiguous, not harmless', () => {
     const original = wb('L1', { d60: 5000 }, new Date('2026-07-15'), 'original.pdf');
     const corrected = wb('L1', { d90plus: 5000 }, new Date('2026-07-15'), 'corrected.pdf');
@@ -229,5 +241,25 @@ describe('filterAgainstPersisted — cross-SWEEP guard (refute 2026-07-22, all 3
     );
     expect(r.toWrite.map((x) => x.leaseId).sort()).toEqual(['L2', 'L3']);
     expect(r.rejectedStale.map((x) => x.leaseId)).toEqual(['L1']);
+  });
+});
+
+describe('filterAgainstPersisted — provenance of an unchanged same-date record (OI-415)', () => {
+  const day = new Date('2026-10-13');
+  const ALL = 'Sample Delinquency [All tenants, a.xls] 2026-10-13.xls';
+  const CUR = 'Sample Delinquency [Current tenants, c.xls] 2026-10-13.xls';
+  const kept = (first: string, second: string, total = 300) =>
+    filterAgainstPersisted([w('L1', total, day, second)], { L1: w('L1', 300, day, first).arrears }).toWrite[0]!.arrears.sourceFile;
+  it('ends with the all-tenants report whichever file was imported first', () => {
+    expect([kept(ALL, CUR), kept(CUR, ALL)]).toEqual([ALL, ALL]);
+  });
+  it('a correction takes its own file', () => {
+    expect(kept(ALL, CUR, 301)).toBe(CUR);
+  });
+  it('a dated name beats a browser copy of it, in one sweep or two', () => {
+    const named = 'Sample Delinquency 10.13.2026.xlsx';
+    const copy = 'Sample Delinquency 10.13.2026 (1).xlsx';
+    expect([kept(named, copy), kept(copy, named)]).toEqual([named, named]);
+    expect(resolveLatestArrears([w('L1', 300, day, copy), w('L1', 300, day, named)]).resolved[0]!.arrears.sourceFile).toBe(named);
   });
 });

@@ -278,7 +278,7 @@ describe('parseRentManagerWorksheet — real ExcelJS adapter (mirrors the live 1
     const r = parseRentManagerWorksheet(buildRealShapeWorksheet());
     expect(r.unsupportedReason).toBeUndefined();
     expect(r.rows).toEqual([
-      { tenant: "EXAMPLE FLOORING LLC", property: '1100 Rarig Ave', d30: 1111.5 + 144.48, d60: 0, d90: 0, d90plus: 0 },
+      { tenant: "EXAMPLE FLOORING LLC", unit: '1100 Rarig Ave #B', property: '1100 Rarig Ave', d30: 1111.5 + 144.48, d60: 0, d90: 0, d90plus: 0 },
     ]);
     expect(r.subtotalMismatches).toEqual([]);
   });

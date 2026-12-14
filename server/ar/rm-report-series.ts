@@ -1,0 +1,120 @@
+// server/ar/rm-report-series.ts
+//
+// Identity of a Rent Manager "Delinquency (Detail)" export, taken from inside the file (OI-415).
+//
+// The portal names every download "Delinquency_<timestamp>.xls", for any property and either audience.
+// A persisted arrears record keeps only `sourceFile`, and clear-dropped-leases.ts derives the report
+// series from it. Keyed on the raw name, each download is its own series, so a paid-off tenant would
+// never clear; keyed on the bare word "Delinquency", two properties' exports would share a series and
+// clear each other. So the importer stamps a LABEL instead, built from the property set, audience and
+// as-of date the file itself prints:
+//
+//   "Sepich Portfolio Delinquency [All tenants, Delinquency_202610131852502490.xls] 2026-10-13.xls"
+//
+// reportSeriesKey ignores the bracket and the date; labelAudience reads the bracket back.
+
+import { basename, extname } from 'node:path';
+import { reportSeriesKey } from './clear-dropped-leases';
+import { hasReportDate } from './report-label';
+import type { RentManagerRow, ReportAudience } from './rent-manager-delinquency';
+
+/** Property headers as the reports print them → the series name of the hand-named .xlsx exports already
+ *  on file (verified against the 2026-08-21 files). An export of only some of a
+ *  series' properties still belongs to it, but cannot clear anyone (coversOnlyPartOfSeries). Same rule as BUCKETED_PROPERTY_HEADERS: add an entry only after
+ *  reading a real file's headers, never by fuzzy match. */
+const KNOWN_SERIES: ReadonlyArray<{ properties: readonly string[]; series: string }> = [
+  { properties: ['2000 Zettler Rd', '2012 Zettler Rd', '2800 Banwick Rd', '384 Old Morrison Rd', '4595 E 5th Ave'], series: 'Sepich Portfolio Delinquency' },
+  { properties: ['1100 Rarig Ave'], series: '1100 Rarig Delinquency' },
+  { properties: ['3034 Westerville Rd'], series: '3034 Westerville Delinquency' },
+  { properties: ['3540 E 5th Ave'], series: '3540 E 5th Delinquency' },
+  { properties: ['350 Highway Center'], series: '9620 State 350 Delinquency' },
+];
+
+const setKey = (properties: readonly string[]): string => [...new Set(properties.map((p) => p.trim().toLowerCase()))].sort().join(' + ');
+const SERIES_BY_PROPERTIES = new Map(KNOWN_SERIES.map((k) => [setKey(k.properties), k.series] as const));
+
+/** A name the portal chose, which says nothing about the content. */
+const PORTAL_NAME_RE = /^delinquency[\s_-]*\d{12,}/i;
+
+const isPortalName = (fileName: string): boolean => /\.xls$/i.test(fileName) || PORTAL_NAME_RE.test(fileName);
+
+/** The known series whose property set contains all of these, or null. */
+function parentSeries(properties: readonly string[]): string | null {
+  if (properties.length === 0) return null;
+  const has = new Set(properties.map((p) => p.trim().toLowerCase()));
+  return KNOWN_SERIES.find((k) => [...has].every((p) => k.properties.some((q) => q.toLowerCase() === p)))?.series ?? null;
+}
+
+/** True for a portal export naming only some of its known series' properties: the rest may have been left
+ *  out of the export, or have nobody delinquent, and the file cannot say which. A hand-named file is
+ *  taken at its name, as before. */
+export function coversOnlyPartOfSeries(fileName: string, properties: readonly string[]): boolean {
+  return isPortalName(fileName) && parentSeries(properties) !== null && !SERIES_BY_PROPERTIES.has(setKey(properties));
+}
+
+export function provenanceLabel(
+  fileName: string,
+  report: { audience: ReportAudience; asOfDate: Date; properties: readonly string[] },
+): string {
+  const ext = extname(fileName);
+  const who = report.audience === 'all' ? 'All tenants' : 'Current tenants';
+  if (isPortalName(fileName)) {
+    const key = setKey(report.properties);
+    const series = SERIES_BY_PROPERTIES.get(key) ?? parentSeries(report.properties) ?? `Rent Manager Delinquency ${key}`;
+    return `${series} [${who}, ${fileName.replace(/[[\]]/g, '')}] ${report.asOfDate.toISOString().slice(0, 10)}${ext}`;
+  }
+  // A hand-named .xlsx keeps its name; only an all-tenants one needs its audience recorded.
+  if (report.audience === 'current') return fileName;
+  const noExt = fileName.slice(0, fileName.length - ext.length);
+  const m = noExt.match(/^(.*?)([\s_-]+(?:\d{1,2}\.\d{1,2}\.\d{4}|\d{4}-\d{2}-\d{2}))$/);
+  return m ? `${m[1]} [${who}]${m[2]}${ext}` : `${noExt} [${who}]${ext}`;
+}
+
+export interface RmReport {
+  file: string;
+  sha256: string;
+  label: string;
+  audience: ReportAudience;
+  asOfDate: Date;
+  rows: readonly RentManagerRow[];
+  /** True when the file does not tie to its own printed totals, or covers only part of its series: it may
+   *  not replace another report. */
+  suspect?: boolean;
+}
+
+const rowKey = (r: RentManagerRow): string =>
+  JSON.stringify([r.property, r.unit ?? null, r.tenant, ...[r.d30, r.d60, r.d90, r.d90plus].map((n) => Math.round(n * 100))]);
+
+/** Files that add nothing to this sweep, with the reason (file → reason). Everything else is imported. */
+export function planRentManagerReports(reports: readonly RmReport[]): Map<string, string> {
+  const redundant = new Map<string, string>();
+  const bySha = new Map<string, string>();
+  // Keep the copy whose name places it in a series: a "(1)" browser copy would strand its records.
+  const rank = (r: RmReport): string => `${hasReportDate(r.label) ? 0 : 1}${r.file}`;
+  for (const r of [...reports].sort((a, b) => (rank(a) < rank(b) ? -1 : rank(a) > rank(b) ? 1 : 0))) {
+    const first = bySha.get(r.sha256);
+    if (first === undefined) bySha.set(r.sha256, r.file);
+    else redundant.set(r.file, `identical to ${basename(first)}`);
+  }
+  const distinct = reports.filter((r) => !redundant.has(r.file));
+  for (const r of distinct) {
+    for (const all of distinct) {
+      if (all === r || all.audience !== 'all' || all.suspect || reportSeriesKey(all.label) !== reportSeriesKey(r.label)) continue;
+      if (all.asOfDate.getTime() > r.asOfDate.getTime()) {
+        redundant.set(r.file, `superseded by the newer all-tenants export ${basename(all.file)}`);
+        break;
+      }
+      // Same date: the current-tenants list must repeat the all-tenants list's current rows exactly. Any
+      // difference is a real disagreement, so both are imported and the conflict is held for a person.
+      if (
+        r.audience === 'current' &&
+        all.asOfDate.getTime() === r.asOfDate.getTime() &&
+        r.rows.map(rowKey).sort().join('\n') === all.rows.filter((x) => !x.pastTenant).map(rowKey).sort().join('\n')
+      ) {
+        redundant.set(r.file, `same date and same current tenants as the all-tenants export ${basename(all.file)}`);
+        break;
+      }
+    }
+  }
+  return redundant;
+}
