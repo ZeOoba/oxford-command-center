@@ -62,10 +62,13 @@ export interface RmDetailCell {
  *  'all' report means a zero balance; on a 'current' report it can also mean the tenant moved out owing. */
 export type ReportAudience = 'all' | 'current';
 
-/** One tenant block. `unit` and `pastTenant` are set only when the report carries them. */
+/** One tenant block. `unit` and `pastTenant` are set only when the report carries them. `untied` marks a
+ *  block whose signed charges miss its printed subtotal, or with an amount that has no date or charge name:
+ *  its buckets are too low or wrong, so it must not be written. */
 export interface RentManagerRow extends ArAgingRow {
   unit?: string;
   pastTenant?: true;
+  untied?: true;
 }
 
 export interface PropertyTotalMismatch {
@@ -197,9 +200,11 @@ export function parseRentManagerRows(cells: readonly RmDetailCell[], asOfDate: D
   // a bucket is never negative, so comparing the buckets would report missing rows for every credit.
   const netTotals: number[] = [];
   let curNet = 0;
+  let curIncomplete = false;
 
   function resetAcc(): void {
     curNet = 0;
+    curIncomplete = false;
     acc = { d30: 0, d60: 0, d90: 0, d90plus: 0 };
   }
 
@@ -215,6 +220,7 @@ export function parseRentManagerRows(cells: readonly RmDetailCell[], asOfDate: D
         subtotalMismatches.push({ tenant: curTenant, property: curTenantProperty, computedTotal, reportedTotal });
       }
     }
+    const untied = curIncomplete || (reportedTotal !== null && Math.round((curNet - reportedTotal) * 100) !== 0);
     rows.push({
       tenant: curTenant,
       property: curTenantProperty,
@@ -224,6 +230,7 @@ export function parseRentManagerRows(cells: readonly RmDetailCell[], asOfDate: D
       d90plus: toCents(acc.d90plus),
       ...(curUnit === null ? {} : { unit: curUnit }),
       ...(curPast ? { pastTenant: true as const } : {}),
+      ...(untied ? { untied: true as const } : {}),
     });
     netTotals.push(curNet);
     curTenant = null;
@@ -286,7 +293,8 @@ export function parseRentManagerRows(cells: readonly RmDetailCell[], asOfDate: D
       flush(reportedTotal);
       continue;
     }
-    // Anything else (a stray blank row) is ignored.
+    // An amount with a charge but no date (or the reverse) cannot be aged; anything else is a stray blank row.
+    if ((cell.rentAmount ?? 0) !== 0 || (cell.otherAmount ?? 0) !== 0) curIncomplete = true;
   }
   flush(null); // defensive end-of-sheet close, in case the last block had no subtotal row
 
@@ -453,7 +461,16 @@ function parsePage(ws: ExcelJS.Worksheet, firstRow: number, lastRow: number): Re
   const page = parseRentManagerRows(cells, asOfDate);
   // A page for a property with nobody delinquent may print only its "Property:" title line.
   const properties = titleProperty !== null && !page.properties.includes(titleProperty) ? [titleProperty, ...page.properties] : page.properties;
-  return { ...page, audience, properties };
+  // Rows on such a page carry no property header of their own either.
+  const named = <T extends { property: string | null }>(xs: T[]): T[] => xs.map((x) => ({ ...x, property: x.property ?? titleProperty }));
+  return {
+    ...page,
+    audience,
+    properties,
+    rows: named(page.rows),
+    subtotalMismatches: named(page.subtotalMismatches),
+    propertyTotalMismatches: named(page.propertyTotalMismatches),
+  };
 }
 
 /**

@@ -31,6 +31,17 @@ export function cacheKey(rawName: string): string {
   return rawName.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').trim().replace(/\s+/g, ' ');
 }
 
+const PAST_PREFIX = 'past::';
+
+/** Key for a ruling on a PAST tenant (past-tenants.ts). cacheKey() output never contains ':', so it cannot
+ *  collide with a current tenant's key. */
+export const pastCacheKey = (tenant: string): string => `${PAST_PREFIX}${cacheKey(tenant)}`;
+
+/** The tenant name behind a stored key, and whether the ruling is for a past tenant. */
+export function parseCacheKey(key: string): { name: string; past: boolean } {
+  return key.startsWith(PAST_PREFIX) ? { name: key.slice(PAST_PREFIX.length), past: true } : { name: key, past: false };
+}
+
 export interface MappingCache {
   /** normalizedName → leaseId. 'SKIP' means user explicitly chose to omit this tenant. */
   entries: Record<string, string>;

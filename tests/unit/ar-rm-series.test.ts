@@ -1,6 +1,6 @@
 // Series identity for Rent Manager exports whose filename carries no date (OI-415).
 import { describe, it, expect } from 'vitest';
-import { coversOnlyPartOfSeries, provenanceLabel, planRentManagerReports, type RmReport } from '../../server/ar/rm-report-series';
+import { coversOnlyPartOfSeries, provenanceLabel, planRentManagerReports, splitBySeries, type RmReport } from '../../server/ar/rm-report-series';
 import { reportSeriesKey } from '../../server/ar/clear-dropped-leases';
 import { labelAudience } from '../../server/ar/report-label';
 import { SEPICH_PROPERTIES } from './helpers-rm-export';
@@ -90,5 +90,25 @@ describe('planRentManagerReports', () => {
     const named = report('Sample Delinquency 8.21.2026.xlsx', 'current', '2026-08-21', [r('Alpha', 100)], 'same');
     const copy = report('Sample Delinquency 8.21.2026 (1).xlsx', 'current', '2026-08-21', [r('Alpha', 100)], 'same');
     expect([...planRentManagerReports([copy, named]).keys()]).toEqual([copy.file]);
+  });
+});
+
+describe('splitBySeries', () => {
+  const file = 'Delinquency_202610131852502490.xls';
+  const row = (property: string | null) => ({ tenant: `T ${property}`, property, d30: 1, d60: 0, d90: 0, d90plus: 0 });
+  const parsed = (properties: readonly string[], rows = properties.map(row)) => ({
+    rows, asOfDate: asOf('2026-10-13'), audience: 'all' as const, properties: [...properties], subtotalMismatches: [],
+    propertyTotalMismatches: [{ property: '1100 Rarig Ave', computedTotal: 1, reportedTotal: 2 }],
+  });
+  it('gives each known series its properties and every other property its own report', () => {
+    const parts = splitBySeries(file, parsed([...SEPICH_PROPERTIES, '1100 Rarig Ave', '10 Sample Rd', '20 Sample Rd']))!;
+    expect(parts.map((p) => p.properties)).toEqual([[...SEPICH_PROPERTIES], ['1100 Rarig Ave'], ['10 Sample Rd'], ['20 Sample Rd']]);
+    expect(parts.map((p) => p.rows.length)).toEqual([5, 1, 1, 1]);
+    expect(parts.map((p) => p.propertyTotalMismatches.length)).toEqual([0, 1, 0, 0]);
+  });
+  it('leaves a single-series or hand-named file whole, and refuses a row it cannot place', () => {
+    expect(splitBySeries(file, parsed(SEPICH_PROPERTIES))).toHaveLength(1);
+    expect(splitBySeries('All of it 10.13.2026.xlsx', parsed(['10 Sample Rd', '1100 Rarig Ave']))).toHaveLength(1);
+    expect(splitBySeries(file, parsed(['10 Sample Rd', '1100 Rarig Ave'], [row(null)]))).toBeNull();
   });
 });

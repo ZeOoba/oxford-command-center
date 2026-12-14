@@ -20,29 +20,31 @@
  * Run:  npx tsx scripts/seed-ar-mappings.ts
  */
 import { readFileSync } from 'node:fs';
-import { loadCache, saveCache, cacheKey } from '../server/ar/mapping-cache';
+import { loadCache, saveCache, cacheKey, pastCacheKey } from '../server/ar/mapping-cache';
 import { refuseIfSynthetic } from '../server/real-data-status';
 
 interface Confirmed {
   /** PM export name, exactly as the export spells it. */
   name: string;
   leaseId: string;
+  /** True for a ruling on a past tenant (an ended lease), which has its own key. */
+  past?: boolean;
   /** Why it is safe (the property corroboration). */
   why: string;
 }
 
 /** [PM export name, Lease.id, why it is safe], from the local table. */
-const CONFIRMED: ReadonlyArray<readonly [string, string, string]> = (
+const CONFIRMED: ReadonlyArray<readonly [string, string, string, boolean]> = (
   JSON.parse(readFileSync(new URL('../config/local/ar-seed-mappings.json', import.meta.url), 'utf8')) as { confirmed: Confirmed[] }
-).confirmed.map((c) => [c.name, c.leaseId, c.why] as const);
+).confirmed.map((c) => [c.name, c.leaseId, c.why, c.past === true] as const);
 
 async function main(): Promise<void> {
   // Writes manifest files (real firm data) in place: never on synthetic stand-ins outside CI / tests, or
   // it would mix real records into a seeded file (refute 2026-11-11, F13).
   refuseIfSynthetic('seed-ar-mappings');
   const cache = loadCache();
-  for (const [name, leaseId, why] of CONFIRMED) {
-    const key = cacheKey(name);
+  for (const [name, leaseId, why, past] of CONFIRMED) {
+    const key = past ? pastCacheKey(name) : cacheKey(name);
     // Object.hasOwn guard (2026-08-24, PR #302 review): CONFIRMED above is hardcoded, not untrusted
     // input, so this is defense-in-depth rather than a live gap — but it keeps every cacheEntries
     // lookup site in the AR subsystem consistent with the same guard.

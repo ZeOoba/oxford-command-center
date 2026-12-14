@@ -11,7 +11,8 @@ export interface SynTenant {
   name: string;
   unit: string | null;
   past?: boolean;
-  charges: Array<{ date: string; rent?: number; other?: number }>;
+  /** A null date prints a blank Date cell. */
+  charges: Array<{ date: string | null; rent?: number; other?: number }>;
 }
 export interface SynPage {
   property: string;
@@ -42,7 +43,7 @@ function propertyBody(p: SynPage): XlsCell[][] {
           10: c.rent ?? null,
           11: c.other ?? null,
           12: c.rent !== undefined ? 'Rent Charge' : 'Late Charge',
-          15: day(c.date),
+          15: c.date === null ? null : day(c.date),
           16: 0,
         }),
       ),

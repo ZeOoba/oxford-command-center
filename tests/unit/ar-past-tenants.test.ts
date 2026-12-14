@@ -68,4 +68,10 @@ describe('leasesNotProvenPaid', () => {
     expect([held('B', 'Suite B'), held('102', '101-103'), held('Ste. 102', 'Unit 102'), held('REAR', 'B')]).toEqual([true, true, true, true]);
     expect([held('C', 'Suite B'), held('104', '101-103'), held('billboard', 'B')]).toEqual([false, false, false]);
   });
+  it('treats a label naming several suites or a letter range as unknown, and ignores leading zeros', () => {
+    const held = (rowUnit: string, leaseUnit: string) =>
+      leasesNotProvenPaid({ audience: 'all', unresolvedPast: [past('Totally Different', rowUnit)] }, ['x'], [lease('x', 'Zed Holdings LLC', leaseUnit, true)]).size === 1;
+    expect([held('#1 & #2', '1'), held('A-C', 'B'), held('02', '2'), held('H', 'F - J')]).toEqual([true, true, true, true]);
+    expect([held('02', '3'), held('A', 'B')]).toEqual([false, false]);
+  });
 });

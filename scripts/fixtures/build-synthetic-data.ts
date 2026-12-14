@@ -48,6 +48,7 @@
 // name / address / tenant / company / person / email fields (plus their distinctive word tokens) is
 // grepped across every synthetic output; any hit fails the run (exit 1). Hits are reported by
 // file:line and term length only, never by the real term.
+import { parseCacheKey, pastCacheKey } from '../../server/ar/mapping-cache';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
@@ -2420,15 +2421,28 @@ function transformCalibration(ctx: Ctx, rows: Json, obsIds: Map<string, string>,
 function transformArCache(ctx: Ctx, ids: Ids, c: Obj): Obj {
   const entries: Obj = {};
   for (const [k, v] of Object.entries((c['entries'] as Obj | undefined) ?? {})) {
-    entries[normKey(ctx.a.alias('arName', k)!)] = v === 'SKIP' ? 'SKIP' : (refLeaseId(ctx, ids, String(v)));
+    const { name, past } = parseCacheKey(k);
+    const fake = ctx.a.alias('arName', name)!;
+    entries[past ? pastCacheKey(fake) : normKey(fake)] = v === 'SKIP' ? 'SKIP' : (refLeaseId(ctx, ids, String(v)));
   }
   return { ...c, entries };
+}
+
+/** A Format B (unit-only) queue row: its `tenant` is "<property> / <unit>", not a name. Rows
+ *  queued before those fields existed are known by the label alone. */
+const isUnitRow = (r: Obj): boolean => r['unit'] !== undefined || String(r['tenant']).startsWith(`${str(r['property']) ?? 'unknown property'} / `);
+
+/** The tenant names in the AR review queue. */
+function queueNames(rows: Json): string[] {
+  if (!Array.isArray(rows)) return [];
+  return (rows as Obj[]).filter((r) => !isUnitRow(r)).flatMap((r) => (typeof r['tenant'] === 'string' && r['tenant'].trim() ? [r['tenant']] : []));
 }
 
 function transformReviewQueue(ctx: Ctx, ids: Ids, rows: Json): Json {
   if (!Array.isArray(rows)) return rows;
   return (rows as Obj[]).map((r, i) => {
     const q = walk(ctx, r, 'review', SNAP_MONEY, SNAP_KEEP, set('reason'), `ar-review[${i}]`) as Obj;
+    if (!isUnitRow(r) && typeof r['tenant'] === 'string' && r['tenant'].trim()) q['tenant'] = ctx.a.alias('arName', r['tenant'])!;
     if (typeof r['proposedLeaseId'] === 'string') q['proposedLeaseId'] = refLeaseId(ctx, ids, r['proposedLeaseId']);
     return q;
   });
@@ -2621,7 +2635,9 @@ export async function build(
   }
   if (dataset) for (const l of (dataset['leases'] as Obj[] | undefined) ?? []) ctx.a.alias('company', str(l['tenant']));
   const arCache = have('data/ar-mapping-cache.json') ? (readJson(root, 'data/ar-mapping-cache.json') as Obj) : null;
-  if (arCache) for (const k of Object.keys((arCache['entries'] as Obj | undefined) ?? {})) ctx.a.alias('arName', k);
+  if (arCache) for (const k of Object.keys((arCache['entries'] as Obj | undefined) ?? {})) ctx.a.alias('arName', parseCacheKey(k).name);
+  // Most review-queue names are former tenants, on no roster and in no cache: only the queue knows them.
+  if (have('data/ar/review-queue.json')) for (const n of queueNames(readJson(root, 'data/ar/review-queue.json'))) ctx.a.alias('arName', n);
   // AR-only (former-tenant) lease registry (server/ar/ar-only-leases.ts): its tenants are on no roster,
   // so their names are registered here, the same way arBalances registers them (company / person).
   const arOnlyReal = have(AR_ONLY_REL) ? parseArOnlyLeases(readJson(root, AR_ONLY_REL), AR_ONLY_REL) : [];

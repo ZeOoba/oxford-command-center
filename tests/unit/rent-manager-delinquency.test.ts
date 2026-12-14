@@ -83,7 +83,7 @@ describe('parseRentManagerRows — bucket computation', () => {
   it('flags a subtotal mismatch (computed vs reported) without dropping the row', () => {
     const cells = [tenantCharge('Bad', { rent: 100 }, 'Rent Charge', new Date(Date.UTC(2026, 6, 1))), subtotal(999, 0)];
     const r = parseRentManagerRows(cells, ASOF);
-    expect(r.rows).toEqual([{ tenant: 'Bad', property: null, d30: 100, d60: 0, d90: 0, d90plus: 0 }]);
+    expect(r.rows).toEqual([{ tenant: 'Bad', property: null, d30: 100, d60: 0, d90: 0, d90plus: 0, untied: true }]);
     expect(r.subtotalMismatches).toEqual([{ tenant: 'Bad', property: null, computedTotal: 100, reportedTotal: 999 }]);
   });
 

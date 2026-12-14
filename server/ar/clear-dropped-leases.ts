@@ -106,7 +106,8 @@ export interface SweepReportInfo {
   /** Leases whose absence from THIS report does not prove they paid (past-tenants.ts). */
   holdLeaseIds?: ReadonlySet<string>;
   /** True when the report covers only some of its series' properties: it never proves an absent tenant
-   *  paid, so it is not considered here at all (its unresolved rows still count). */
+   *  paid, but an all-tenants one can still hold a lease (holdLeaseIds), and its unresolved rows count.
+   *  Evidence kept from earlier sweeps (all-tenants-evidence.ts) is passed the same way. */
   partial?: boolean;
 }
 
@@ -151,6 +152,7 @@ function computeClearsAndHolds(
   // can share one, and file order must not choose between them.
   const seriesNewest = new Map<string, Proof[]>();
   const seriesNewestAll = new Map<string, Proof[]>();
+  const seriesHolders = new Map<string, Proof[]>(); // every dated all-tenants report, partial ones included
   const seriesUnresolved = new Set<string>();
   const addNewest = (map: Map<string, Proof[]>, key: string, proof: Proof): void => {
     const cur = map.get(key);
@@ -161,8 +163,10 @@ function computeClearsAndHolds(
   for (const r of [...sweepReports].sort((a, b) => (preferredSource(a.sourceFile, b.sourceFile) ? -1 : preferredSource(b.sourceFile, a.sourceFile) ? 1 : 0))) {
     const key = reportSeriesKey(r.sourceFile);
     if (r.hadUnresolvedRow) seriesUnresolved.add(key);
-    if (r.partial || !r.asOfDate || Number.isNaN(r.asOfDate.getTime())) continue;
+    if (!r.asOfDate || Number.isNaN(r.asOfDate.getTime())) continue;
     const proof: Proof = { ...r, asOfDate: r.asOfDate };
+    if (r.audience === 'all') seriesHolders.set(key, [...(seriesHolders.get(key) ?? []), proof]);
+    if (r.partial) continue;
     addNewest(seriesNewest, key, proof);
     if (r.audience === 'all') addNewest(seriesNewestAll, key, proof);
   }
@@ -185,6 +189,9 @@ function computeClearsAndHolds(
     if (series.some((p) => writtenFromFile.has(`${leaseId}::${p.sourceFile}`))) continue; // written from THIS series' newest report this sweep
     if (asOfMs(existing) >= series[0]!.asOfDate.getTime()) continue; // already current (or already the zero record)
     const all = (seriesNewestAll.get(key) ?? []).filter((p) => p.asOfDate.getTime() > asOfMs(existing));
+    // Holders count unless a newer full all-tenants report replaced them, or the record is newer.
+    const fullAllDate = seriesNewestAll.get(key)?.[0]!.asOfDate.getTime() ?? -Infinity;
+    const holders = (seriesHolders.get(key) ?? []).filter((p) => p.asOfDate.getTime() > asOfMs(existing) && p.asOfDate.getTime() >= fullAllDate);
     // An all-tenants report that holds the lease names a past tenant who may be this one, so no
     // current-tenants report may overrule it. Otherwise the newest report decides if it can speak for the
     // lease (absent from a current list may just mean moved out), and the all-tenants one if it cannot.
@@ -192,7 +199,7 @@ function computeClearsAndHolds(
     const sameDateAsAll = all.length > 0 && all[0]!.asOfDate.getTime() === series[0]!.asOfDate.getTime();
     const newestSpeaks =
       !sameDateAsAll && !holds(series) && !(labelAudience(existing.sourceFile) === 'all' && series.some((p) => p.audience === 'current'));
-    const proof = holds(all) ? undefined : newestSpeaks ? series[0] : all[0];
+    const proof = holds(holders) ? undefined : newestSpeaks ? series[0] : all[0];
     if (!proof) {
       held.push(leaseId);
       continue;

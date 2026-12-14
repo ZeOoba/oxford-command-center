@@ -19,8 +19,10 @@
 //      when no current tenant in the report has the name: a ruled tenant who then moved out.
 //   3. A past account's balance overwritten. A lease reached from both a current and a past account
 //      owes the sum, but the next current-tenants report prints only the current half.
+//
+// A hold outlives its sweep: all-tenants-evidence.ts keeps the unsettled rows.
 
-import { cacheKey } from './mapping-cache';
+import { cacheKey, pastCacheKey } from './mapping-cache';
 import { reportSeriesKey } from './clear-dropped-leases';
 import { hasPastAccountTag } from './report-label';
 import { asOfMs, type DatedArrearsWrite } from './resolve-latest';
@@ -39,15 +41,16 @@ export interface RosterLease {
   live: boolean;
 }
 
-/** cacheKey() output never contains ':', so this cannot collide with a current tenant's key. */
-export const pastCacheKey = (tenant: string): string => `past::${cacheKey(tenant)}`;
+/** A past row nobody has settled. `ruledLeaseId` is the lease a person tied it to when the importer could
+ *  not write there (the lease is live, or the row's charges do not add up). */
+export type UnresolvedPastRow = RentManagerRow & { ruledLeaseId?: string };
 
 export interface PastPartition {
   write: MergedRow[];
   review: ArReviewRow[];
   skipped: number;
   /** The rows behind `review`, kept whole (with unit) for leasesNotProvenPaid. */
-  unresolved: RentManagerRow[];
+  unresolved: UnresolvedPastRow[];
 }
 
 export function partitionPastTenantRows(
@@ -62,7 +65,7 @@ export function partitionPastTenantRows(
   const liveById = new Map(roster.map((l) => [l.id, l.live] as const));
   const write: Array<{ leaseId: string; arrears: { d30: number; d60: number; d90: number; d90plus: number }; tenant: string }> = [];
   const review: ArReviewRow[] = [];
-  const unresolved: RentManagerRow[] = [];
+  const unresolved: UnresolvedPastRow[] = [];
   let skipped = 0;
   for (const row of rows) {
     const { tenant, property, d30, d60, d90, d90plus } = row;
@@ -73,17 +76,19 @@ export function partitionPastTenantRows(
       skipped++;
       continue;
     }
-    if (cached !== undefined && liveById.get(cached) === false) {
+    if (cached !== undefined && liveById.get(cached) === false && !row.untied) {
       write.push({ leaseId: cached, arrears: { d30, d60, d90, d90plus }, tenant });
       continue;
     }
     const why =
       cached === undefined
         ? 'no confirmed mapping'
-        : liveById.has(cached)
-          ? `mapped to ${cached}, which is a live lease`
-          : `mapped to ${cached}, which is not in the lease roster`;
-    unresolved.push(row);
+        : liveById.get(cached) === false
+          ? `mapped to ${cached}, but its charges do not add up to its printed subtotal`
+          : liveById.has(cached)
+            ? `mapped to ${cached}, which is a live lease`
+            : `mapped to ${cached}, which is not in the lease roster`;
+    unresolved.push(cached === undefined ? row : { ...row, ruledLeaseId: cached });
     review.push({
       tenant,
       property,
@@ -98,7 +103,9 @@ export function partitionPastTenantRows(
       reason: `past tenant on an all-tenants export (${why}) — set "${key}" in the AR mapping cache to the ended lease's id, or to SKIP`,
     });
   }
-  return { write: mergeByLease(write), review, skipped, unresolved };
+  // A lease with one unsettled account gets no write from the others: their sum would be too low.
+  const incomplete = new Set(unresolved.map((r) => r.ruledLeaseId));
+  return { write: mergeByLease(write.filter((w) => !incomplete.has(w.leaseId))), review, skipped, unresolved };
 }
 
 /** A token the two sides can be compared on: a suite ("B", "A12", "2802") or a known named space. Any
@@ -109,14 +116,15 @@ const COMPARABLE_UNIT_RE = /^(?:[A-Z]{0,2}\d{1,5}|[A-Z]|BILLBOARD)$/;
  *  read as one. "10 Sample Rd #B" is suite B: the portal prints the street address before the "#". */
 function unitTokens(unit: string | null | undefined): Set<string> | null {
   if (!unit || /multi/i.test(unit)) return null;
+  if (unit.indexOf('#') !== unit.lastIndexOf('#')) return null; // several suites in one label
   const label = unit.slice(unit.lastIndexOf('#') + 1).replace(/^\s*(?:suite|ste|units?)\b\.?\s*/i, '');
   const range = label.match(/^\s*(\d{1,5})\s*[-–]\s*(\d{1,5})\s*$/);
   if (range) {
     const [lo, hi] = [Number(range[1]), Number(range[2])];
     return hi < lo || hi - lo > 200 ? null : new Set(Array.from({ length: hi - lo + 1 }, (_, i) => String(lo + i)));
   }
-  if (/\d\s*[-–]/.test(label)) return null; // a range mixed with letters or other units
-  const tokens = [...expandUnitTokens(label)].filter((t) => t !== '');
+  if (/\d\s*[-–]|\b[A-Z]\s*[-–]\s*[A-Z]\b/i.test(label)) return null; // a letter range, or one mixed with other units
+  const tokens = [...expandUnitTokens(label)].filter((t) => t !== '').map((t) => t.replace(/^0+(?=\d+$)/, ''));
   return tokens.length > 0 && tokens.every((t) => COMPARABLE_UNIT_RE.test(t)) ? new Set(tokens) : null;
 }
 
@@ -130,7 +138,7 @@ function couldBe(row: RentManagerRow, lease: RosterLease): boolean {
 
 /** Of `leaseIds`, those this report cannot prove paid even though it does not list them. */
 export function leasesNotProvenPaid(
-  report: { audience: ReportAudience; unresolvedPast: readonly RentManagerRow[] },
+  report: { audience: ReportAudience; unresolvedPast: readonly UnresolvedPastRow[] },
   leaseIds: readonly string[],
   roster: readonly RosterLease[],
 ): Set<string> {
@@ -139,29 +147,49 @@ export function leasesNotProvenPaid(
     leaseIds.filter((id) => {
       const lease = byId.get(id);
       if (report.audience === 'current' && !lease?.live) return true;
-      return report.unresolvedPast.some((row) => lease === undefined || couldBe(row, lease));
+      return report.unresolvedPast.some((row) => row.ruledLeaseId === id || lease === undefined || couldBe(row, lease));
     }),
   );
 }
 
-/** Split off the rows of current-tenants reports that would replace a balance including a past account
- *  (one of `records` whose label carries the past-account tag). They print only the current half, so the
- *  record stays until an all-tenants report of its series supersedes it. */
+export interface SplitReport {
+  sourceFile: string;
+  asOfDate: Date | null;
+  audience?: ReportAudience;
+  partial?: boolean;
+  hadUnresolvedRow: boolean;
+  unresolvedPast: readonly UnresolvedPastRow[];
+  /** Leases this report's current rows write while a past account that may be theirs is unsettled. */
+  halfOnly: ReadonlySet<string>;
+}
+
+/** Split off the rows that would replace a balance including a past account (one of `records` whose label
+ *  carries the past-account tag) with the current half alone: every row of a current-tenants report, and an
+ *  all-tenants row whose own past half is unsettled. The record stays until an all-tenants report that can
+ *  speak for the lease supersedes it: one that covers the whole series, adds up, and leaves nothing
+ *  unsettled that could be this lease. */
 export function splitPartialReplacements(
   rows: readonly DatedArrearsWrite[],
   records: ReadonlyArray<Pick<DatedArrearsWrite, 'leaseId' | 'arrears'>>,
-  reports: ReadonlyArray<{ sourceFile: string; asOfDate: Date | null; audience?: ReportAudience }>,
+  reports: readonly SplitReport[],
+  roster: readonly RosterLease[],
 ): { kept: DatedArrearsWrite[]; dropped: DatedArrearsWrite[] } {
-  const currentOnly = new Set(reports.filter((r) => r.audience === 'current').map((r) => r.sourceFile));
+  const bySource = new Map(reports.map((r) => [r.sourceFile, r] as const));
   const tagged = records.filter((r) => hasPastAccountTag(r.arrears.sourceFile ?? ''));
+  const speaksFor = (r: SplitReport, leaseId: string): boolean =>
+    r.audience === 'all' && !r.partial && !r.hadUnresolvedRow && !r.halfOnly.has(leaseId) && leasesNotProvenPaid({ audience: 'all', unresolvedPast: r.unresolvedPast }, [leaseId], roster).size === 0;
   const protectedFrom = (row: DatedArrearsWrite): boolean =>
     tagged.some((t) => {
       if (t.leaseId !== row.leaseId || asOfMs(row.arrears) < asOfMs(t.arrears)) return false;
       const series = reportSeriesKey(t.arrears.sourceFile ?? '');
-      return !reports.some((r) => r.audience === 'all' && r.asOfDate !== null && r.asOfDate.getTime() > asOfMs(t.arrears) && reportSeriesKey(r.sourceFile) === series);
+      return !reports.some((r) => r.asOfDate !== null && r.asOfDate.getTime() > asOfMs(t.arrears) && reportSeriesKey(r.sourceFile) === series && speaksFor(r, row.leaseId));
     });
+  const halfRow = (row: DatedArrearsWrite): boolean => {
+    const report = bySource.get(row.arrears.sourceFile ?? ''); // a tagged row's label is not a report's own
+    return report !== undefined && (report.audience === 'current' || report.halfOnly.has(row.leaseId));
+  };
   const kept: DatedArrearsWrite[] = [];
   const dropped: DatedArrearsWrite[] = [];
-  for (const row of rows) (currentOnly.has(row.arrears.sourceFile ?? '') && protectedFrom(row) ? dropped : kept).push(row);
+  for (const row of rows) (halfRow(row) && protectedFrom(row) ? dropped : kept).push(row);
   return { kept, dropped };
 }

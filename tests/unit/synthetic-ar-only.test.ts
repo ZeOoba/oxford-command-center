@@ -7,6 +7,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { build } from '../../scripts/fixtures/build-synthetic-data';
+import { partitionPastTenantRows } from '../../server/ar/past-tenants';
 import { AR_ONLY_LEASES_REL, parseArOnlyLeases } from '../../server/ar/ar-only-leases';
 
 const FIXTURES = join(process.cwd(), 'fixtures', 'synthetic');
@@ -114,4 +115,20 @@ describe('synthetic generator: AR-only registry stand-in', () => {
     const reg = parseArOnlyLeases(JSON.parse(readFileSync(join(FIXTURES, AR_ONLY_LEASES_REL), 'utf8')), 'committed');
     expect(reg.map((l) => l.id)).toEqual(['synthetic-sentinel-no-such-lease']);
   });
+
+  it('replaces the names of past tenants that only the review queue knows, and keeps a past ruling a past ruling', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'synthetic-past-queue-'));
+    put(root, SNAP, JSON.parse(readFileSync(join(FIXTURES, SNAP), 'utf8')));
+    put(root, CACHE, { entries: { 'past::quillon movers inc': 'SKIP' }, savedAt: '' });
+    const names = ['Wexlorne Upholstery LLC', 'Dorvane, Hilbert'];
+    const { review } = partitionPastTenantRows(names.map((tenant) => ({ tenant, property: '10 Sample Rd', d30: 1, d60: 0, d90: 0, d90plus: 0 })), {}, [], []);
+    const unitRow = { ...review[0]!, tenant: '10 Sample Rd / C 4 (storage)' };
+    put(root, 'data/ar/review-queue.json', [...review, unitRow].map((r) => ({ ...r, sourceFile: 'x.xls', queuedAt: '2026-10-13T00:00:00.000Z' })));
+    const out = await build(root, false);
+    expect(out.contents.get('data/ar/review-queue.json')!.toLowerCase()).not.toMatch(/wexlorne|dorvane|hilbert/);
+    expect(out.contents.get('data/ar/review-queue.json')!).toContain('10 Sample Rd / C 4 (storage)');
+    const keys = Object.keys((JSON.parse(out.contents.get(CACHE)!) as { entries: O }).entries);
+    expect(keys).toEqual([expect.stringMatching(/^past::/)]);
+    expect(keys[0]).not.toContain('quillon');
+  }, 120_000);
 });

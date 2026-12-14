@@ -16,7 +16,7 @@
 import { basename, extname } from 'node:path';
 import { reportSeriesKey } from './clear-dropped-leases';
 import { hasReportDate } from './report-label';
-import type { RentManagerRow, ReportAudience } from './rent-manager-delinquency';
+import type { RentManagerParseResult, RentManagerRow, ReportAudience } from './rent-manager-delinquency';
 
 /** Property headers as the reports print them → the series name of the hand-named .xlsx exports already
  *  on file (verified against the 2026-08-21 files). An export of only some of a
@@ -52,6 +52,28 @@ export function coversOnlyPartOfSeries(fileName: string, properties: readonly st
   return isPortalName(fileName) && parentSeries(properties) !== null && !SERIES_BY_PROPERTIES.has(setKey(properties));
 }
 
+/** One report per series for a portal export that spans several: each known series' properties together,
+ *  and every other property on its own. Labelled as a whole, such a file would start a series of its own,
+ *  so it would clear nobody and strand every balance it wrote. Null when a row names no property. */
+export function splitBySeries(fileName: string, parsed: RentManagerParseResult): RentManagerParseResult[] | null {
+  const norm = (p: string): string => p.trim().toLowerCase();
+  const groupOf = (p: string): string => parentSeries([p]) ?? norm(p);
+  const groups = [...new Set(parsed.properties.map(groupOf))];
+  if (!isPortalName(fileName) || groups.length < 2) return [parsed];
+  if (parsed.rows.some((r) => r.property === null)) return null;
+  return groups.map((g) => {
+    // A totals mismatch that names no property could be any of them, so it counts against all.
+    const mine = <T extends { property: string | null }>(xs: readonly T[]): T[] => xs.filter((x) => x.property === null || groupOf(x.property) === g);
+    return {
+      ...parsed,
+      properties: parsed.properties.filter((p) => groupOf(p) === g),
+      rows: mine(parsed.rows),
+      subtotalMismatches: mine(parsed.subtotalMismatches),
+      propertyTotalMismatches: mine(parsed.propertyTotalMismatches),
+    };
+  });
+}
+
 export function provenanceLabel(
   fileName: string,
   report: { audience: ReportAudience; asOfDate: Date; properties: readonly string[] },
@@ -72,6 +94,8 @@ export function provenanceLabel(
 
 export interface RmReport {
   file: string;
+  /** Key in planRentManagerReports' result when one file yields several reports. Default: `file`. */
+  id?: string;
   sha256: string;
   label: string;
   audience: ReportAudience;
@@ -85,7 +109,9 @@ export interface RmReport {
 const rowKey = (r: RentManagerRow): string =>
   JSON.stringify([r.property, r.unit ?? null, r.tenant, ...[r.d30, r.d60, r.d90, r.d90plus].map((n) => Math.round(n * 100))]);
 
-/** Files that add nothing to this sweep, with the reason (file → reason). Everything else is imported. */
+const idOf = (r: RmReport): string => r.id ?? r.file;
+
+/** Reports that add nothing to this sweep, with the reason (id → reason). Everything else is imported. */
 export function planRentManagerReports(reports: readonly RmReport[]): Map<string, string> {
   const redundant = new Map<string, string>();
   const bySha = new Map<string, string>();
@@ -94,14 +120,14 @@ export function planRentManagerReports(reports: readonly RmReport[]): Map<string
   for (const r of [...reports].sort((a, b) => (rank(a) < rank(b) ? -1 : rank(a) > rank(b) ? 1 : 0))) {
     const first = bySha.get(r.sha256);
     if (first === undefined) bySha.set(r.sha256, r.file);
-    else redundant.set(r.file, `identical to ${basename(first)}`);
+    else redundant.set(idOf(r), `identical to ${basename(first)}`);
   }
-  const distinct = reports.filter((r) => !redundant.has(r.file));
+  const distinct = reports.filter((r) => !redundant.has(idOf(r)));
   for (const r of distinct) {
     for (const all of distinct) {
       if (all === r || all.audience !== 'all' || all.suspect || reportSeriesKey(all.label) !== reportSeriesKey(r.label)) continue;
       if (all.asOfDate.getTime() > r.asOfDate.getTime()) {
-        redundant.set(r.file, `superseded by the newer all-tenants export ${basename(all.file)}`);
+        redundant.set(idOf(r), `superseded by the newer all-tenants export ${basename(all.file)}`);
         break;
       }
       // Same date: the current-tenants list must repeat the all-tenants list's current rows exactly. Any
@@ -111,7 +137,7 @@ export function planRentManagerReports(reports: readonly RmReport[]): Map<string
         all.asOfDate.getTime() === r.asOfDate.getTime() &&
         r.rows.map(rowKey).sort().join('\n') === all.rows.filter((x) => !x.pastTenant).map(rowKey).sort().join('\n')
       ) {
-        redundant.set(r.file, `same date and same current tenants as the all-tenants export ${basename(all.file)}`);
+        redundant.set(idOf(r), `same date and same current tenants as the all-tenants export ${basename(all.file)}`);
         break;
       }
     }
