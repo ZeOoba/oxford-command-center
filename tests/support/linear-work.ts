@@ -6,7 +6,8 @@
 // touch. The count is the same on an idle and a saturated machine.
 //
 // What the count cannot see: time spent INSIDE one native call (a backtracking regex, whole-string
-// exec) and index loops that call no wrapped built-in. For those there is only the CPU ceiling,
+// exec), index loops that call no wrapped built-in, repeated flattening of a string grown with +=,
+// object spread, and any built-in not listed below. For those there is only the CPU ceiling,
 // several times the matcher's normal cost, so it catches a severe slowdown and not a mild one. It
 // is CPU time: waiting for a core does not count against it.
 import { expect } from 'vitest';
@@ -82,7 +83,7 @@ export function countWork(fn: () => void): number {
 
 /** `large` must be 4x the input of `small`: linear work is about 4x, quadratic about 16x. */
 export function expectLinearWork(small: () => void, large: () => void): void {
-  // Timed before anything is wrapped: the engine keeps slower iteration paths afterwards.
+  // Timed before this check wraps anything: the engine keeps slower iteration paths afterwards.
   const start = process.cpuUsage();
   large();
   const used = process.cpuUsage(start);

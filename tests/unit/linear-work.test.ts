@@ -46,9 +46,13 @@ describe('expectLinearWork', () => {
   });
 
   it('restores the built-ins, including when the scan throws', () => {
-    const before = [String.prototype.replace, RegExp.prototype.test, Array.prototype.push, Set.prototype.add];
+    const iterator = Object.getPrototypeOf([][Symbol.iterator]()) as { next: unknown };
+    const builtIns = () => [
+      String.prototype.replace, RegExp.prototype.test, Array.prototype.push, Set.prototype.add, Object.keys, iterator.next,
+    ];
+    const before = builtIns();
     expect(() => countWork(() => { throw new Error('scan failed'); })).toThrow('scan failed');
-    expect([String.prototype.replace, RegExp.prototype.test, Array.prototype.push, Set.prototype.add]).toEqual(before);
+    builtIns().forEach((fn, i) => expect(fn).toBe(before[i]));
     expect(Object.getOwnPropertyDescriptor(String.prototype, 'replace')?.enumerable).toBe(false);
   });
 });
