@@ -26,9 +26,8 @@ test and `architecture/system-of-record.md`, which names them as systems of reco
    task by task against exactly these schemas and was never started; the tables are unbuilt, not
    abandoned. They are the only design in the repo that makes a lease term checkable (page plus
    verbatim quote verified against our own extracted text), which answers a failure this portfolio
-   has already had (a hand-altered term and an unexecuted lease missed by abstraction). Before
-   starting, refresh the plan's model ids (it names `claude-sonnet-5` / `claude-opus-5`; current are
-   `claude-sonnet-5-5` / `claude-opus-5-5`).
+   has already had (a hand-altered term and an unexecuted lease missed by abstraction). The plan
+   was amended 2026-12-13 for current models, scanned pages and hand-marked terms.
 2. **`deal_decisions`: keep. Wire as the acquisition outcome log** once the acquisition reason-code
    taxonomy is ratified (`2026-09-17-90day-tracks-overview.md`: "Gabriel ratifies ... the acquisition
    reason-code taxonomy"). It is the missing label for the calibration loop: the 2026-11-05 review
@@ -56,6 +55,6 @@ the migration is written.
 
 Tracked in the ORA open-items tracker (`open-items-tracker.md`, filed 2026-11-23):
 
-1. **OI-412**: go / no-go on Track 3 (lease and obligation intelligence, Columbus leases first),
+1. **OI-412 (decided 2026-12-13: go, as a five-lease pilot; the tables are kept)**: go / no-go on Track 3 (lease and obligation intelligence, Columbus leases first),
    which decides whether `documents`, `lease_facts` and `obligations` are wired or dropped.
 2. **OI-413**: ratify the acquisition reason-code taxonomy so `deal_decisions` can be wired.
