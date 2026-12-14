@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import ExcelJS from 'exceljs';
 import { detectDelinquencyTransactional, parseDelinquencyTransactional } from '../../server/ar/delinquency-transactional';
+import { detectDelinquencyBucketed } from '../../server/ar/delinquency-bucketed';
+import { detectRentManagerDelinquencyDetail } from '../../server/ar/rent-manager-delinquency';
 
 function sheet(rows: (string | number | Date | null)[][]): ExcelJS.Worksheet {
   const ws = new ExcelJS.Workbook().addWorksheet('Report1');
@@ -20,6 +22,27 @@ describe('detectDelinquencyTransactional', () => {
   it('rejects Format A and Format B so detectors cannot collide', () => {
     expect(detectDelinquencyTransactional(sheet([['Delinquency (Detail)']]))).toBe(false);
     expect(detectDelinquencyTransactional(sheet([['Delinquency'], ['Exported On: 07/15/2026']]))).toBe(false);
+  });
+
+  // Newer Yardi exports print an "Aging Detail" title in row 1, which moves "DB Caption:" to row 2.
+  it('recognizes the export with an "Aging Detail" title row above DB Caption', () => {
+    expect(detectDelinquencyTransactional(sheet([['Aging Detail'], ['DB Caption:  LIVE   All Selected P'], H]))).toBe(true);
+  });
+
+  it('needs both rows: a title alone, or DB Caption under any other title, is not this export', () => {
+    expect(detectDelinquencyTransactional(sheet([['Aging Detail'], H]))).toBe(false);
+    expect(detectDelinquencyTransactional(sheet([['Rent Roll'], ['DB Caption:  LIVE'], H]))).toBe(false);
+    expect(detectDelinquencyTransactional(sheet([['Aging Detail'], [null], ['DB Caption:  LIVE'], H]))).toBe(false);
+  });
+
+  it('each layout is claimed by exactly one of the three detectors', () => {
+    const detectors = [detectDelinquencyTransactional, detectDelinquencyBucketed, detectRentManagerDelinquencyDetail];
+    const claims = (rows: (string | null)[][]): boolean[] => detectors.map((d) => d(sheet(rows)));
+    expect(claims([['DB Caption:  LIVE'], H])).toEqual([true, false, false]);
+    expect(claims([['Aging Detail'], ['DB Caption:  LIVE'], H])).toEqual([true, false, false]);
+    expect(claims([['Delinquency'], ['Exported On: 07/15/2026']])).toEqual([false, true, false]);
+    expect(claims([[null, 'Delinquency (Detail)'], [null, 'All Properties']])).toEqual([false, false, true]);
+    expect(claims([['Delinquency'], ['DB Caption:  LIVE']])).toEqual([false, false, false]);
   });
 });
 
@@ -144,5 +167,20 @@ describe('parseDelinquencyTransactional', () => {
     const rows = parseDelinquencyTransactional(ws, AS_OF);
     expect(rows).toHaveLength(1);
     expect(rows[0]?.d30).toBe(150);
+  });
+
+  it('reads the title-row layout to the same rows as the original one', () => {
+    const body: (string | number | Date | null)[][] = [
+      H, [null, null, null, null, null, 'Code', null, null, 'Owed'],
+      ['prop1', null, 'Acme LLC', 'Current', 'R-1', 'Rent', d('2026-07-01'), '07/2026', 100],
+      ['prop1', null, 'Acme LLC', 'Current', 'R-2', 'Rent', d('2026-01-01'), '01/2026', 800],
+      [null, null, 'Acme LLC', null, null, null, null, null, 900],
+    ];
+    // The caption banner is merged across the header block, so every column echoes it.
+    const caption = Array.from({ length: 9 }, () => 'DB Caption: 2026 LIVE');
+    const title = Array.from({ length: 9 }, () => 'Aging Detail');
+    const original = parseDelinquencyTransactional(sheet([caption, ...body]), AS_OF);
+    expect(original).toEqual([{ tenant: 'Acme LLC', property: 'prop1', d30: 100, d60: 0, d90: 0, d90plus: 800 }]);
+    expect(parseDelinquencyTransactional(sheet([title, caption, ...body]), AS_OF)).toEqual(original);
   });
 });
