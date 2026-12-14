@@ -164,16 +164,32 @@ export function computeDroppedLeaseClears(
  * doesn't touch) is unaffected, since `computeDroppedLeaseClears`'s own `asOfMs` and
  * sourceFile-scoped protection checks run against the same staged state a caller would otherwise
  * have to reconstruct by hand.
+ *
+ * `heldWrites` are the rows of leases a report DID name this sweep but whose value was deliberately
+ * not written: every row of resolveLatestArrears' `ambiguousTies` (two reports, same as-of,
+ * different buckets). They have no write, so without this they read as "absent from the newer
+ * report" and were zeroed while both reports said money was owed (OI-239, 2026-12-14). A held row
+ * cancels a clear only when it is at least as recent as the report behind that clear; the persisted
+ * record is then left exactly as it is, old stamp included. A strictly newer report that omits the
+ * tenant still clears it: the tied files stay in the inbox and are re-read every sweep, so a hold
+ * that ignored dates would keep a paid-off balance indefinitely. An undated row never cancels a
+ * clear, the same precedence an undated report gets elsewhere in this pipeline (`undatedConflict`).
+ * Required, not optional, so a caller cannot omit it unnoticed.
  */
 export function applyWritesAndClears(
   persisted: Readonly<Record<string, TenantArrears>>,
   sweepReports: ReadonlyArray<SweepReportInfo>,
   toWrite: ReadonlyArray<{ leaseId: string; arrears: TenantArrears }>,
+  heldWrites: ReadonlyArray<{ leaseId: string; arrears: TenantArrears }>,
 ): { newArrears: Record<string, TenantArrears>; clearedLeaseIds: string[] } {
   const staged: Record<string, TenantArrears> = { ...persisted };
   for (const r of toWrite) staged[r.leaseId] = r.arrears;
   const sweepWrites: SweepWrite[] = toWrite.map((r) => ({ leaseId: r.leaseId, sourceFile: r.arrears.sourceFile ?? null }));
   const clears = computeDroppedLeaseClears(staged, sweepReports, sweepWrites);
+  for (const h of heldWrites) {
+    const clear = clears[h.leaseId];
+    if (clear && asOfMs(h.arrears) >= asOfMs(clear)) delete clears[h.leaseId];
+  }
   const newArrears: Record<string, TenantArrears> = {};
   for (const r of toWrite) newArrears[r.leaseId] = r.arrears;
   Object.assign(newArrears, clears); // clears win over a stale (older-report) write for the same lease this sweep
