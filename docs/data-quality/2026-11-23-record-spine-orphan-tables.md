@@ -58,4 +58,8 @@ Tracked in the ORA open-items tracker (`open-items-tracker.md`, filed 2026-11-23
 
 1. **OI-412**: go / no-go on Track 3 (lease and obligation intelligence, Columbus leases first),
    which decides whether `documents`, `lease_facts` and `obligations` are wired or dropped.
-2. **OI-413**: ratify the acquisition reason-code taxonomy so `deal_decisions` can be wired.
+2. ~~**OI-413**: ratify the acquisition reason-code taxonomy so `deal_decisions` can be wired.~~
+   **Decided 2026-12-14: 13 codes approved by Gabriel.** They live in `DEAL_REASON_CODES`
+   (`server/warehouse/deal-decisions.ts`), the table's only writer and reader. Record or list
+   decisions with `npx tsx scripts/record-deal-decision.ts` (usage in the file header; it saves
+   no record without `--write`). Scoring the engine against these decisions is not built yet.
