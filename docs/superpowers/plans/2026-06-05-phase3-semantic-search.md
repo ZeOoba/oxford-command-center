@@ -54,7 +54,7 @@ describe('isExcludedPath — confidentiality / personal guard', () => {
   });
   it('allows ordinary property lease/PSA paths', () => {
     expect(isExcludedPath('1100 Rarig/Tenant 155 LLC Lease.pdf')).toBe(false);
-    expect(isExcludedPath('29000 Information Lane/Shore United PSA.pdf')).toBe(false);
+    expect(isExcludedPath('29000 Information Lane/Example Tenant PSA.pdf')).toBe(false);
   });
 });
 ```

@@ -57,7 +57,7 @@ export function normalizeTokens(raw: string): string[] {
   }
   // Collapse a dotted initialism ('Q.R.T', 'Q.R.T.', 'K.N.O.T.') into one run of bare letters BEFORE
   // the generic punctuation strip below, which would otherwise turn every '.' into a space and split
-  // it into isolated single-letter tokens ('i','m','h') — zero overlap against an undotted spelling
+  // it into isolated single-letter tokens ('q','r','t') — zero overlap against an undotted spelling
   // of the same name ('QRT'). Requires 2+ consecutive single-letter-dot pairs, so a single first/
   // middle initial ('W.' in "Lyle W. Brennick") is deliberately left untouched — that stays its own
   // token, exactly as it always has.
