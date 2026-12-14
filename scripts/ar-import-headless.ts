@@ -84,7 +84,8 @@ import { detectRentManagerDelinquencyDetail, parseRentManagerWorksheet, type Ren
 import { readXlsWorkbook } from '../server/ar/xls-read';
 import { coversOnlyPartOfSeries, planRentManagerReports, provenanceLabel, splitBySeries, type RmReport } from '../server/ar/rm-report-series';
 import { withPastAccountTag } from '../server/ar/report-label';
-import { leasesNotProvenPaid, partitionPastTenantRows, splitPartialReplacements, type RosterLease, type UnresolvedPastRow } from '../server/ar/past-tenants';
+import { leasesNotProvenPaid, partitionPastTenantRows, type RosterLease, type UnresolvedPastRow } from '../server/ar/past-tenants';
+import { planArrearsWrites } from '../server/ar/plan-arrears-writes';
 import { loadEvidence, mergeEvidence, saveEvidence, type AllTenantsEvidence } from '../server/ar/all-tenants-evidence';
 import { mergeByLease } from '../server/ar/merge-buckets';
 import { detectDelinquencyTransactional, parseDelinquencyTransactional } from '../server/ar/delinquency-transactional';
@@ -92,7 +93,6 @@ import { detectDelinquencyBucketed, parseDelinquencyBucketed, type BucketedUnitR
 import { resolveByUnit, unitCandidates, expandUnitTokens, type UnitLease, type UnitResolution } from '../server/ar/resolve-by-unit';
 import { isDeadLease } from '../server/ar/lease-liveness';
 import { partitionArRows, type ArReviewRow } from '../server/ar/partition-confidence';
-import { resolveLatestArrears, filterAgainstPersisted } from '../server/ar/resolve-latest';
 import { applyWritesAndClears, type SweepReportInfo } from '../server/ar/clear-dropped-leases';
 import { loadCache, saveCache, cacheKey, pastCacheKey } from '../server/ar/mapping-cache';
 import { arOnlyOutsideRoster, arOnlyUnitLeases, loadArOnlyLeases } from '../server/ar/ar-only-leases';
@@ -235,7 +235,7 @@ export function loadRosterFromSnapshot(): RosterLease[] {
 }
 
 type RmScanEntry =
-  | { kind: 'report'; parsed: RentManagerParseResult; label: string; audience: ReportAudience; partial: boolean }
+  | { kind: 'report'; parsed: RentManagerParseResult; label: string; audience: ReportAudience; partial: boolean; fileCurrentTenants: readonly string[] }
   | { kind: 'redundant'; reason: string }
   | { kind: 'unusable'; reason: string };
 
@@ -272,11 +272,12 @@ export async function scanRentManagerReports(files: readonly string[]): Promise<
       }
       const sha256 = createHash('sha256').update(readFileSync(file)).digest('hex');
       const own: RmScanEntry[] = [];
+      const fileCurrentTenants = parsed.rows.filter((r) => !r.pastTenant).map((r) => r.tenant);
       for (const [index, part] of parts.entries()) {
         const label = provenanceLabel(basename(file), { audience, asOfDate, properties: part.properties });
         const partial = coversOnlyPartOfSeries(basename(file), part.properties);
         const suffix = parts.length === 1 ? '' : `#${index}`;
-        own.push({ kind: 'report', parsed: part, label, audience, partial });
+        own.push({ kind: 'report', parsed: part, label, audience, partial, fileCurrentTenants });
         place.set(file + suffix, { file, index });
         reports.push({
           file,
@@ -646,6 +647,7 @@ async function main(): Promise<void> {
   const unresolvedPastBySource = new Map<string, UnresolvedPastRow[]>();
   // Leases a report's current rows reach while a past account of the same name is unsettled.
   const halfOnlyBySource = new Map<string, Set<string>>();
+  const propertiesBySource = new Map<string, readonly string[]>();
   const freshEvidence: AllTenantsEvidence[] = [];
   let totalSkipped = 0;
 
@@ -815,7 +817,8 @@ async function main(): Promise<void> {
       ambiguous: false,
       reason: 'the charges read do not add up to the printed subtotal, so this balance was not written — open the report and check this tenant',
     }));
-    const past = partitionPastTenantRows(pastRows, cache.entries, roster, rows.map((r) => r.tenant));
+    const fileCurrentTenants = rm?.fileCurrentTenants ?? rows.map((r) => r.tenant);
+    const past = partitionPastTenantRows(pastRows, cache.entries, roster, fileCurrentTenants);
     const unread = new Set([...untied.write.map((w) => w.leaseId), ...past.unresolved.filter((r) => r.untied).map((r) => r.ruledLeaseId)]);
     const pastWrite = past.write.filter((w) => !unread.has(w.leaseId));
     const pastLeaseIds = new Set(pastWrite.map((w) => w.leaseId));
@@ -871,7 +874,7 @@ async function main(): Promise<void> {
         asOfDate: asOfDate.toISOString(),
         full: !rm.partial && totalsTie,
         unresolvedPast: past.unresolved.map(({ ruledLeaseId: _ruled, ...row }) => row),
-        currentNamesakes: [...new Set(namesakes.map((r) => r.tenant))],
+        currentNamesakes: [...new Set(fileCurrentTenants.filter((t) => pastNames.has(cacheKey(t))))],
       });
     }
     sweepReportInfos.push({
@@ -880,6 +883,7 @@ async function main(): Promise<void> {
       hadUnresolvedRow: current.review.length + untied.review.length + untiedReview.length > 0 || !totalsTie,
       ...(rm === undefined ? {} : { audience: rm.audience, partial: rm.partial }),
     });
+    if (rm !== undefined) propertiesBySource.set(sourceFile, rm.parsed.properties);
     console.log(`  ✓ ${sourceFile} [${format}] — ${part.write.length} auto · ${part.review.length} review · ${part.skipped} skip`);
   }
 
@@ -897,60 +901,16 @@ async function main(): Promise<void> {
     allReviews = attributedDedup.kept;
   }
 
-  // Multi-unit rows within ONE report were already summed upstream (partition → mergeByLease). Across
-  // reports IN THIS SWEEP, the LATEST as-of supersedes for a given lease (resolveLatestArrears).
-  const splitReports = sweepReportInfos.map((r) => ({ ...r, unresolvedPast: unresolvedPastBySource.get(r.sourceFile) ?? [], halfOnly: halfOnlyBySource.get(r.sourceFile) ?? new Set<string>() }));
-  const inSweep = splitPartialReplacements(allWrites, allWrites, splitReports, roster);
-  const { resolved, superseded, ambiguousTies } = resolveLatestArrears(inSweep.kept);
-  if (superseded.length > 0) {
-    console.log(`  ℹ ${superseded.length} lease(s) appeared in multiple reports this sweep — kept the latest as-of, not summed: ${superseded.join(', ')}`);
-  }
-  // Refute round 3 (all 3 lenses): an ambiguous tie must never just vanish. Round 2's fix correctly
-  // refused to silently pick a side, but then let the outcome disappear entirely — not queued for
-  // review, contributing PDFs archived, exit 0. Two durable surfaces now, not a console line alone:
-  // (1) a review-queue row naming both totals and both source files, so a human sees it via the
-  // designed remediation surface without needing to read a scheduled task's console log; (2) the
-  // contributing PDFs are excluded from archival — left in the inbox — so the conflict keeps
-  // resurfacing every sweep (never silently resolved by moving the evidence out of reach) until a
-  // human resolves it or a decisively later report arrives.
-  const conflictPdfPaths = new Set<string>();
-  if (ambiguousTies.length > 0) {
-    console.log(`  ⚠ ${ambiguousTies.length} lease(s) SKIPPED — two reports this sweep share an as-of date but report DIFFERENT bucket totals (not auto-resolved, needs a human look): ${ambiguousTies.join(', ')}`);
-    for (const leaseId of ambiguousTies) {
-      const contributing = allWrites.filter((w) => w.leaseId === leaseId);
-      const sourceFiles = [...new Set(contributing.map((w) => w.arrears.sourceFile).filter((f): f is string => !!f))];
-      const totals = contributing.map((w) => w.arrears.d30 + w.arrears.d60 + w.arrears.d90 + w.arrears.d90plus);
-      allReviews.push({
-        tenant: contributing[0]?.tenant ?? leaseId,
-        property: null,
-        d30: 0,
-        d60: 0,
-        d90: 0,
-        d90plus: 0,
-        proposedLeaseId: leaseId,
-        proposedCandidate: null,
-        confidence: 'none',
-        ambiguous: true,
-        reason: `exact as-of tie with conflicting reports (${sourceFiles.join(' vs ') || 'unknown files'}) — totals disagree (${totals.join(' vs ')}); open both PDFs, pick the correct one, and re-import it manually`,
-        sourceFile: sourceFiles.join(' + ') || 'unknown',
-        queuedAt: nowIso,
-      });
-      for (const f of sourceFiles) {
-        const p = pdfBySourceFile.get(f);
-        if (p) conflictPdfPaths.add(p);
-      }
-    }
-  }
-
+  const conflictPdfPaths = new Set<string>(); // inbox files that stay put: see the conflicts below
   let overlayWriteFailed = false;
   let writtenCount = 0;
   // Real defect fix (2026-09-06 adversarial review, MEDIUM): gating the whole overlay-load/clear
   // block on `resolved.length > 0` skipped the clear step entirely on a sweep whose only report(s)
   // parsed successfully but produced zero write-eligible rows (an all-paid-off single-property
   // drop) — exactly the case most likely to hold a stale ghost, and a realistic one given AR
-  // exports are pulled by hand, often one property at a time. Also gate on any report having been
+  // exports are pulled by hand, often one property at a time. Gate on any report having been
   // successfully parsed this sweep, regardless of row count.
-  if (resolved.length > 0 || sweepReportInfos.length > 0) {
+  if (sweepReportInfos.length > 0) {
     // Refute round 3/edges: loadOverlay() silently returns a clean/empty overlay on unparseable JSON
     // — a defensible default for a UI-driven mutation (a human would immediately notice an empty
     // app), but this feed is an UNATTENDED scheduled writer: loadOverlay-reset → merge this sweep's
@@ -978,16 +938,62 @@ async function main(): Promise<void> {
       throw new Error(overlayCheck.reason);
     }
     const overlay = loadOverlay();
-    // resolveLatestArrears only sees rows collected THIS sweep. A stale report processed alone in a
-    // LATER sweep has no in-sweep competitor to lose to — filterAgainstPersisted closes that gap by
-    // comparing against what's already on disk for each lease (refute 2026-07-22, all 3 lenses).
-    const persistedRecords = Object.entries(overlay.tenantArrears).map(([leaseId, arrears]) => ({ leaseId, arrears }));
-    const acrossSweeps = splitPartialReplacements(resolved, persistedRecords, splitReports, roster);
-    const pastKept = [...new Set([...inSweep.dropped, ...acrossSweeps.dropped].map((r) => r.leaseId))];
-    if (pastKept.length > 0) {
-      console.log(`  ⚠ ${pastKept.length} lease(s) NOT updated — the record includes a past-account balance that this sweep's reports leave out or do not settle. An "All tenants" export with its past tenants ruled on updates them: ${pastKept.join(', ')}`);
+    // Multi-unit rows within ONE report were already summed upstream (partition → mergeByLease). Across
+    // reports, and against what is on file, each lease is worked through in report-date order
+    // (plan-arrears-writes.ts): the latest as-of supersedes, and a report older than the record never does
+    // (refute 2026-07-22, all 3 lenses).
+    const plan = planArrearsWrites(
+      allWrites,
+      overlay.tenantArrears,
+      sweepReportInfos.map((r) => ({ ...r, properties: propertiesBySource.get(r.sourceFile), unresolvedPast: unresolvedPastBySource.get(r.sourceFile) ?? [], halfOnly: halfOnlyBySource.get(r.sourceFile) ?? new Set<string>() })),
+      roster,
+    );
+    const { toWrite, rejectedStale, undatedConflict, equalDateOverwrite } = plan;
+    if (plan.superseded.length > 0) {
+      console.log(`  ℹ ${plan.superseded.length} lease(s) appeared in multiple reports this sweep — kept the latest as-of, not summed: ${plan.superseded.join(', ')}`);
     }
-    const { toWrite, rejectedStale, undatedConflict, equalDateOverwrite } = filterAgainstPersisted(acrossSweeps.kept, overlay.tenantArrears);
+    // Refute round 3 (all 3 lenses): a conflict must never just vanish. Two durable surfaces, not a console
+    // line alone: (1) a review-queue row naming the totals and source files; (2) the contributing files are
+    // excluded from archival — left in the inbox — so the conflict keeps resurfacing every sweep until a
+    // human resolves it or a decisively later report arrives.
+    const ties = plan.conflicts.filter((c) => c.kind === 'disagree').map((c) => c.leaseId);
+    const separate = plan.conflicts.filter((c) => c.kind === 'separate-accounts').map((c) => c.leaseId);
+    if (ties.length > 0) {
+      console.log(`  ⚠ ${ties.length} lease(s) SKIPPED — two reports this sweep share an as-of date but report DIFFERENT bucket totals (not auto-resolved, needs a human look): ${ties.join(', ')}`);
+    }
+    if (separate.length > 0) {
+      console.log(`  ⚠ ${separate.length} lease(s) SKIPPED — listed under different properties for one as-of date, so each amount may be only part of the debt (needs a human look): ${separate.join(', ')}`);
+    }
+    for (const { leaseId, kind, rows: contributing } of plan.conflicts) {
+      const sourceFiles = [...new Set(contributing.map((w) => w.arrears.sourceFile).filter((f): f is string => !!f))];
+      const totals = contributing.map((w) => w.arrears.d30 + w.arrears.d60 + w.arrears.d90 + w.arrears.d90plus);
+      const files = sourceFiles.join(' vs ') || 'unknown files';
+      allReviews.push({
+        tenant: contributing[0]?.tenant ?? leaseId,
+        property: null,
+        d30: 0,
+        d60: 0,
+        d90: 0,
+        d90plus: 0,
+        proposedLeaseId: leaseId,
+        proposedCandidate: null,
+        confidence: 'none',
+        ambiguous: true,
+        reason:
+          kind === 'disagree'
+            ? `exact as-of tie with conflicting reports (${files}) — totals disagree (${totals.join(' vs ')}); open both PDFs, pick the correct one, and re-import it manually`
+            : `listed under more than one property for the same as-of date (${files}; ${totals.join(' and ')}) — these may be separate accounts of one lease or two tenants of one name, so no balance was written; check the lease and correct its mapping, or export the whole series in one file`,
+        sourceFile: sourceFiles.join(' + ') || 'unknown',
+        queuedAt: nowIso,
+      });
+      for (const f of sourceFiles) {
+        const p = pdfBySourceFile.get(f);
+        if (p) conflictPdfPaths.add(p);
+      }
+    }
+    if (plan.keptCombined.length > 0) {
+      console.log(`  ⚠ ${plan.keptCombined.length} lease(s) NOT updated — the record includes a past-account balance that this sweep's reports leave out or do not settle. An "All tenants" export of the whole series, with its past tenants ruled on, updates them: ${plan.keptCombined.join(', ')}`);
+    }
     if (rejectedStale.length > 0) {
       console.log(`  ⚠ ${rejectedStale.length} lease(s) SKIPPED — a PERSISTED arrears record is already newer than this sweep's report (stale re-import blocked): ${rejectedStale.map((r) => r.leaseId).join(', ')}`);
     }
@@ -1015,9 +1021,6 @@ async function main(): Promise<void> {
     // the clear against the POST-write state and applies it last — round 3 found that computing
     // clears against the pre-write map and merging `toWrite` in afterward let a same-sweep write
     // sourced from an OLDER report of a series silently override a correct clear.
-    // Tied leases got no write above, so their rows are passed separately: a tie at the series' newest
-    // date must not read as "absent from the report" (OI-239).
-    const heldWrites = allWrites.filter((w) => ambiguousTies.includes(w.leaseId));
     const persistedIds = [...new Set([...Object.keys(overlay.tenantArrears), ...toWrite.map((r) => r.leaseId)])];
     const reportsWithHolds = sweepReportInfos.map((r) =>
       r.audience === undefined
@@ -1043,7 +1046,7 @@ async function main(): Promise<void> {
       }));
     // Saved before the balances: if this fails nothing is written and the files stay in the inbox.
     if (freshEvidence.length > 0) saveEvidence(EVIDENCE, evidence);
-    const { newArrears, clearedLeaseIds, heldLeaseIds } = applyWritesAndClears(overlay.tenantArrears, [...reportsWithHolds, ...earlierHolds], toWrite, heldWrites, allWrites);
+    const { newArrears, clearedLeaseIds, heldLeaseIds } = applyWritesAndClears(overlay.tenantArrears, [...reportsWithHolds, ...earlierHolds], toWrite, allWrites, allWrites); // a lease any report lists is not absent, whatever became of its row
     if (heldLeaseIds.length > 0) {
       console.log(
         `  ⚠ ${heldLeaseIds.length} lease(s) HELD, not cleared — absent from the newest report, but it cannot prove they paid. An "All tenants" export, a ruling on the past tenants in the review queue, or a newer report of every series that lists them settles it: ${heldLeaseIds.join(', ')}`,

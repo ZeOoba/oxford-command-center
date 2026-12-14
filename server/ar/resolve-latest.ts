@@ -61,7 +61,7 @@ function sameCents(x: number, y: number): boolean {
  *  (src/analytics/conditions.ts fires CRITICAL only on d90+d90plus, WARNING on d30+d60), so that
  *  "harmless" tie was silently flipping an alert tier on a scan-order coin-flip. Only a full
  *  bucket-vector match (to the cent) is a genuine, safe-to-resolve agreement. */
-function sameBuckets(a: TenantArrears, b: TenantArrears): boolean {
+export function sameBuckets(a: TenantArrears, b: TenantArrears): boolean {
   return sameCents(a.d30, b.d30) && sameCents(a.d60, b.d60) && sameCents(a.d90, b.d90) && sameCents(a.d90plus, b.d90plus);
 }
 

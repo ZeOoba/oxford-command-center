@@ -267,4 +267,101 @@ describe('ar-import-headless: Rent Manager portal exports', { timeout: 60_000 },
     const later = run();
     expect([later.arrears['alpha']!.d30, later.arrears['rho']!.d30]).toEqual([0, 20]);
   });
+
+  // Round 3 of the review (2026-12-14).
+  const GONE = { 'gone movers inc': 'gone', 'past::gone movers inc': 'gone' };
+  /** Current account on the first page, past account on the second. */
+  const twoPages = (current: SynTenant[], past: SynTenant[]): SynPage[] => SEPICH_PROPERTIES.map((property, i) => ({ property, tenants: i === 0 ? current : i === 1 ? past : [] }));
+  const combined = async (): Promise<void> => {
+    await drop('Delinquency_202610131852502490.xlsx', allTenantsGrid('10/13/26', twoPages([t('Gone Movers Inc', '2006', 100)], [t('Gone Movers Inc', '2012', 900, true)])));
+    expect(sweep({ leases: ROSTER, arrears: {}, cache: GONE }).arrears['gone']).toMatchObject({ d30: 1000 });
+  };
+
+  it('a balance kept because its past half is unsettled is not cleared by the report that lists it', async () => {
+    const zed = (unit: string, rent: number, past: boolean) => t('Zed Trading', unit, rent, past);
+    await drop('Delinquency_202610131852502490.xlsx', allTenantsGrid('10/13/26', pages([zed('2050', 900, true)])));
+    expect(sweep({ leases: ROSTER, arrears: {}, cache: { 'zed trading': 'gone' } }).arrears['gone']).toMatchObject({ d30: 900 });
+    await drop('Delinquency_202610201852502490.xlsx', allTenantsGrid('10/20/26', pages([zed('2002', 100, false), zed('2050', 900, true)])));
+    const r = run();
+    expect(r.arrears['gone'], r.out).toMatchObject({ d30: 900 });
+    await drop('Delinquency_202610271852502490.xlsx', currentTenantsGrid('10/27/26', pages([])));
+    expect(run().arrears['gone']).toMatchObject({ d30: 900 });
+  });
+
+  it.each(['partial', 'unreconciled', 'renamed'])('a %s all-tenants export does not replace a combined balance with the current half it lists', async (kind) => {
+    await combined();
+    const p = twoPages([t('Gone Movers Inc', '2006', 110)], kind === 'renamed' ? [t('Old Haulage', '2006', 900, true)] : []);
+    if (kind === 'unreconciled') p[1]!.printedTotal = 900;
+    await drop('Delinquency_202610201852502490.xlsx', allTenantsGrid('10/20/26', kind === 'partial' ? p.slice(0, 1) : p));
+    const r = run();
+    expect(r.arrears['gone'], r.out).toMatchObject({ d30: 1000 });
+    expect(r.out).toMatch(/past-account balance.*gone/);
+  });
+
+  it.each([['current', 'past'], ['past', 'current']])('one-property exports (%s first) leave a combined balance alone in either order', async (...order) => {
+    await combined();
+    const p = twoPages([t('Gone Movers Inc', '2006', 110)], [t('Gone Movers Inc', '2012', 900, true)]);
+    for (const half of order) {
+      await drop(half === 'current' ? 'Delinquency_202610201852502490.xlsx' : 'Delinquency_202610201853002490.xlsx', allTenantsGrid('10/20/26', half === 'current' ? p.slice(0, 1) : p.slice(1, 2)));
+      expect(run().arrears['gone']).toMatchObject({ d30: 1000 });
+    }
+  });
+
+  it('one lease owing at two properties of a split export is not recorded at half its debt', async () => {
+    const both: SynPage[] = [...pages([t('Alpha Widgets LLC', '2002', 500)]), { property: '1100 Rarig Ave', tenants: [t('Alpha Widgets LLC', '1', 500)] }];
+    await drop('Delinquency_202610131852502490.xlsx', allTenantsGrid('10/13/26', both));
+    const r = sweep({ leases: ROSTER, arrears: { alpha: aug(900), beta: aug(700) } });
+    expect(r.arrears['alpha'], r.out).toMatchObject({ d30: 900, sourceFile: AUG });
+    expect(r.review).toEqual(['Alpha Widgets LLC']);
+    expect(r.arrears['beta']).toMatchObject({ d30: 0 });
+  });
+
+  it('two one-property exports for one date that each list the lease do not overwrite each other', async () => {
+    const p = twoPages([t('Alpha Widgets LLC', '2002', 500)], [t('Alpha Widgets LLC', '2012', 300)]);
+    await drop('Delinquency_202610131852502490.xlsx', allTenantsGrid('10/13/26', p.slice(0, 1)));
+    expect(sweep({ leases: ROSTER, arrears: {} }).arrears['alpha']).toMatchObject({ d30: 500 });
+    await drop('Delinquency_202610131853002490.xlsx', allTenantsGrid('10/13/26', p.slice(1, 2)));
+    const r = run();
+    expect(r.arrears['alpha'], r.out).toMatchObject({ d30: 500 });
+    expect(r.review).toEqual(['Alpha Widgets LLC']);
+  });
+
+  it('the same two reports give the same balance in one sweep as in two', async () => {
+    const results: unknown[] = [];
+    for (const together of [false, true]) {
+      rmSync(at('ar'), { recursive: true, force: true });
+      mkdirSync(at('ar', 'inbox'), { recursive: true });
+      await combined();
+      // A clean re-export of the same date without the past account, then a current-tenants one.
+      await drop('Delinquency_202610131953002490.xlsx', allTenantsGrid('10/13/26', pages([t('Gone Movers Inc', '2006', 110)])));
+      if (!together) run();
+      await drop('Delinquency_202610271852502490.xlsx', currentTenantsGrid('10/27/26', pages([t('Gone Movers Inc', '2006', 120)])));
+      const { d30, asOfDate } = run().arrears['gone']!;
+      results.push({ d30, asOfDate });
+    }
+    expect(results[1]).toEqual(results[0]);
+    expect(results[0]).toEqual({ d30: 120, asOfDate: '2026-10-27T00:00:00.000Z' });
+  });
+
+  it('a SKIP for a current tenant does not swallow a past tenant of that name in another series of the file', async () => {
+    const rarigAug = { ...aug(800), sourceFile: '1100 Rarig Delinquency 8.21.2026.xlsx' };
+    const both: SynPage[] = [...pages([t('Shared Name LLC', '2050', 10)]), { property: '1100 Rarig Ave', tenants: [t('Shared Name LLC', '1', 800, true)] }];
+    await drop('Delinquency_202610131852502490.xlsx', allTenantsGrid('10/13/26', both));
+    const r = sweep({ leases: [...ROSTER, lease('rho', 'Rho Rugs LLC', '1')], arrears: { rho: rarigAug }, cache: { 'shared name llc': 'SKIP' } });
+    expect(r.arrears['rho'], r.out).toMatchObject({ d30: 800 });
+    expect(r.review).toEqual(['Shared Name LLC']);
+    await drop('Delinquency_202610201852502490.xlsx', currentTenantsGrid('10/20/26', [{ property: '1100 Rarig Ave', tenants: [] }]));
+    expect(run().arrears['rho']).toMatchObject({ d30: 800 });
+  });
+
+  it('an all-tenants export dated the same day as the record still holds it', async () => {
+    await drop('Delinquency_202610131853569110.xlsx', currentTenantsGrid('10/13/26', pages([t('Beta Gadgets Inc', '2004', 700)])));
+    sweep({ leases: ROSTER, arrears: {} });
+    await drop('Delinquency_202610131952502490.xlsx', allTenantsGrid('10/13/26', pages([t('Beta Gadgets Inc', '2004', 700, true)])));
+    run();
+    await drop('Delinquency_202610201852502490.xlsx', currentTenantsGrid('10/20/26', pages([])));
+    const r = run();
+    expect(r.arrears['beta'], r.out).toMatchObject({ d30: 700 });
+    expect(r.out).toMatch(/HELD.*beta/);
+  });
 });

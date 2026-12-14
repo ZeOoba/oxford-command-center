@@ -14,6 +14,10 @@ export function withPastAccountTag(label: string): string {
   return label.replace('[All tenants', PAST_ACCOUNT_TAG);
 }
 
+export function withoutPastAccountTag(label: string): string {
+  return label.replace(PAST_ACCOUNT_TAG, '[All tenants');
+}
+
 export function hasPastAccountTag(sourceFile: string): boolean {
   return sourceFile.includes(PAST_ACCOUNT_TAG);
 }

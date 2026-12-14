@@ -189,9 +189,12 @@ function computeClearsAndHolds(
     if (series.some((p) => writtenFromFile.has(`${leaseId}::${p.sourceFile}`))) continue; // written from THIS series' newest report this sweep
     if (asOfMs(existing) >= series[0]!.asOfDate.getTime()) continue; // already current (or already the zero record)
     const all = (seriesNewestAll.get(key) ?? []).filter((p) => p.asOfDate.getTime() > asOfMs(existing));
-    // Holders count unless a newer full all-tenants report replaced them, or the record is newer.
+    // Holders count unless a newer full all-tenants report replaced them, or the record is newer. One dated
+    // the same day as the record counts too, unless the record is $0: there is no balance to protect, and an
+    // old $0 stamp goes stale.
+    const owes = existing.d30 + existing.d60 + existing.d90 + existing.d90plus > 0;
     const fullAllDate = seriesNewestAll.get(key)?.[0]!.asOfDate.getTime() ?? -Infinity;
-    const holders = (seriesHolders.get(key) ?? []).filter((p) => p.asOfDate.getTime() > asOfMs(existing) && p.asOfDate.getTime() >= fullAllDate);
+    const holders = (seriesHolders.get(key) ?? []).filter((p) => (p.asOfDate.getTime() > asOfMs(existing) || (owes && p.asOfDate.getTime() === asOfMs(existing))) && p.asOfDate.getTime() >= fullAllDate);
     // An all-tenants report that holds the lease names a past tenant who may be this one, so no
     // current-tenants report may overrule it. Otherwise the newest report decides if it can speak for the
     // lease (absent from a current list may just mean moved out), and the all-tenants one if it cannot.
@@ -221,10 +224,10 @@ function computeClearsAndHolds(
  * sourceFile-scoped protection checks run against the same staged state a caller would otherwise
  * have to reconstruct by hand.
  *
- * `heldWrites` are the rows of leases a report DID name this sweep but whose value was deliberately
- * not written: every row of resolveLatestArrears' `ambiguousTies` (two reports, same as-of,
- * different buckets). They have no write, so without this they read as "absent from the newer
- * report" and were zeroed while both reports said money was owed (OI-239, 2026-12-14). A held row
+ * `heldWrites` are rows of leases a report DID name this sweep, written or not. The importer passes every
+ * row it attributed, so a row refused for any reason (two reports that disagree on one date, part of a
+ * combined balance) can never read as "absent from the newer report": that zeroed balances the reports
+ * themselves said were owed (OI-239, OI-415). A held row
  * cancels a clear only when it is at least as recent as the report behind that clear; the persisted
  * record is then left exactly as it is, old stamp included. A strictly newer report that omits the
  * tenant still clears it: the tied files stay in the inbox and are re-read every sweep, so a hold

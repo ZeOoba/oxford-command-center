@@ -18,14 +18,12 @@
 //      would drop or redirect a live tenant's balance. A plain-name ruling still counts for a past row
 //      when no current tenant in the report has the name: a ruled tenant who then moved out.
 //   3. A past account's balance overwritten. A lease reached from both a current and a past account
-//      owes the sum, but the next current-tenants report prints only the current half.
+//      owes the sum, but the next current-tenants report prints only the current half
+//      (plan-arrears-writes.ts).
 //
 // A hold outlives its sweep: all-tenants-evidence.ts keeps the unsettled rows.
 
 import { cacheKey, pastCacheKey } from './mapping-cache';
-import { reportSeriesKey } from './clear-dropped-leases';
-import { hasPastAccountTag } from './report-label';
-import { asOfMs, type DatedArrearsWrite } from './resolve-latest';
 import { matchTenantToLease } from './match-tenant';
 import { mergeByLease, type MergedRow } from './merge-buckets';
 import { expandUnitTokens } from './resolve-by-unit';
@@ -57,7 +55,7 @@ export function partitionPastTenantRows(
   rows: readonly RentManagerRow[],
   cacheEntries: Readonly<Record<string, string>>,
   roster: readonly RosterLease[],
-  /** Names on the same report's current rows. */
+  /** Names on the current rows of the whole file, every series of it. */
   currentTenants: readonly string[],
 ): PastPartition {
   const currentKeys = new Set(currentTenants.map(cacheKey));
@@ -150,46 +148,4 @@ export function leasesNotProvenPaid(
       return report.unresolvedPast.some((row) => row.ruledLeaseId === id || lease === undefined || couldBe(row, lease));
     }),
   );
-}
-
-export interface SplitReport {
-  sourceFile: string;
-  asOfDate: Date | null;
-  audience?: ReportAudience;
-  partial?: boolean;
-  hadUnresolvedRow: boolean;
-  unresolvedPast: readonly UnresolvedPastRow[];
-  /** Leases this report's current rows write while a past account that may be theirs is unsettled. */
-  halfOnly: ReadonlySet<string>;
-}
-
-/** Split off the rows that would replace a balance including a past account (one of `records` whose label
- *  carries the past-account tag) with the current half alone: every row of a current-tenants report, and an
- *  all-tenants row whose own past half is unsettled. The record stays until an all-tenants report that can
- *  speak for the lease supersedes it: one that covers the whole series, adds up, and leaves nothing
- *  unsettled that could be this lease. */
-export function splitPartialReplacements(
-  rows: readonly DatedArrearsWrite[],
-  records: ReadonlyArray<Pick<DatedArrearsWrite, 'leaseId' | 'arrears'>>,
-  reports: readonly SplitReport[],
-  roster: readonly RosterLease[],
-): { kept: DatedArrearsWrite[]; dropped: DatedArrearsWrite[] } {
-  const bySource = new Map(reports.map((r) => [r.sourceFile, r] as const));
-  const tagged = records.filter((r) => hasPastAccountTag(r.arrears.sourceFile ?? ''));
-  const speaksFor = (r: SplitReport, leaseId: string): boolean =>
-    r.audience === 'all' && !r.partial && !r.hadUnresolvedRow && !r.halfOnly.has(leaseId) && leasesNotProvenPaid({ audience: 'all', unresolvedPast: r.unresolvedPast }, [leaseId], roster).size === 0;
-  const protectedFrom = (row: DatedArrearsWrite): boolean =>
-    tagged.some((t) => {
-      if (t.leaseId !== row.leaseId || asOfMs(row.arrears) < asOfMs(t.arrears)) return false;
-      const series = reportSeriesKey(t.arrears.sourceFile ?? '');
-      return !reports.some((r) => r.asOfDate !== null && r.asOfDate.getTime() > asOfMs(t.arrears) && reportSeriesKey(r.sourceFile) === series && speaksFor(r, row.leaseId));
-    });
-  const halfRow = (row: DatedArrearsWrite): boolean => {
-    const report = bySource.get(row.arrears.sourceFile ?? ''); // a tagged row's label is not a report's own
-    return report !== undefined && (report.audience === 'current' || report.halfOnly.has(row.leaseId));
-  };
-  const kept: DatedArrearsWrite[] = [];
-  const dropped: DatedArrearsWrite[] = [];
-  for (const row of rows) (halfRow(row) && protectedFrom(row) ? dropped : kept).push(row);
-  return { kept, dropped };
 }
