@@ -55,7 +55,7 @@ function buildColumns(dscrFloor: number): Column<DebtScore>[] {
   {
     key: 'signal',
     header: 'Signal',
-    render: (row) => <Badge tone={signalTone(row.signal)}>{signalLabel(row.signal)}</Badge>,
+    render: (row) => <span title={row.signalReason ?? undefined}><Badge tone={signalTone(row.signal)}>{signalLabel(row.signal)}</Badge></span>,
     sortValue: (row) => row.signal,
   },
   {
@@ -151,7 +151,7 @@ export function ScorecardView() {
         : 'Debt book NOT LOADED — no debt snapshot has been written.';
   const trustDetail =
     bookTrust === 'degraded'
-      ? 'Per-property DSCR/LTV are withheld: computed from the surviving rows they would be wrong in either direction. Nothing below is a governor verdict.'
+      ? 'Per-property DSCR and unproven LTVs are withheld: computed from the surviving rows they would be wrong in either direction. A property already measured above the per-property LTV ceiling still shows as blocked; nothing else below is a governor verdict.'
       : bookTrust === 'refused'
         ? 'Figures below are the last trusted book and may be out of date; clearance-direction actions are withheld.'
         : 'No properties are confirmed unlevered — their debt is simply unknown until a snapshot lands.';

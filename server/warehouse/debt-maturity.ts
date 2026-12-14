@@ -28,6 +28,7 @@ import { readLastSnapshotRefusal } from './debt-snapshot';
 import { referenceDate } from '../config';
 import { MONTH_MS } from './time-constants';
 import { ALERT_THRESHOLDS } from '../../src/analytics/conditions';
+import { aboveCeiling, GOVERNOR_LTV_EPSILON, RATE_LTV_COLLISION_EPSILON } from '../../src/analytics/ltv-governor';
 import { AFFILIATE_POSITION_LABEL, isAffiliateDebtPosition } from '../../src/analytics/debt-basis';
 import { isImplausibleLoanBalance } from '../../src/contracts/loan-plausibility';
 import type {
@@ -68,7 +69,7 @@ export const REFI_LTV_CEILING: number = ALERT_THRESHOLDS.refiLtvCeilingPerProper
  * ~5 orders BELOW any materially meaningful LTV difference (1e-9 of LTV on a $60M book is well
  * under one cent), so it absorbs float noise without ever admitting a real breach.
  */
-export const GOVERNOR_LTV_EPSILON = 1e-9;
+export { GOVERNOR_LTV_EPSILON };
 
 /**
  * Float-equality tolerance for the ltv/rate collision check below. Deliberately as tight as
@@ -77,7 +78,7 @@ export const GOVERNOR_LTV_EPSILON = 1e-9;
  * fields), not "these two independent values are in a similar range". A loose tolerance here
  * would risk excluding a genuine loan whose ltv and rate happen to be merely close but distinct.
  */
-export const RATE_LTV_COLLISION_EPSILON = 1e-9;
+export { RATE_LTV_COLLISION_EPSILON };
 
 /** True when an ISO-ish date string actually parses to a real instant. Used so a free-form
  *  workbook cell ("TBD") is never emitted as if it were a date. */
@@ -300,9 +301,12 @@ export function buildRefiWindows(
       dscr,
       dscrFloorBreach: dscr !== null ? dscr < governors.dscrFloor : null,
       ltv,
-      govLtvCeilingBreach: ltv !== null ? ltv > governors.ltvCeiling : null,
-      refiLtvHeadroom: ltv !== null ? REFI_LTV_CEILING - ltv : null,
-      refiCeilingBreach: ltv !== null ? ltv > REFI_LTV_CEILING : null,
+      // Informational: the 40% ceiling binds the AGGREGATE (ruling 2026-11-13). The per-property block is refiCeilingBreach.
+      // Never `false` on an LTV the module cannot stand behind.
+      govLtvCeilingBreach: ltv === null ? null : aboveCeiling(ltv, governors.ltvCeiling) ? true : s?.ltvStanding === 'unknown' ? null : false,
+      // The scoring engine's own verdict: null when the property's LTV is unknown (stacked loans, say).
+      refiLtvHeadroom: s?.ltvHeadroom ?? null,
+      refiCeilingBreach: s === undefined || s.ltvStanding === 'unknown' ? null : s.ltvStanding === 'breach',
     });
   }
 

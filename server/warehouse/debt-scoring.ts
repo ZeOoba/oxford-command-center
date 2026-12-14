@@ -8,6 +8,10 @@
 //   D2 (weights): equal-weight 25% each of 4 sub-components
 //   D3 (market rate): FRED 5Y Treasury + 200bps spread (passed in, not fetched inline)
 // Signal priority: no-debt → governor-block → refi → cash-out → hold
+// LTV gate (ruling 2026-11-13, src/analytics/ltv-governor.ts): governor-block, clearance, ltvHeadroom
+//   and the LTV score component use the 65% PER-PROPERTY ceiling. refi / cash-out also need the
+//   PORTFOLIO aggregate cleared at 40% on the whole-portfolio basis (ruling 2026-12-13); otherwise they
+//   read 'hold'. That module combines the loans, sheets and values; nothing here re-derives an LTV.
 // Score bands: strong≥75, adequate≥50, watch≥25, critical<25
 //
 // PENDING: adversarial refute pass before this PR merges (financial-decision code)
@@ -16,15 +20,14 @@ import type { PeriodMetrics } from '../../src/contracts/warehouse';
 import { loadGovernors } from './governors';
 import type { DebtScore, DebtSignal, DebtScoreBand, DebtBookTrust } from '../../src/contracts/debt';
 import { readDebtBookTrust } from './debt-trust';
-import { readUnreadableBalanceIds } from './debt-snapshot';
+import { readDebtBook } from './debt-book';
 import { clamp } from './clamp';
 import { referenceDate } from '../config';
 import { MONTH_MS } from './time-constants';
-// Module cycle with debt-maturity.ts (it imports effectiveMonthsToMaturity from here) —
-// safe: both cross-bindings are consumed only inside function bodies, never at module init.
-import { RATE_LTV_COLLISION_EPSILON } from './debt-maturity';
-import { isAffiliateDebtPosition } from '../../src/analytics/debt-basis';
-import { IMPLAUSIBLE_BALANCE_RULE_TEXT, isImplausibleLoanBalance } from '../../src/contracts/loan-plausibility';
+import { ltvVerdicts, SOURCE_TOLERANCE, type LtvReason, type LtvVerdicts } from '../../src/analytics/ltv-governor';
+import type { PortfolioSnapshot } from '../../src/contracts/index';
+import { RATIFIED_GOVERNORS } from '../../src/contracts/governor-constants';
+import { IMPLAUSIBLE_BALANCE_RULE_TEXT } from '../../src/contracts/loan-plausibility';
 
 const DEBT_CONFIG = {
   fredSpreadBps: 200,          // D3: spread over 5-Year Treasury
@@ -37,6 +40,28 @@ const DEBT_CONFIG = {
     // score < 25 → 'critical'
   },
 } as const;
+
+const PER_PROPERTY_LTV_CEILING = RATIFIED_GOVERNORS.perPropertyLtvCeiling;
+
+const BREACH_SOURCE_TEXT: Partial<Record<LtvReason, string>> = {
+  'breach-unproven': ' (from a loan whose Loan Index balance is unreadable or $0, or implausibly small; fix that cell and re-run the snapshot)',
+  'row-breach': " (the property's own LTV or debt over value on the Property NOI sheet)",
+};
+
+/** What to fix, per reason. The collision text names the column MAPPING: the cell is populated, with the wrong column. */
+const UNKNOWN_LTV_TEXT: Partial<Record<LtvReason, string>> = {
+  collision: "LTV rejected — ltv exactly collides with its own loan's rate (workbook column-drift signature); fix the workbook ltv column mapping, then re-run snapshot",
+  implausible: `a loan on this property has an implausibly small balance (${IMPLAUSIBLE_BALANCE_RULE_TEXT}) in the Loan Index; confirm its balance and payment cells and re-run the snapshot`,
+  unproven: 'a loan on this property has an unreadable or $0 balance in the Loan Index; fix that cell and re-run the snapshot',
+  partial: 'a loan on this property has a blank or 0 LTV in the Loan Index; fix that cell and re-run the snapshot',
+  'no-ltv': 'LTV unknown at snapshot time; re-run snapshot after workbook LTV column is populated',
+  stacked: 'more than one third-party loan on this property, so its combined LTV is unknown; no single loan is above the per-property ceiling',
+  'loans-missing': 'some loans are missing from the loan book or tied to no property, and one could be on this property',
+  'sources-differ': 'the Property NOI sheet, the Loan Index and the warehouse loan book do not show the same loans and debt on this property; check them, then re-run the debt snapshot',
+  'no-row': 'no single Property NOI row matches this property, so its LTV is not confirmed',
+  'row-unconfirmed': 'the Property NOI sheet does not confirm this LTV (blank or disputed value or loan balance)',
+  'affiliate-only': 'LTV governor not applicable — only Oxford-affiliate debt on this property (excluded from the LTV basis, ratified 2026-09-26)',
+};
 
 /** Map a numeric score to a DebtScoreBand. */
 function toBand(score: number): DebtScoreBand {
@@ -153,7 +178,10 @@ export function scoreDebtPositionsWithTrust(
   metrics: PeriodMetrics[],
   marketRateFiveYearTreasury: number | null,
   referenceDateIso: string = referenceDate(),
-): { scores: DebtScore[]; bookTrust: DebtBookTrust } {
+  // The warehouse stores no property values, so the caller supplies the snapshot. Without one the
+  // aggregate is unknown and no refi or cash-out can be offered.
+  snapshot: PortfolioSnapshot | null = null,
+): { scores: DebtScore[]; bookTrust: DebtBookTrust; ltv: LtvVerdicts } {
   const governors = loadGovernors(db);
 
   // Round 19 (H1 — 2026-07-27 integrity sweep, HIGH, reproduced end-to-end and found
@@ -260,9 +288,8 @@ export function scoreDebtPositionsWithTrust(
   // REPORTING trust is not the same guarantee as one gate for WITHHOLDING it — readDebtBookTrust
   // is now the single source for BOTH, closing the gap at its root rather than patching each
   // consumer's display logic separately.
-  const { bookTrust, activePropertyIds, loansByProperty, nameByProperty, unreadableBalanceIds } = db.transaction(() => {
+  const { bookTrust, activePropertyIds, loansByProperty, nameByProperty, debtBook } = db.transaction(() => {
     const trust = readDebtBookTrust(db);
-    const unreadable = readUnreadableBalanceIds(db);
     const ids = (selectActiveProperties.all() as Array<{ property_id: string }>).map(
       (r) => r.property_id,
     );
@@ -278,12 +305,13 @@ export function scoreDebtPositionsWithTrust(
       activePropertyIds: ids,
       loansByProperty: loansBy,
       nameByProperty: nameBy,
-      unreadableBalanceIds: unreadable,
+      // Same instant as the rows: the LTV verdict must not be paired with another write's loans.
+      debtBook: readDebtBook(db),
     };
   })();
+  const ltv = ltvVerdicts(snapshot, debtBook, governors.ltvCeiling);
 
   const scores: DebtScore[] = [];
-
   for (const propertyId of activePropertyIds) {
     const loans = loansByProperty.get(propertyId) ?? [];
     const propertyName = nameByProperty.get(propertyId) ?? propertyId;
@@ -300,6 +328,7 @@ export function scoreDebtPositionsWithTrust(
         dscrHeadroom: null,
         ltv: null,
         ltvHeadroom: null,
+        ltvStanding: 'unknown',
         debtYield: null,
         signal: 'no-debt',
         signalReason: 'No active debt positions',
@@ -357,130 +386,10 @@ export function scoreDebtPositionsWithTrust(
         : null;
     const dscrHeadroom = dscr !== null ? dscr - governors.dscrFloor : null;
 
-    // D1: LTV from highest-balance loan.
-    // Round 7 follow-up (see computePortfolioAggregateLtv's ROUND 7 docblock in
-    // debt-maturity.ts): an ltv that exactly equals its own loan's rate (within
-    // RATE_LTV_COLLISION_EPSILON) is the demonstrated workbook column-drift signature — the
-    // ltv column read the loan's own interest-rate cell. Such a value is never trusted as
-    // data. A collision on ANY loan poisons the WHOLE property's ltv, not just that row
-    // (refute-review correction, same change): a same-row collision is evidence the ltv
-    // COLUMN drifted for this snapshot, so a sibling row's non-colliding value is not thereby
-    // trustworthy — falling through to it let a property whose dominant loan carried
-    // detected-corrupt data clear governors off the minority loan. Mirrors R1's
-    // annualDebtService and F3's hasUnknownMaturity any-loan-poisons semantics, and the
-    // aggregate's complete=false stance on identical evidence. Unknown governor → hold via
-    // the F1/F2 handling below, never a fabricated clearance. The collided row's `rate` needs
-    // no separate exclusion from avgLoanRate: the signature cannot say WHICH column drifted,
-    // but every action signal (refi, cash-out, refiCashSavingsPct) requires governorsClear,
-    // which a collision now forces false — a corrupt rate can never drive an action.
-    //
-    // Poisoning is ONE-DIRECTIONAL (second refute-review correction): if the pick computed
-    // from the NON-collided rows already BREACHES the ceiling, it is kept, so isGovernorBlock
-    // still fires with the measured value ('fires even on partial knowledge' — matching the
-    // DSCR side, which also still fires on a collided snapshot). Suppressing a clean row's
-    // measured breach because a sibling collided would trade a real Hard-Invariant-4 alarm
-    // for data-quality caution in the wrong direction. Only a non-breaching (would-be
-    // clearing) pick degrades to unknown.
-    //
-    // Affiliate exclusion (ratified 2026-09-26, Gabriel): an Oxford-to-Oxford note (lender names
-    // an affiliate — isAffiliateDebtPosition, the single predicate shared with debt-maturity's
-    // aggregate) is NOT third-party leverage and is skipped from the D1 pick. A property whose
-    // only active position is affiliate therefore has ltv = null (LTV governor not applicable —
-    // the same "unknown ⇒ hold, never clearance" path an unpopulated ltv takes), never a
-    // breach or a clearance minted off the affiliate note. LTV ONLY: the affiliate note still
-    // counts in annualDebtService / DSCR / debtYield / avgLoanRate above and below — its DSCR
-    // treatment is an OPEN ruling and is deliberately untouched here.
-    //
-    // Fix round (refute wf_3f479f7e-1eb, medium): the rate/ltv collision is evidence about the
-    // SNAPSHOT (the ltv column drifted), not about one loan — so it is evaluated on EVERY active
-    // row, affiliate included, BEFORE the affiliate exclusion. An affiliate row that collides
-    // still sets hasCollidedLtv (one-directional poisoning below unchanged); only a NON-colliding
-    // affiliate row is skipped from the pick.
-    const hasThirdPartyLoan = loans.some((loan) => !isAffiliateDebtPosition(loan));
-    let ltv: number | null = null;
-    let hasCollidedLtv = false;
-    // Audit 2026-12-10 HIGH #6 (refute follow-on): a third-party loan held at $0 beside a positive
-    // LTV is a blank / unreadable Loan Index balance (parseLoans flags it), not a paid-off loan. It
-    // loses the largest-balance pick below, so the property LTV would come from a smaller loan:
-    // $1.0M @ 0.30 plus a blank-celled loan @ 0.55 scored 0.30, trusted, cash-out. Same
-    // one-directional rule as the rate collision: null the LTV (hold) unless it already breaches.
-    // Round 2: a $0 balance beside a non-zero monthly payment is the same blank cell (the parser's
-    // own contradiction rule), whatever its LTV cell holds -- $1.0M @ 0.30 plus a $0 / no-LTV /
-    // $30K-a-month loan still scored 0.30 cash-out.
-    // Round 3: a blank balance beside a typed $0 payment and a blank LTV contradicts nothing, so it
-    // read as paid off; the parser's own unreadable mark (readUnreadableBalanceIds) settles it.
-    let hasUnknownBalance = false;
-    // HIGH #6 residual: set alongside hasUnknownBalance when the unknown balance is a tiny positive
-    // one, so the hold reason can name the right cell problem.
-    let hasImplausibleBalance = false;
-    // Round 3: the highest LTV among third-party loans whose BALANCE is unknown but whose own LTV is
-    // readable and not rate-colliding. Nulling a property whose blank-celled loan itself measures
-    // above the ceiling silenced a real breach ($1.0M @ 0.30 plus "4,000,000 TBD" @ 0.55 went from
-    // governor-block to hold). An unknown balance withholds a clearance, never an alarm.
-    let unknownBalanceLtv: number | null = null;
-    let ltvFromUnknownBalance = false;
-    // Round 2: the largest-balance pick skips a null-LTV loan, so a $6.0M loan with a blank LTV beside
-    // a $1.0M loan @ 0.30 scored 0.30. When an unpicked null-LTV third-party loan is at least as large
-    // as the picked one, the property's LTV is unknown -- same one-directional rule.
-    // SUMMED, not the largest one: two $0.9M blank-LTV loans outweigh a $1.0M loan @ 0.30 together.
-    // An LTV typed as 0 (or negative) is as unknown as a blank, matching the aggregate's `ltv > 0`: a
-    // $6.0M loan with LTV 0 used to win the pick and score the property 0%, cash-out.
-    let unknownLtvBalance = 0;
-    {
-      let maxBalance = -Infinity;
-      let pickedBalanceUnknown = false;
-      for (const loan of loans) {
-        // HIGH #6 residual: a tiny POSITIVE balance (`6` meaning $6M, `0.01`, keyed in thousands,
-        // or below 24x its own monthly payment) is as unknown as a blank: it loses the largest-balance
-        // pick the same way -- $1.0M @ 0.30 plus a `6`-celled loan @ 0.55 scored 0.30 cash-out -- and
-        // as a sole loan its own LTV cannot clear beside a balance that is not a real one. Same rule
-        // as parseLoans and the aggregate (isImplausibleLoanBalance).
-        const balanceImplausible =
-          !isAffiliateDebtPosition(loan) && isImplausibleLoanBalance(loan.current_balance, loan.monthly_pmt);
-        if (balanceImplausible) hasImplausibleBalance = true;
-        const balanceUnknown =
-          balanceImplausible ||
-          (!isAffiliateDebtPosition(loan) &&
-            loan.current_balance <= 0 &&
-            (unreadableBalanceIds.has(loan.id) ||
-              (loan.ltv !== null && loan.ltv > 0) ||
-              (loan.monthly_pmt !== null && loan.monthly_pmt !== 0)));
-        if (balanceUnknown) hasUnknownBalance = true;
-        const ltvKnown = loan.ltv !== null && loan.ltv > 0;
-        if (!isAffiliateDebtPosition(loan) && !ltvKnown) {
-          unknownLtvBalance += Math.max(loan.current_balance, 0);
-        }
-        const rateCollision =
-          loan.rate !== null &&
-          loan.ltv !== null &&
-          Math.abs(loan.ltv - loan.rate) < RATE_LTV_COLLISION_EPSILON;
-        if (rateCollision) {
-          hasCollidedLtv = true;
-          continue;
-        }
-        if (isAffiliateDebtPosition(loan)) continue;
-        if (balanceUnknown && loan.ltv !== null && (unknownBalanceLtv === null || loan.ltv > unknownBalanceLtv)) {
-          unknownBalanceLtv = loan.ltv;
-        }
-        if (ltvKnown && loan.current_balance > maxBalance) {
-          maxBalance = loan.current_balance;
-          ltv = loan.ltv;
-          pickedBalanceUnknown = balanceUnknown;
-        }
-      }
-      // The keep predicate MUST stay the exact complement of governorsClear's LTV conjunct
-      // (`ltv <= governors.ltvCeiling`, below): kept ⇒ isGovernorBlock fires, nulled ⇒ hold —
-      // no gap. Do NOT "harmonize" it with the aggregate's GOVERNOR_LTV_EPSILON; an epsilon
-      // here would open a kept-but-not-blocked sliver on a poisoned snapshot.
-      if (ltv !== null && unknownLtvBalance > 0 && unknownLtvBalance >= maxBalance) hasUnknownBalance = true;
-      if ((hasCollidedLtv || hasUnknownBalance) && !(ltv !== null && ltv > governors.ltvCeiling)) {
-        ltvFromUnknownBalance = unknownBalanceLtv !== null && unknownBalanceLtv > governors.ltvCeiling;
-        ltv = ltvFromUnknownBalance ? unknownBalanceLtv : null;
-      } else if (pickedBalanceUnknown) {
-        ltvFromUnknownBalance = true; // same breach, kept above; the reason still names the bad cell
-      }
-    }
-    const ltvHeadroom = ltv !== null ? governors.ltvCeiling - ltv : null;
+    // LTV, its 65% standing and the 40% portfolio gate all come from the one module.
+    const ltvVerdict = ltv.property(propertyId);
+    const propertyLtv = ltvVerdict.ltv;
+    const ltvHeadroom = ltvVerdict.headroom;
 
     const totalBalance = loans.reduce((acc, l) => acc + l.current_balance, 0);
     const debtYield =
@@ -530,73 +439,37 @@ export function scoreDebtPositionsWithTrust(
 
     // Known breach on either governor → governor-block (fires even on partial knowledge)
     const isGovernorBlock =
-      (dscr !== null && dscr < governors.dscrFloor) ||
-      (ltv !== null && ltv > governors.ltvCeiling);
+      (dscr !== null && dscr < governors.dscrFloor) || ltvVerdict.standing === 'breach';
 
     // F1 + F2: action signals (refi, cash-out) require AFFIRMATIVE governor clearance —
     // both governors must be KNOWN and PASSING. Unknown governors are not cleared governors.
     // Rationale: recommending refinancing or cash-out with zero DSCR/LTV knowledge is a
     // capital-allocation error. Unknown → hold, not action.
     const governorsClear =
-      dscr !== null && dscr >= governors.dscrFloor &&
-      ltv !== null && ltv <= governors.ltvCeiling;
-
+      dscr !== null && dscr >= governors.dscrFloor && ltvVerdict.standing === 'clear';
     if (isGovernorBlock) {
       signal = 'governor-block';
       if (dscr !== null && dscr < governors.dscrFloor) {
         signalReason = `DSCR ${dscr.toFixed(2)}x below floor ${governors.dscrFloor}x`;
       } else {
-        signalReason = `LTV ${((ltv ?? 0) * 100).toFixed(1)}% above ceiling ${(governors.ltvCeiling * 100).toFixed(1)}%${
-          ltvFromUnknownBalance
-            ? ' (from a loan whose Loan Index balance is unreadable or $0, or implausibly small; fix that cell and re-run the snapshot)'
-            : ''
-        }`;
+        signalReason = `LTV ${((propertyLtv ?? 0) * 100).toFixed(1)}% above ceiling ${(PER_PROPERTY_LTV_CEILING * 100).toFixed(1)}%${BREACH_SOURCE_TEXT[ltvVerdict.reason] ?? ''}`;
       }
     } else if (!governorsClear) {
       // Unknown governor — cannot recommend action signals; fall through to hold.
       signal = 'hold';
-      // The collision path gets its own text (refute-review correction, same change): the
-      // generic "column is unpopulated" remediation is an impossible errand when the cell IS
-      // populated with a drifted value — the fix is the workbook's ltv column MAPPING, not
-      // the data, and re-running the snapshot unchanged reproduces the hold forever. The
-      // non-collision branches keep their pre-change literals byte-identical.
-      const collidedLtvText =
-        "LTV rejected — ltv exactly collides with its own loan's rate (workbook column-drift signature); fix the workbook ltv column mapping, then re-run snapshot";
-      // Affiliate-only property (ratified 2026-09-26; fix round wf_3f479f7e-1eb): there is no
-      // third-party leverage to test, so the "populate the workbook LTV column" errand would be
-      // impossible and misleading. It is NOT routed to the no-debt branch: the affiliate note's
-      // debt service still feeds DSCR (open ruling), and a DSCR breach above still fires. Kept
-      // as 'hold' (not governorsClear) deliberately — clearing the LTV governor as "n/a" would
-      // let refi/cash-out actions key off the affiliate note's own rate. Collision evidence takes
-      // precedence: a colliding affiliate row is a snapshot defect and keeps the collided text.
-      const affiliateOnlyText =
-        'LTV governor not applicable — only Oxford-affiliate debt on this property (excluded from the LTV basis, ratified 2026-09-26)';
-      if (!hasThirdPartyLoan && !hasCollidedLtv) {
+      const ltvText = UNKNOWN_LTV_TEXT[ltvVerdict.reason] ?? UNKNOWN_LTV_TEXT['no-ltv']!;
+      if (ltvVerdict.standing === 'clear') {
+        signalReason = 'Governor check skipped — DSCR unknown (no warehouse NOI for this property)';
+      } else if (ltvVerdict.reason === 'affiliate-only') {
         signalReason =
           dscr === null
-            ? `${affiliateOnlyText}; DSCR unknown (no warehouse NOI for this property)`
-            : `${affiliateOnlyText}; DSCR still evaluated`;
-      } else if (dscr === null && ltv === null) {
-        signalReason = hasCollidedLtv
-          ? `Governor check skipped — DSCR unknown (no warehouse NOI for this property); ${collidedLtvText}`
-          // Refute N3 (HIGH #6 residual): name the balance cell here too, or a property withheld
-          // for a bad balance reads "LTV unknown" and sends the reader to the wrong column.
-          : hasImplausibleBalance
-            ? `Governor check skipped — DSCR unknown (no warehouse NOI for this property); a loan on this property has an implausibly small balance (${IMPLAUSIBLE_BALANCE_RULE_TEXT}) in the Loan Index. Re-run after fixing both.`
-            : hasUnknownBalance
-            ? 'Governor check skipped — DSCR unknown (no warehouse NOI for this property); a loan on this property has an unreadable or $0 balance (or a blank or 0 LTV on loans as large as the one measured) in the Loan Index. Re-run after fixing both.'
-            : 'Governor check skipped — DSCR unknown (no warehouse NOI for this property); LTV unknown at snapshot time. Re-run after populating both.';
-      } else if (dscr === null) {
-        signalReason =
-          'Governor check skipped — DSCR unknown (no warehouse NOI for this property)';
+            ? `${ltvText}; DSCR unknown (no warehouse NOI for this property)`
+            : `${ltvText}; DSCR still evaluated`;
       } else {
-        signalReason = hasCollidedLtv
-          ? `Governor check incomplete — ${collidedLtvText}`
-          : hasImplausibleBalance
-            ? `Governor check incomplete — a loan on this property has an implausibly small balance (${IMPLAUSIBLE_BALANCE_RULE_TEXT}) in the Loan Index; confirm its balance and payment cells and re-run the snapshot`
-            : hasUnknownBalance
-            ? 'Governor check incomplete — a loan on this property has an unreadable or $0 balance (or a blank or 0 LTV on loans as large as the one measured) in the Loan Index; fix those cells and re-run the snapshot'
-            : 'Governor check incomplete — LTV unknown at snapshot time; re-run snapshot after workbook LTV column is populated';
+        signalReason =
+          dscr === null
+            ? `Governor check skipped — DSCR unknown (no warehouse NOI for this property); ${ltvText}`
+            : `Governor check incomplete — ${ltvText}`;
       }
     } else if (
       marketRate !== null &&
@@ -623,15 +496,25 @@ export function scoreDebtPositionsWithTrust(
       signalReason = `Headroom: DSCR +${dscrHeadroom.toFixed(2)}x, LTV headroom ${(ltvHeadroom * 100).toFixed(1)}%, ${Math.round(minMonthsToMaturity)}mo to maturity`;
     } else {
       signal = 'hold';
-      if (dscr !== null && ltv !== null) {
-        signalReason = `Governors clear; DSCR ${dscr.toFixed(2)}x, LTV ${(ltv * 100).toFixed(1)}%`;
+      if (dscr !== null && propertyLtv !== null) {
+        signalReason = `Property governors clear; DSCR ${dscr.toFixed(2)}x, LTV ${(propertyLtv * 100).toFixed(1)}%`;
       } else if (dscr !== null) {
-        signalReason = `Governors clear; DSCR ${dscr.toFixed(2)}x`;
-      } else if (ltv !== null) {
-        signalReason = `Governors clear; LTV ${(ltv * 100).toFixed(1)}%`;
+        signalReason = `Property governors clear; DSCR ${dscr.toFixed(2)}x`;
+      } else if (propertyLtv !== null) {
+        signalReason = `Property governors clear; LTV ${(propertyLtv * 100).toFixed(1)}%`;
       } else {
-        signalReason = 'Governors clear; insufficient data for DSCR/LTV assessment';
+        signalReason = 'Property governors clear; insufficient data for DSCR/LTV assessment';
       }
+    }
+
+    // Aggregate gate on the two action signals (the property itself is already clear here).
+    const actionBlock = ltvVerdict.actionBlock;
+    if (governorsClear && actionBlock !== null) {
+      signalReason =
+        signal === 'refi' || signal === 'cash-out'
+          ? `${signal === 'refi' ? 'Refi' : 'Cash-out'} withheld — ${actionBlock}. Otherwise: ${signalReason}`
+          : `${signalReason}; ${actionBlock}`;
+      signal = 'hold';
     }
 
     // === Score sub-components (each [0, 1], null inputs use 0.5 neutral) ===
@@ -639,10 +522,7 @@ export function scoreDebtPositionsWithTrust(
       dscrHeadroom !== null
         ? clamp(dscrHeadroom / governors.dscrFloor, 0, 1)
         : 0.5;
-    const ltvComp =
-      ltvHeadroom !== null
-        ? clamp(ltvHeadroom / governors.ltvCeiling, 0, 1)
-        : 0.5;
+    const ltvComp = ltvVerdict.scoreCredit;
     const maturityComp =
       minMonthsToMaturity !== null
         ? clamp(minMonthsToMaturity / DEBT_CONFIG.maturityNormMonths, 0, 1)
@@ -677,14 +557,21 @@ export function scoreDebtPositionsWithTrust(
     // consistent by construction.
     // R2: also gated on governorsClear — as ltv approaches 1.0, `value - totalBalance` (equity)
     // approaches zero and the ratio diverges into a triple-digit, no-real-basis "savings" figure;
-    // that only happens above the governor's own 40% ceiling, so requiring governorsClear both
-    // bounds the ratio to a sane range AND stops a governor-blocked property from surfacing a
-    // headline savings number alongside the block signal.
+    // that only happens above the 65% per-property ceiling (equity is still over half the balance
+    // there), so requiring governorsClear both bounds the ratio to a sane range AND stops a
+    // governor-blocked property from surfacing a headline savings number alongside the block signal.
+    // The aggregate gate withholds the number for the same reason.
     let refiCashSavingsPct: number | null = null;
-    if (loans.length === 1 && governorsClear) {
+    if (loans.length === 1 && governorsClear && actionBlock === null) {
       const currentAnnualInterest = avgLoanRate !== null ? avgLoanRate * totalBalance : null;
       const refiAnnualInterest = marketRate !== null ? marketRate * totalBalance : null;
-      const value = ltv !== null && ltv > 0 ? totalBalance / ltv : null;
+      // The balance and the LTV must be the same loan's. Where another source reports a materially
+      // different LTV or debt for the property, there is no one equity figure to divide by.
+      const ownLtv = loans[0]!.ltv;
+      const agrees = ownLtv !== null && ownLtv > 0 && propertyLtv !== null &&
+        Math.abs(propertyLtv - ownLtv) <= SOURCE_TOLERANCE * ownLtv &&
+        Math.abs(ltvVerdict.debt - totalBalance) <= SOURCE_TOLERANCE * totalBalance;
+      const value = agrees ? totalBalance / ownLtv : null;
       const equity = value !== null ? value - totalBalance : null;
       if (
         currentAnnualInterest !== null &&
@@ -702,8 +589,9 @@ export function scoreDebtPositionsWithTrust(
       noiBasis: 'spine-b/warehouse-ledger',
       dscr,
       dscrHeadroom,
-      ltv,
+      ltv: propertyLtv,
       ltvHeadroom,
+      ltvStanding: ltvVerdict.standing,
       debtYield,
       signal,
       signalReason,
@@ -717,7 +605,7 @@ export function scoreDebtPositionsWithTrust(
 
   // Round 19 (H1): every score leaves through this one transform, so no branch above can emit a
   // governor verdict the warehouse itself distrusts.
-  return { scores: applyBookTrust(scores, bookTrust), bookTrust };
+  return { scores: applyBookTrust(scores, bookTrust), bookTrust, ltv };
 }
 
 /**
@@ -731,8 +619,9 @@ export function scoreDebtPositions(
   metrics: PeriodMetrics[],
   marketRateFiveYearTreasury: number | null,
   referenceDateIso: string = referenceDate(),
+  snapshot: PortfolioSnapshot | null = null,
 ): DebtScore[] {
-  return scoreDebtPositionsWithTrust(db, metrics, marketRateFiveYearTreasury, referenceDateIso)
+  return scoreDebtPositionsWithTrust(db, metrics, marketRateFiveYearTreasury, referenceDateIso, snapshot)
     .scores;
 }
 
@@ -788,7 +677,9 @@ const DEGRADED_SCORE_CAP = 50;
  *                unattributed sibling loan reported DSCR 2.00x and action 'refinance' while its
  *                own response envelope said bookTrust:'degraded'.
  *
- * Deliberately NOT 'no-debt' and NOT 'governor-block' under 'degraded': 'no-debt' reads as a
+ * One exception (2026-12-13): an LTV verdict already above the 65% ceiling keeps its 'governor-block'.
+ *
+ * Otherwise deliberately NOT 'no-debt' and NOT 'governor-block' under 'degraded': 'no-debt' reads as a
  * verified unlevered property (capital allocation treats it as free to lever), and
  * 'governor-block' asserts a breach this data cannot support either. 'hold' is the only existing
  * signal that asserts nothing.
@@ -815,23 +706,26 @@ export function applyBookTrust(scores: DebtScore[], trust: DebtBookTrust): DebtS
         bookTrust: trust,
       };
     }
+    // An LTV already above 65% stands: it is a lower bound that no missing loan can undo, and the alerts
+    // and /maturity report it from the same verdict. Everything else is withheld.
+    const breach = s.ltvStanding === 'breach';
     return {
       ...s,
       dscr: null,
       dscrHeadroom: null,
-      ltv: null,
-      ltvHeadroom: null,
+      ...(breach ? {} : { ltv: null, ltvHeadroom: null, ltvStanding: 'unknown' as const }),
       debtYield: null,
       refiCashSavingsPct: null,
-      signal: 'hold' as DebtSignal,
+      signal: breach ? ('governor-block' as DebtSignal) : ('hold' as DebtSignal),
       // Round 19f: this text used to name only the marker-loss cause ("see the debt-snapshot
       // refusal marker"), which is wrong for the round-19e unattributed-loan trigger — no marker
       // exists in that case, and a reader sent to look for one would find nothing standing.
       signalReason:
+        (breach ? `LTV ${((s.ltv ?? 0) * 100).toFixed(1)}% above ceiling ${(PER_PROPERTY_LTV_CEILING * 100).toFixed(1)}%. ` : '') +
         'Book state not trusted: the debt book is incomplete — either the last snapshot write ' +
         'lost rows (see the debt-snapshot refusal marker), or an active loan could not be ' +
         'attributed to a property. Per-property DSCR/LTV computed from the surviving/incomplete ' +
-        'rows would be fabricated in either direction, so no governor verdict is reported.',
+        `rows would be fabricated in either direction, so no ${breach ? 'other ' : ''}governor verdict is reported.`,
       score: Math.min(s.score, DEGRADED_SCORE_CAP),
       // Cap, never raise (round 19b). 'critical' is a worse band than DEGRADED_SCORE_BAND, so a
       // property already known to be critical keeps that band — withholding a verdict must never
@@ -867,6 +761,7 @@ export function noDebtScore(
     dscrHeadroom: null,
     ltv: null,
     ltvHeadroom: null,
+    ltvStanding: 'unknown',
     debtYield: null,
     signal: 'no-debt',
     signalReason: 'No active debt positions',

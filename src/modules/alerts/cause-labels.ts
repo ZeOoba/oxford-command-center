@@ -33,7 +33,7 @@ export function describeAlertCause(cause: string, members: TierItem[]): { title:
     case 'dscr-covenant':
       return { title: `${n} properties on DSCR covenant watch` };
     case 'ltv-ceiling':
-      return { title: `${n} properties above the ${fmtPct(ALERT_THRESHOLDS.refiLtvCeilingPerProperty, 0)} LTV ceiling` };
+      return { title: `${n} properties or loans above the ${fmtPct(ALERT_THRESHOLDS.refiLtvCeilingPerProperty, 0)} LTV ceiling` };
     default:
       return { title: `${n} related alerts` };
   }

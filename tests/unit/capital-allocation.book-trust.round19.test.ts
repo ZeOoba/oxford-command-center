@@ -118,6 +118,7 @@ function makeDebtScore(overrides: Partial<DebtScore> = {}): DebtScore {
     dscrHeadroom: null,
     ltv: null,
     ltvHeadroom: null,
+    ltvStanding: 'unknown',
     debtYield: null,
     signal: 'hold',
     signalReason: null,

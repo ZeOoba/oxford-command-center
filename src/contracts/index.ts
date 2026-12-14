@@ -2,6 +2,7 @@ import { RATIFIED_GOVERNORS } from './governor-constants';
 export { RATIFIED_GOVERNORS } from './governor-constants';
 export { LIQUIDITY_POLICY, LiquidityPolicy, assertLiquidityPolicy } from './liquidity-policy';
 import { z } from 'zod';
+import { LoanReading } from './ltv';
 import { DataQualityFlag, SCHEMA_VERSION } from './common';
 import { Property } from './property';
 import { Lease } from './lease';
@@ -56,6 +57,9 @@ export const SnapshotMeta = z.object({
   generatedAt: z.string(), // ISO — when this snapshot was built
   source: z.string(), // e.g. "Master Excel Template Company Wide -- Oxford.xlsx"
   scenario: ScenarioName,
+  /** Set by Brain while it serves the last good copy because the workbook could not be read. Balances and
+   *  values may be out of date, so no LTV test clears on it. */
+  fallback: z.boolean().optional(),
 });
 export type SnapshotMeta = z.infer<typeof SnapshotMeta>;
 
@@ -135,6 +139,9 @@ export const PortfolioSnapshot = z.object({
    *  .catch(null): a corrupt governor payload degrades to the fallback instead of bricking the
    *  entire snapshot parse (alerts must stay available even if this field is malformed). */
   governors: GovernorSet.nullable().default(null).catch(null),
+  /** Server/bake-attached warehouse loan book, the second loan source of src/analytics/ltv-governor.ts.
+   *  Absent or malformed means it was not checked, so no refi or cash-out clears. */
+  debtBook: LoanReading.nullish().catch(null),
   /**
    * Phase 3 — user-supplied market rents ($/SF PSF, annual) from overlay.marketRents.
    * Keyed by leaseId (precedence) or propertyKey. Empty when no market rents have been entered.

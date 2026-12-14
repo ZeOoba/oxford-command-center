@@ -275,7 +275,7 @@ ${rows}
       !portfolio.advisoryOnly && portfolio.verdicts.some((v) => v.advisoryOnly) ? ' Advisory = rests on an unratified constant (directional, not a final recommendation).' : ''
     }${
       anyDistrusted
-        ? ' Book column shows the debt-book trust level for any property NOT on a fully trusted book — "unknown" (no snapshot loaded), "refused" (last write declined, figures may be stale), or "degraded" (rows lost, DSCR/LTV withheld).'
+        ? ' Book column shows the debt-book trust level for any property NOT on a fully trusted book — "unknown" (no snapshot loaded), "refused" (last write declined, figures may be stale), or "degraded" (rows lost, DSCR and unproven LTVs withheld).'
         : ''
     }</p>
   </section>`;

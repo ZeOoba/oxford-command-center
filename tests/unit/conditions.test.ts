@@ -14,7 +14,7 @@ function snap(over: Partial<PortfolioSnapshot> = {}): PortfolioSnapshot {
     meta: { schemaVersion: '1.0.0', asOf: ASOF, generatedAt: '2026-06-04T00:00:00.000Z', source: 't', scenario: 'Base' },
     assumptions: { activeScenario: 'Base', revenueFactor: 1, vacancyFactor: 1, exitCapFactor: 1, thresholds: { balloonAlertMonths: 18, concentrationYellow: 0.25, concentrationRed: 0.5 }, asOf: ASOF },
     properties: [], leases: [], loans: [], deals: [], insurance: [], tasks: [], counterparties: [],
-    renewalStages: {}, tenantNotes: {}, dealComps: {}, noiBudgets: {}, quickbooks: null, dataQuality: [],
+    renewalStages: {}, tenantNotes: {}, dealComps: {}, noiBudgets: {}, quickbooks: null, dataQuality: [], debtBook: { incomplete: false, unplacedBreaches: [], gaps: [], properties: {} },
     cash: { asOf: ASOF, totalCash: 0, activeEntities: 0, largestEntity: null, concentrationTopPct: null, cagr: null, entities: [], history: [] },
   };
   return { ...base, ...over } as unknown as PortfolioSnapshot;
@@ -50,6 +50,9 @@ const deal = (o: Partial<Deal>): Deal => ({
   nextAction: null, owner: null, targetCloseDate: null, notionDealId: null, confidential: false, estimatedFields: [], ...o,
 });
 const opts = { now: NOW };
+// LTV governors clear (aggregate 10%, loan 30%), so a refi-spread row keeps its action and savings.
+const clearProps = [prop({ name: 'Prop One', loanBalance: 1_000_000, oxfordValue: 10_000_000 })];
+const refiLoan = (o: Partial<Loan>): Loan => loan({ ltv: 0.3, collateralProperty: 'Prop One', ...o });
 
 describe('evaluateConditions — debt', () => {
   it('balloon < 180d is critical', () => {
@@ -789,8 +792,8 @@ describe('evaluateConditions — debt proximity + refi spread', () => {
   //     rate=0.075, estimatedMarketRate=0.065, refiSpreadBps=0.005 → spread = 0.075 - 0.065 = 0.01
   //     impact = (0.075 - 0.065) * 1,000,000 = 10,000; severity info; provenance derived.
   it('(d) refi-spread fires for borrower loan with rate above market + spread threshold', () => {
-    const l = loan({ id: 'r1', direction: 'borrower', rate: 0.075, absBalance: 1_000_000 });
-    const out = evaluateConditions(snap({ loans: [l] }), opts);
+    const l = refiLoan({ id: 'r1', direction: 'borrower', rate: 0.075, absBalance: 1_000_000 });
+    const out = evaluateConditions(snap({ loans: [l], properties: clearProps }), opts);
     const insight = out.find((i) => i.id === 'refi-spread-r1');
     expect(insight).toBeDefined();
     expect(insight!.severity).toBe('info');
@@ -922,9 +925,9 @@ describe('evaluateConditions — M3: cachedMarketRate threading (DGS5)', () => {
   // A loan at 0.070 with market at 0.060 + refiSpreadBps(0.005) → threshold 0.065:
   //   0.070 > 0.065 → fires. impact = (0.070 - 0.060) * 1,000,000 = 10,000
   it('(M3-1) cachedMarketRate supplied: refi-spread uses the live rate, not 0.065', () => {
-    const l = loan({ id: 'm3a', direction: 'borrower', rate: 0.070, absBalance: 1_000_000 });
+    const l = refiLoan({ id: 'm3a', direction: 'borrower', rate: 0.070, absBalance: 1_000_000 });
     const out = evaluateConditions(
-      snap({ loans: [l] }),
+      snap({ loans: [l], properties: clearProps }),
       { ...opts, cachedMarketRate: 0.060 },
     );
     const insight = out.find((i) => i.id === 'refi-spread-m3a');
@@ -939,9 +942,9 @@ describe('evaluateConditions — M3: cachedMarketRate threading (DGS5)', () => {
   // (M3-2) When cachedMarketRate is null/undefined, fall back to 0.065 and the refi alert still fires.
   // A loan at 0.075: 0.075 > 0.065 + 0.005 = 0.070 → fires with impact = (0.075 - 0.065) * 500,000 = 5,000
   it('(M3-2) null cachedMarketRate: falls back to 0.065 — refi alert does NOT drop silently', () => {
-    const l = loan({ id: 'm3b', direction: 'borrower', rate: 0.075, absBalance: 500_000 });
+    const l = refiLoan({ id: 'm3b', direction: 'borrower', rate: 0.075, absBalance: 500_000 });
     // No cachedMarketRate — must fall back to 0.065
-    const out = evaluateConditions(snap({ loans: [l] }), opts);
+    const out = evaluateConditions(snap({ loans: [l], properties: clearProps }), opts);
     const insight = out.find((i) => i.id === 'refi-spread-m3b');
     expect(insight).toBeDefined();
     expect(insight!.impactAnnualUsd).toBeCloseTo(5_000, 0);
@@ -974,13 +977,13 @@ describe('evaluateConditions — M3: cachedMarketRate threading (DGS5)', () => {
   // cachedMarketRate = 0.045. threshold = 0.045 + 0.005 = 0.050.
   // loan rate = 0.055 → 0.055 > 0.050 → fires. At 0.065 fallback: 0.055 < 0.070 → would NOT fire.
   it('(M3-4) a lower live rate lowers the threshold — loan that would miss at 0.065 fires at 0.045', () => {
-    const l = loan({ id: 'm3e', direction: 'borrower', rate: 0.055, absBalance: 2_000_000 });
+    const l = refiLoan({ id: 'm3e', direction: 'borrower', rate: 0.055, absBalance: 2_000_000 });
     // Without cachedMarketRate: 0.055 < 0.065+0.005=0.070 → does NOT fire
     const outFallback = evaluateConditions(snap({ loans: [l] }), opts);
     expect(outFallback.some((i) => i.id === 'refi-spread-m3e')).toBe(false);
     // With cachedMarketRate=0.045: 0.055 > 0.045+0.005=0.050 → DOES fire
     const outLive = evaluateConditions(
-      snap({ loans: [l] }),
+      snap({ loans: [l], properties: [prop({ name: 'Prop One', loanBalance: 2_000_000, oxfordValue: 10_000_000 })] }),
       { ...opts, cachedMarketRate: 0.045 },
     );
     const insight = outLive.find((i) => i.id === 'refi-spread-m3e');

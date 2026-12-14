@@ -32,6 +32,7 @@ vi.mock('../../server/macro/getMacro', () => ({ getMacro: vi.fn(async () => ({})
 vi.mock('../../server/reconcile-runtime', () => ({ checkSnapshot: vi.fn(() => []), hasReconciliationError: vi.fn(() => false) }));
 
 import { main, isCarryForwardWarehouse, removeStaleBakeOutputs, WAREHOUSE_CARRY_FORWARD_MAX_AGE_MS } from '../../scripts/bake-mirror';
+import { openWarehouse } from '../../server/warehouse/db';
 import { WAREHOUSE_MIRROR_SCHEMA_VERSION } from '../../src/lib/warehouse-mirror';
 
 const ENV_KEYS = ['CONFIDENTIAL_TERMS_PATH', 'CONFIDENTIAL_TERMS_ALLOW_PLACEHOLDER', 'MIRROR_INCLUDE_CONFIDENTIAL', 'MIRROR_ACCESS_PREPROBE', 'BRIEF_ENABLED', 'BAKE_WAREHOUSE', 'WAREHOUSE_DB'] as const;
@@ -74,6 +75,16 @@ describe('bake-mirror main(): the roster scrub is wired in (redacted mode)', () 
     expect(out).toBeDefined();
     expect(out!.toLowerCase()).not.toContain('kestrel');
     expect((JSON.parse(out!) as PortfolioSnapshot).tasks.map((t) => t.id)).toEqual(['t2']);
+  });
+
+  it('bakes the warehouse loan book beside the governors, and says not read when there is no warehouse', async () => {
+    await main();
+    expect((JSON.parse(snapshotJson()!) as PortfolioSnapshot).debtBook).toBeNull();
+    openWarehouse(process.env.WAREHOUSE_DB!).close();
+    await main();
+    const baked = JSON.parse(snapshotJson()!) as PortfolioSnapshot;
+    expect(baked.governors).not.toBeNull();
+    expect(baked.debtBook).toEqual({ incomplete: false, unplacedBreaches: [], gaps: ['the warehouse loan book is empty'], properties: {} });
   });
 
   it('an unreadable roster refuses the bake: exit 1, nothing written', async () => {
