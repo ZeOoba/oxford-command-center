@@ -20,6 +20,17 @@ export function omExtractModel(): string {
   return process.env.OM_EXTRACT_MODEL || FAST_MODEL;
 }
 
+/** Lease extraction (Track 3). Two different models on purpose: pass A reads values, pass B finds the evidence. */
+export const LEASE_EXTRACT_DEFAULT = 'claude-sonnet-5-5';
+export function leaseExtractModel(): string {
+  return process.env.LEASE_EXTRACT_MODEL || LEASE_EXTRACT_DEFAULT;
+}
+
+/** LEASE_QUOTE_MODEL overrides the quote pass and the page-image review. */
+export function leaseQuoteModel(): string {
+  return process.env.LEASE_QUOTE_MODEL || ASSISTANT_MODEL;
+}
+
 /**
  * Request fields for a FAST_MODEL call. Claude Haiku 5.5 thinks by default and rejects a non-default
  * `temperature` with a 400, so these calls send no `temperature` and turn thinking off: they ran

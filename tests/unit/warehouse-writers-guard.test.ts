@@ -37,6 +37,7 @@ function tsFiles(dir: string, recursive: boolean): string[] {
 const ALLOWED: Record<string, string> = {
   'scripts/acq-sync.ts': 'input is the HubSpot / Notion APIs, never a manifest path',
   'scripts/lease-market.ts': 'input is the licensed CoStar exports under data/lease-market/ (neverTrack, never seeded)',
+  'scripts/lease-pilot.ts': 'input is lease files named in a hand-written manifest, never a manifest path; writes only a scratch file in data/lease-pilot/',
   'scripts/warehouse-verify.ts': 'migrates only a scratch copy in the temp dir; the live warehouse is opened read-only',
   'scripts/warehouse-live-drift-check.ts': 'read-only drift check (scratch copy in the temp dir)',
   'server/index.ts':
