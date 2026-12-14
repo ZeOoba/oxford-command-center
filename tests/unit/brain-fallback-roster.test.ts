@@ -149,6 +149,19 @@ describe('Brain — a roster change AFTER a snapshot is adopted still reaches se
     expect(byId.b).toBe(false);
   });
 
+  it('marks the served snapshot as a fallback until a workbook read succeeds, write-backs included', async () => {
+    const brain = await adoptCleanSnapshot();
+    expect(brain.getSnapshot()!.meta.fallback).toBeUndefined();
+    h.parseError = new Error('workbook locked');
+    await brain.refresh('file-change');
+    expect(brain.getSnapshot()!.meta.fallback).toBe(true);
+    await brain.setDealStage('b', 'Diligence' as never);
+    expect(brain.getSnapshot()!.meta.fallback).toBe(true);
+    h.parseError = null;
+    await brain.refresh('file-change');
+    expect(brain.getSnapshot()!.meta.fallback).toBeUndefined();
+  });
+
   it('rederive: a UI write-back re-checks the roster instead of re-serving the stale flag', async () => {
     const brain = await adoptCleanSnapshot();
     setRoster(ROSTER);

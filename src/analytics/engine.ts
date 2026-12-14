@@ -431,6 +431,6 @@ export function buildAnalytics(
     // Thread the same reference date so the bundle is internally coherent: when a caller
     // (the brief) injects a run date, insight day-counts and criticalDates agree. Undefined
     // → evaluateConditions defaults to s.meta.asOf (unchanged for UI/tool callers).
-    insights: evaluateConditions(s, { referenceDate }),
+    insights: evaluateConditions(s, { referenceDate, workbook: snapshot }),
   };
 }

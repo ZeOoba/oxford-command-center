@@ -37,13 +37,14 @@ import {
 import { z } from 'zod';
 import { AFFILIATE_POSITION_LABEL, isAffiliateDebtPosition } from '../../src/analytics/debt-basis';
 import { Loan as LoanSchema } from '../../src/contracts/loan';
-import { RATIFIED_GOVERNORS } from '../../src/contracts/governor-constants';
+import { breachesAlone, ltvVerdicts, type LtvVerdicts } from '../../src/analytics/ltv-governor';
+import { bookFact, readDebtBook, type BookRow } from './debt-book';
 import type { Loan } from '../../src/contracts/loan';
+import type { PortfolioSnapshot } from '../../src/contracts/index';
 import {
   buildMaturityTimeline,
   buildRefiWindows,
   computePortfolioAggregateLtv,
-  RATE_LTV_COLLISION_EPSILON,
   REFI_LTV_CEILING,
 } from './debt-maturity';
 import { loadGovernors } from './governors';
@@ -134,51 +135,46 @@ function toBucket(monthsToMaturity: number | null, isDemand: boolean): MaturityL
 }
 
 /**
- * Per-loan signal for the maturity ladder — simplified display hint, NOT governor enforcement.
- * Uses the stored LTV only (same D1 rationale: best snapshot data we have).
- * - 'governor-block' when ltv is known and exceeds the 40% hard ceiling.
- * - 'hold' otherwise (no refi/cash-out evaluation at the per-loan display level).
- *
- * Round-7 follow-up (residual consumer named in debt-maturity.ts's ROUND 7 docblock, closed
- * here): an ltv that exactly equals the loan's own rate (within RATE_LTV_COLLISION_EPSILON)
- * is the demonstrated workbook column-drift signature — never trusted as data. Displaying
- * 'hold' for such a row (same as a genuinely null ltv) is correct: this display hint doesn't
- * fabricate a breach from suspect data any more than it fabricates a clearance.
+ * Per-loan signal for the maturity ladder: 'governor-block' when the loan's PROPERTY is above the 65%
+ * per-property ceiling (ruling 2026-11-13), by the same verdict /scores uses, so the two screens cannot
+ * disagree. 'hold' otherwise: this hint never reports a clearance. A loan the book attributes to no property is
+ * judged alone and by the property the Loan Index places it on; an affiliate note is never blocked (ratified 2026-09-26).
  */
+function toLoanSignal(row: BookRow, ltv: LtvVerdicts, snapshot: PortfolioSnapshot | null): DebtSignal {
+  const fact = bookFact(row, new Set());
+  if (fact.affiliate) return 'hold';
+  // Ids come from loan names, so a refinanced row can share its replacement's: any of them can breach.
+  const listed = (snapshot?.loans ?? []).filter((l) => l.id === fact.id);
+  const breach =
+    fact.propertyId !== null
+      ? ltv.property(fact.propertyId).standing === 'breach'
+      : breachesAlone(fact) || listed.some((l) => ltv.loan(l).standing === 'breach');
+  return breach ? 'governor-block' : 'hold';
+}
+
 // Round 19d: ONE trust derivation for every debt route (previously /maturity and /timeline each
 // mapped the raw marker themselves). Round 19e: that "one derivation" still ran its own
 // COUNT(*) — no property_id filter — while capital-allocation.ts counted scoreDebtPositions
 // output (attributed properties only), so an unattributed loan made the two surfaces disagree.
 // readDebtBookTrust (server/warehouse/debt-trust.ts) is now the ONLY place either count is taken.
 
-function toLoanSignal(ltv: number | null, rate: number | null): DebtSignal {
-  const rateCollision =
-    ltv !== null && rate !== null && Math.abs(ltv - rate) < RATE_LTV_COLLISION_EPSILON;
-  if (rateCollision) return 'hold';
-  if (ltv !== null && ltv > RATIFIED_GOVERNORS.ltvCeiling) return 'governor-block';
-  return 'hold';
-}
-
 // ── Row types for raw DB reads ─────────────────────────────────────────────────────────────
 
-interface MaturityRow {
-  id: string;
-  property_id: string | null;
+/** The BookRow fields (rate, payment, lender) are INTERNAL ONLY: read by toLoanSignal and the affiliate
+ *  label, never returned in the response shape (raw loan terms do not cross the route boundary). */
+interface MaturityRow extends BookRow {
   property_name: string | null;
-  loan_name: string;
-  current_balance: number;
   maturity_date: string | null;
   months_to_maturity: number | null;
   snapshot_date: string;
   balloon: number; // SQLite INTEGER boolean
   is_demand: number; // SQLite INTEGER boolean
-  ltv: number | null;
-  /** INTERNAL ONLY — consumed exclusively by toLoanSignal's collision check, never returned
-   *  in the response shape (CONFIDENTIALITY: raw loan terms never cross the route boundary). */
-  rate: number | null;
-  /** INTERNAL ONLY — consumed exclusively by isAffiliateDebtPosition (affiliate label + LTV
-   *  governor-hint suppression, ratified 2026-09-26); never returned in the response shape. */
-  lender: string | null;
+}
+
+/** The live workbook snapshot, for the whole-portfolio LTV. Dynamic import avoids a load-time cycle. */
+async function liveSnapshot(): Promise<PortfolioSnapshot | null> {
+  const { brain } = await import('../brain');
+  return brain.getSnapshot();
 }
 
 // ── Router factory ─────────────────────────────────────────────────────────────────────────
@@ -188,7 +184,10 @@ interface MaturityRow {
  *
  * @param getDb - Lazy singleton getter; throws when warehouse is unavailable (cold/mirror env).
  */
-export function debtApi(getDb: () => WarehouseDb): Hono {
+export function debtApi(
+  getDb: () => WarehouseDb,
+  getSnapshot: () => Promise<PortfolioSnapshot | null> = liveSnapshot,
+): Hono {
   const app = new Hono();
 
   /**
@@ -250,6 +249,9 @@ export function debtApi(getDb: () => WarehouseDb): Hono {
           db,
           metrics,
           marketRateFiveYearTreasury,
+          undefined,
+          // A failed snapshot read is an unknown aggregate: scores still serve, actions are withheld.
+          await getSnapshot().catch(() => null),
         );
         return c.json(DebtScoreResponse.parse({ scores, bookTrust }));
       } catch (err) {
@@ -266,19 +268,20 @@ export function debtApi(getDb: () => WarehouseDb): Hono {
   //
   // H6 read boundary: the response is parsed through MaturityLadderResponse before emitting.
   app.get('/maturity', (c) =>
-    withDb((db) => {
+    withDb(async (db) => {
       try {
+        const snapshot = await getSnapshot().catch(() => null);
         // Round 19b/19f: the ladder reads debt_positions directly, so the trust state must be
         // read in the SAME transaction as the rows — a healing write landing between two
         // separate autocommit reads could pair remnant rows with a freshly-cleared 'trusted'.
         const asOf = referenceDate();
-        const { rows, bookTrust } = db.transaction(() => ({
+        const { rows, bookTrust, ltv } = db.transaction(() => ({
           rows: db
             .prepare(
               `SELECT d.id, d.property_id, p.name AS property_name,
                       d.loan_name, d.current_balance, d.maturity_date,
                       d.months_to_maturity, d.snapshot_date, d.balloon, d.is_demand, d.ltv, d.rate,
-                      d.lender
+                      d.lender, d.monthly_pmt
                FROM debt_positions d
                LEFT JOIN property_master p ON p.id = d.property_id
                WHERE d.status = 'active'
@@ -286,6 +289,7 @@ export function debtApi(getDb: () => WarehouseDb): Hono {
             )
             .all() as MaturityRow[],
           bookTrust: readDebtBookTrust(db),
+          ltv: ltvVerdicts(snapshot, readDebtBook(db)),
         }))();
 
         // L1 (2026-07-27 round-19-LOWs sweep): this route used to bucket on the raw
@@ -323,7 +327,7 @@ export function debtApi(getDb: () => WarehouseDb): Hono {
             // 'refused' precedent. Collapse only ever applies at the BOOK-LEVEL clearance
             // direction (bookTrust in the response), never by silencing a per-row breach the
             // data still supports.
-            signal: toLoanSignal(affiliate ? null : row.ltv, row.rate),
+            signal: toLoanSignal(row, ltv, snapshot),
           };
         });
 
@@ -367,9 +371,10 @@ export function debtApi(getDb: () => WarehouseDb): Hono {
   //
   // H6 read boundary: the response is parsed through RefiWindowsResponse before emitting.
   app.get('/refi-windows', (c) =>
-    withDb((db) => {
+    withDb(async (db) => {
       try {
         const asOf = referenceDate();
+        const snapshot = await getSnapshot().catch(() => null);
         // Round 19g (adversarial refute, MEDIUM-HIGH — reproduced): this route previously made
         // THREE independent reads (scoreDebtPositions, buildRefiWindows' own activeLoans(db),
         // computePortfolioAggregateLtv), none atomic with each other — the widest window of any
@@ -383,10 +388,10 @@ export function debtApi(getDb: () => WarehouseDb): Hono {
         // opened, so aggregate LTV and windows could still be computed from an earlier instant
         // than the rows/trust below (the actual residual gap; the prior comment above misidentified
         // it as buildRefiWindows' internal read, which this same transaction already covers).
-        const { windows, aggregate, bookTrust, governors } = db.transaction(() => {
+        const { windows, aggregate, portfolioAggregate, bookTrust, governors } = db.transaction(() => {
           const governors = loadGovernors(db);
           const metrics = propertyPeriodMetrics(db);
-          const { scores, bookTrust: trust } = scoreDebtPositionsWithTrust(db, metrics, null, asOf);
+          const { scores, bookTrust: trust, ltv } = scoreDebtPositionsWithTrust(db, metrics, null, asOf, snapshot);
           const rawWindows = buildRefiWindows(db, scores, asOf);
           // Round 19g: soonestMaturityDate/monthsToSoonestMaturity/maturityWithin12mo/24mo are
           // computed by buildRefiWindows from its own independent activeLoans(db) read, not from
@@ -406,6 +411,7 @@ export function debtApi(getDb: () => WarehouseDb): Hono {
                 }));
           return {
             windows: withheldWindows,
+            portfolioAggregate: ltv.portfolio,
             aggregate: computePortfolioAggregateLtv(db, governors),
             bookTrust: trust,
             governors,
@@ -415,6 +421,7 @@ export function debtApi(getDb: () => WarehouseDb): Hono {
           RefiWindowsResponse.parse({
             asOf,
             windows,
+            portfolioAggregate,
             aggregate,
             governors: {
               dscrFloor: governors.dscrFloor,

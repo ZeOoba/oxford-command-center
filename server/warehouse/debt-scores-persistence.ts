@@ -12,6 +12,9 @@
 // from snapshot_date the business date, but two runs within the same second are possible — same
 // convention as acq_scores/api.ts/capital-allocation.ts/brain-report.ts elsewhere in this repo).
 //
+// LTV BASIS (2026-12-13): ltv_headroom and the score are measured against the 65% per-property
+// ceiling; any row written earlier used the 40% aggregate. Do not trend across that date.
+//
 // NOI BASIS DISCONTINUITY (2026-08-22, marked 2026-08-24 — migration 028): scoreDebtPositions'
 // NOI basis changed from 100%-basis (m.noi) to ownership-adjusted (m.oxfordNoi) on 2026-08-22
 // (9cb6169). Rows written before it, for any fractionally-owned property, carry DSCR/debt_yield

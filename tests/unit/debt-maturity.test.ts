@@ -135,7 +135,9 @@ function score(overrides: Partial<DebtScore> & { propertyId: string }): DebtScor
     dscr: null,
     dscrHeadroom: null,
     ltv: null,
-    ltvHeadroom: null,
+    // A real score always pairs the two; a stacked property is the one case with an ltv and no headroom.
+    ltvHeadroom: typeof overrides.ltv === 'number' ? 0.65 - overrides.ltv : null,
+    ltvStanding: typeof overrides.ltv !== 'number' ? 'unknown' : overrides.ltv > 0.65 ? 'breach' : 'clear',
     debtYield: null,
     signal: 'hold',
     signalReason: null,

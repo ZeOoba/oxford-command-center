@@ -1,4 +1,4 @@
-import type { PortfolioSnapshot, MacroSnapshot, ArBalance } from '@contracts/index';
+import type { PortfolioSnapshot, MacroSnapshot, ArBalance, Loan } from '@contracts/index';
 import { GOVERNOR_FALLBACK, RATIFIED_GOVERNORS } from '@contracts/index';
 import { fmtUsd, fmtUsdCompact, fmtPct, fmtMonths, fmtDate } from './format';
 import type { Insight, InsightSeverity } from './types';
@@ -7,6 +7,7 @@ import { coerceNonNegMoney } from '@/lib/money';
 import { renewalSignals, marketRentGaps, bucketExpiry } from './lease-forecast';
 import { contractAnnualRent } from './lease-rent';
 import { investmentLtv } from './debt-basis';
+import { aboveCeiling, ltvVerdicts } from './ltv-governor';
 import { DAY_MS } from '@/lib/time-constants';
 import { addMonths, MAX_PLAUSIBLE_ESCALATION_PCT, type MonthKey } from './portfolio-trends';
 import { isInvestmentProperty } from './property-basis';
@@ -208,6 +209,8 @@ function annualDebtService(l: {
 }
 
 export interface EvaluateOpts {
+  /** The unshocked snapshot when `s` carries a scenario: a refinance must clear on both. */
+  workbook?: PortfolioSnapshot;
   /** Wall-clock now (ms) for the workbook-stale check. Defaults to Date.now(); injected in tests. */
   now?: number;
   /** dealId → stage at last brief. Supplied only by the email brief to emit stage-move alerts. */
@@ -269,6 +272,11 @@ export function evaluateConditions(s: PortfolioSnapshot, opts: EvaluateOpts = {}
   const marketRateProvenance = effectiveMarketRate !== T.estimatedMarketRate ? 'live' : 'fallback';
 
   // ── Debt ──────────────────────────────────────────────────────────────────
+  // The same per-property and portfolio verdicts /scores and the loan drawer read.
+  const ltvs = ltvVerdicts(s, undefined, undefined, opts.workbook ?? null);
+  // A scenario may withhold a refinance the workbook clears, never the reverse.
+  const base = opts.workbook !== undefined && opts.workbook !== s ? ltvVerdicts(opts.workbook) : ltvs;
+  const blockOn = (l: Loan): string | null => base.loan(l).actionBlock ?? ltvs.loan(l).actionBlock;
   for (const l of s.loans) {
     if (l.balloon && l.maturity) {
       const days = daysBetween(l.maturity, asOf);
@@ -315,12 +323,14 @@ export function evaluateConditions(s: PortfolioSnapshot, opts: EvaluateOpts = {}
         // lender gets a collections alert; internal (intercompany) fires neither, matching
         // refi-spread's exclusion — it is neither an external obligation nor a collectible.
         if (l.direction === 'borrower') {
+          // The balloon is an obligation, so the alert always fires; it only says when a refinance is not cleared.
+          const refiBlock = blockOn(l);
           out.push({
             id: `balloon-${l.id}`,
             severity: days < T.balloonCriticalDays ? 'critical' : 'warning',
             category: 'debt',
             title: `Balloon due — ${l.name}`,
-            detail: `${fmtUsd(l.absBalance)} balance, balloon ${fmtDate(l.maturity)} (${fmtMonths(monthsRemaining)}). Prepare refinance or payoff.`,
+            detail: `${fmtUsd(l.absBalance)} balance, balloon ${fmtDate(l.maturity)} (${fmtMonths(monthsRemaining)}). Prepare refinance or payoff.${refiBlock === null ? '' : ` Refinance not cleared: ${refiBlock}.`}`,
             metric: fmtUsd(l.absBalance),
             entityType: 'loan',
             entityId: l.id,
@@ -375,6 +385,10 @@ export function evaluateConditions(s: PortfolioSnapshot, opts: EvaluateOpts = {}
     //   Guard: absBalance must be > 0 (a zero-balance loan has no savings).
     //
     // provenance: 'derived' — computed from Loan.rate × Loan.absBalance; not a stored dollar.
+    //
+    // LTV gate (ruling 2026-11-13): when the property is above 65%, the portfolio aggregate is above
+    // 40%, or either is unknown, the rate fact still shows but the refinance action and its savings
+    // figure are withheld.
     if (
       l.direction === 'borrower' &&
       l.rate !== null &&
@@ -388,16 +402,17 @@ export function evaluateConditions(s: PortfolioSnapshot, opts: EvaluateOpts = {}
       const marketRateLabel = marketRateProvenance === 'live'
         ? `market ${marketRatePct} (FRED)`
         : `estimated market ${marketRatePct}`;
+      const blocked = blockOn(l);
       out.push({
         id: `refi-spread-${l.id}`,
         severity: 'info',
         category: 'debt',
         title: `Refi spread — ${l.name}`,
-        detail: `In-place rate ${(l.rate * 100).toFixed(2)}% vs ${marketRateLabel} — ${(rateDelta * 100).toFixed(2)}% spread on ${fmtUsd(l.absBalance)} balance. Estimated annual savings: ${fmtUsd(rateDelta * l.absBalance)}.`,
+        detail: `In-place rate ${(l.rate * 100).toFixed(2)}% vs ${marketRateLabel} — ${(rateDelta * 100).toFixed(2)}% spread on ${fmtUsd(l.absBalance)} balance. ${blocked === null ? `Estimated annual savings: ${fmtUsd(rateDelta * l.absBalance)}` : `Refinance action withheld: ${blocked}`}.`,
         entityType: 'loan',
         entityId: l.id,
-        action: { label: 'Open refi workspace', kind: 'open-refi' },
-        impactAnnualUsd: rateDelta * l.absBalance,
+        ...(blocked === null ? { action: { label: 'Open refi workspace', kind: 'open-refi' as const } } : {}),
+        impactAnnualUsd: blocked === null ? rateDelta * l.absBalance : null,
         spine: 'B',
         provenance: 'derived',
       });
@@ -426,8 +441,9 @@ export function evaluateConditions(s: PortfolioSnapshot, opts: EvaluateOpts = {}
     // debt is an Oxford-affiliate note (src/analytics/debt-basis.ts) has no third-party LTV, so
     // neither the 65% ceiling nor the 40% governor-deviation signal applies. Governor constants are
     // unchanged; ids unchanged.
-    const ltv = investmentLtv(p, gov.ltvCeiling);
-    if (ltv !== null && ltv > T.refiLtvCeilingPerProperty) {
+    const verdict = ltvs.property(p.id);
+    const ltv = verdict.ltv ?? (verdict.standing === 'unknown' ? investmentLtv(p, gov.ltvCeiling) : null);
+    if (ltv !== null && verdict.standing === 'breach') {
       out.push({
         id: `ltv-${p.id}`, severity: 'warning', category: 'debt',
         title: `LTV above 65% — ${p.name}`,
@@ -435,17 +451,28 @@ export function evaluateConditions(s: PortfolioSnapshot, opts: EvaluateOpts = {}
         metric: fmtPct(ltv), entityType: 'property', entityId: p.id,
         impactAnnualUsd: null, spine: 'B', provenance: 'absent',
       });
-    } else if (ltv !== null && ltv > gov.ltvCeiling) {
+    } else if (ltv !== null && aboveCeiling(ltv, gov.ltvCeiling)) {
       // B3 Option B: above the ratified LTV governor but within the operational ceiling —
       // an info-level signal so a governor deviation is visible without warning-noise on every levered property.
       out.push({
         id: `ltv-governor-${p.id}`, severity: 'info', category: 'debt',
         title: `Property LTV above aggregate governor — ${p.name}`,
-        detail: `Loan-to-value is ${fmtPct(ltv)}. The ${fmtPct(gov.ltvCeiling)} governor applies to the portfolio aggregate; this property is within the ${fmtPct(T.refiLtvCeilingPerProperty)} per-property ceiling. Informational.`,
+        detail: `Loan-to-value is ${fmtPct(ltv)}. The ${fmtPct(gov.ltvCeiling)} governor applies to the portfolio aggregate; ${verdict.standing === 'clear' ? `this property is within the ${fmtPct(T.refiLtvCeilingPerProperty)} per-property ceiling` : `the ${fmtPct(T.refiLtvCeilingPerProperty)} per-property test is not confirmed: ${verdict.actionBlock ?? 'unknown'}`}. Informational.`,
         metric: fmtPct(ltv), entityType: 'property', entityId: p.id,
         impactAnnualUsd: null, spine: 'B', provenance: 'absent',
       });
     }
+  }
+
+  // A breach with no Property NOI row to show it on: the loop above never reaches it.
+  for (const b of ltvs.unlistedBreaches) {
+    out.push({
+      id: b.kind === 'loan' ? `ltv-loan-${b.id}` : `ltv-${b.id}`, severity: 'warning', category: 'debt',
+      title: `LTV above 65% — ${b.name}`,
+      detail: `Loan-to-value is ${fmtPct(b.ltv)} (above the ${fmtPct(T.refiLtvCeilingPerProperty)} ceiling), and ${b.kind === 'loan' ? 'the loan is tied to no single property' : 'the property has no Property NOI row'}.`,
+      metric: fmtPct(b.ltv), ...(b.kind === 'loan' && s.loans.some((l) => l.id === b.id) ? { entityType: 'loan' as const, entityId: b.id } : {}),
+      impactAnnualUsd: null, spine: 'B', provenance: 'absent',
+    });
   }
 
   // ── Leases ────────────────────────────────────────────────────────────────

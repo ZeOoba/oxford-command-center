@@ -11,6 +11,8 @@ import { loadEnvFile } from '../server/load-env';
 import { workbookPath, referenceDate } from '../server/config';
 import { etNow } from '../server/brief/state';
 import type { GovernorSet, PortfolioSnapshot } from '../src/contracts/index';
+import type { LoanReading } from '../src/contracts/ltv';
+import type { WarehouseDb } from '../server/warehouse/db';
 // governors.ts is dependency-light (its ./db import is type-only); the sqlite driver itself is
 // still loaded ONLY via the existsSync-gated dynamic import below (cadence decoupling preserved).
 import { GOVERNOR_DEFAULTS } from '../server/warehouse/governors';
@@ -395,7 +397,7 @@ export async function main() {
   // this bake feeds — track the firm's timezone, not the process UTC date (a month-boundary
   // evening would otherwise roll monthsToExpiry a day early). Precedence mirrors run.ts:
   // REPORT_DATE pin → ET send date. Data-month selection is unaffected (still WORKBOOK_AS_OF).
-  const { snapshot: raw, dealsDegraded, m365Degraded } = await parseWorkbook(
+  const { snapshot: parsed, dealsDegraded, m365Degraded } = await parseWorkbook(
     workbookPath(),
     referenceDate(etNow().date),
   );
@@ -424,7 +426,7 @@ export async function main() {
     process.exit(1);
   }
   // Reconciliation gate, on the PRE-redaction snapshot (see refuseBakeOnReconciliation).
-  const reconRefusal = refuseBakeOnReconciliation(raw);
+  const reconRefusal = refuseBakeOnReconciliation(parsed);
   if (reconRefusal) {
     console.error(reconRefusal);
     process.exit(1);
@@ -436,6 +438,9 @@ export async function main() {
   // sqlite exists on the bake machine — opened READ-ONLY + fileMustExist so the bake can never
   // create, migrate, or WAL-touch the DB (refute finding) — compile-time defaults otherwise.
   let governors: GovernorSet | null = null;
+  // The loan book is the alert engine's second LTV source; a machine without one bakes 'not read', which
+  // withholds refi and cash-out. Attached before redaction so the roster scrub covers it.
+  let debtBook: LoanReading | null = null;
   let governorSource = `compile-time defaults (v${GOVERNOR_DEFAULTS.version})`;
   const dbPath = process.env.WAREHOUSE_DB ?? join(process.cwd(), 'data', 'warehouse', 'finance.sqlite');
   if (existsSync(dbPath)) {
@@ -448,6 +453,8 @@ export async function main() {
       try {
         const g = loadCapitalConfig(db as unknown as Parameters<typeof loadCapitalConfig>[0]);
         governors = { dscrFloor: g.dscrFloor, ltvCeiling: g.ltvCeiling, hurdleRatePct: g.hurdleRatePct, hurdleRateRatification: g.hurdleRateRatification, version: g.version, effectiveFrom: g.effectiveFrom };
+        const { debtBookForPayload } = await import('../server/warehouse/debt-book');
+        debtBook = debtBookForPayload(() => db as unknown as WarehouseDb);
         governorSource = `warehouse (v${g.version}, effective ${g.effectiveFrom})`;
       } finally {
         db.close();
@@ -464,6 +471,8 @@ export async function main() {
       version: GOVERNOR_DEFAULTS.version, effectiveFrom: GOVERNOR_DEFAULTS.effectiveFrom,
     };
   }
+
+  const raw: PortfolioSnapshot = { ...parsed, debtBook };
 
   if (process.env.BRIEF_ENABLED === '1') {
     const { runBrief } = await import('../server/brief/run');

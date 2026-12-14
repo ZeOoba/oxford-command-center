@@ -590,7 +590,7 @@ describe('POST /snapshot — two loans from one lender on two properties', () =>
   it('typo\'d non-blank collateralProperty not in property_master → unresolved count reported (not silently mapped)', async () => {
     // Fix MEDIUM regression: a non-blank collateralProperty that resolves to a slug which is
     // NOT in property_master must land in unresolved (not silently enter the map).
-    // This guards the 0.40 LTV governor — a typo'd collateral name can mask a governor breach
+    // This guards the LTV governors — a typo'd collateral name can mask a governor breach
     // if the loan is bound to the wrong (or no) property.
     const db = freshDb();
     const app = makeApp(db);
@@ -649,11 +649,11 @@ describe('POST /snapshot — two loans from one lender on two properties', () =>
 // ── /maturity signal tests ─────────────────────────────────────────────────────────────────
 
 describe('GET /maturity loan signal', () => {
-  it('ltv > 0.40 → signal "governor-block"', async () => {
+  it('ltv > 0.65 → signal "governor-block"', async () => {
     const db = freshDb();
     const app = makeApp(db);
     seedProperty(db, 'prop-M');
-    seedLoan(db, { id: 'loan-high-ltv', propertyId: 'prop-M', ltv: 0.45, monthsToMaturity: 18 });
+    seedLoan(db, { id: 'loan-high-ltv', propertyId: 'prop-M', ltv: 0.70, monthsToMaturity: 18 });
 
     const res = await app.request('/maturity');
     const body = await res.json() as { ladder: Array<{ loanId: string; signal: string }> };
@@ -661,15 +661,15 @@ describe('GET /maturity loan signal', () => {
     expect(entry?.signal).toBe('governor-block');
   });
 
-  it('ltv = 0.40 (exactly at ceiling) → signal "hold" (not governor-block)', async () => {
+  it('ltv = 0.65 (exactly at ceiling) → signal "hold" (not governor-block)', async () => {
     const db = freshDb();
     const app = makeApp(db);
     seedProperty(db, 'prop-N');
-    seedLoan(db, { id: 'loan-ltv-40', propertyId: 'prop-N', ltv: 0.40, monthsToMaturity: 18 });
+    seedLoan(db, { id: 'loan-ltv-65', propertyId: 'prop-N', ltv: 0.65, monthsToMaturity: 18 });
 
     const res = await app.request('/maturity');
     const body = await res.json() as { ladder: Array<{ loanId: string; signal: string }> };
-    const entry = body.ladder.find((e) => e.loanId === 'loan-ltv-40');
+    const entry = body.ladder.find((e) => e.loanId === 'loan-ltv-65');
     expect(entry?.signal).toBe('hold');
   });
 
@@ -687,8 +687,8 @@ describe('GET /maturity loan signal', () => {
 
   // Round-7 follow-up (residual consumer named in debt-maturity.ts's ROUND 7 docblock, closed
   // here). Discriminating fixture: a rate-magnitude collision (e.g. 0.065/0.065) already reads
-  // 'hold' from the pre-existing >0.40 threshold with or without the guard, so it can't prove
-  // the guard fired. A BREACH-magnitude collision (0.45/0.45 — the same fixture round 7 and
+  // 'hold' from the pre-existing >0.65 threshold with or without the guard, so it can't prove
+  // the guard fired. A BREACH-magnitude collision (0.75/0.75 — the same shape round 7 and
   // debt-scoring's round-7-follow-up both use) does discriminate: unguarded, this displays
   // 'governor-block' sourced from data the collision check itself flags as suspect — a
   // dashboard alarm built on suspect data. Guarded, it must display 'hold', matching
@@ -700,8 +700,8 @@ describe('GET /maturity loan signal', () => {
     seedLoan(db, {
       id: 'loan-collided',
       propertyId: 'prop-P',
-      ltv: 0.45,
-      rate: 0.45,
+      ltv: 0.75,
+      rate: 0.75,
       monthsToMaturity: 18,
     });
 
@@ -725,7 +725,7 @@ describe('GET /maturity loan signal', () => {
     seedLoan(db, {
       id: 'loan-real-breach',
       propertyId: 'prop-R',
-      ltv: 0.45,
+      ltv: 0.75,
       rate: 0.065,
       monthsToMaturity: 18,
     });

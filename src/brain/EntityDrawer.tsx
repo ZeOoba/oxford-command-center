@@ -3,7 +3,7 @@ import { useDialogFocus } from '@/lib/useDialogFocus';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useQueryClient } from '@tanstack/react-query';
 import { X, Mail, ChevronRight } from 'lucide-react';
-import type { PortfolioSnapshot, DealStage } from '@contracts/index';
+import type { PortfolioSnapshot, DealStage, ScenarioName } from '@contracts/index';
 import type { DraftRequest } from './draft';
 import {
   fmtUsd,
@@ -26,6 +26,9 @@ import { Badge, type BadgeTone } from '@/primitives/Badge';
 import { Sparkline } from '@/charts/Sparkline';
 import { DealDrawer } from './DealDrawer';
 import { PropertyDrawerTrends } from '@/modules/property/PropertyDrawerTrends';
+import { applyScenario } from '@analytics/engine';
+import { isRetiredLoan } from '@analytics/loan-status';
+import { ltvVerdicts } from '@analytics/ltv-governor';
 import { BLANK_IN_WORKBOOK, hasBlankGovernorInput } from '@analytics/governor-inputs';
 import { useToast } from '@/primitives/toast-context';
 import { actionErrorToast } from '@/lib/describe-error';
@@ -113,7 +116,7 @@ export function EntityDrawer() {
           />
         ) : (
           <Panel
-            content={resolve(ui.selected, data.snapshot)}
+            content={resolve(ui.selected, data.snapshot, ui.scenario)}
             onClose={ui.closeEntity}
             onOpen={ui.openEntity}
             onDraft={ui.openDraft}
@@ -280,7 +283,7 @@ function counterpartyChips(
     .map((cp) => ({ ref: { type: 'counterparty' as const, id: cp.id }, label: cp.name }));
 }
 
-function resolve(sel: EntityRef, s: PortfolioSnapshot): Content | null {
+function resolve(sel: EntityRef, s: PortfolioSnapshot, scenario: ScenarioName): Content | null {
   switch (sel.type) {
     case 'property': {
       const p = s.properties.find((x) => x.id === sel.id);
@@ -343,11 +346,18 @@ function resolve(sel: EntityRef, s: PortfolioSnapshot): Content | null {
       };
     }
     case 'loan': {
-      const ln = s.loans.find((x) => x.id === sel.id);
+      // A refinanced row can share its replacement's id; show the live one.
+      const ln = s.loans.find((x) => x.id === sel.id && !isRetiredLoan(x)) ?? s.loans.find((x) => x.id === sel.id);
       if (!ln) return null;
       const prop = s.properties.find(
         (p) => ln.lender && p.lender === ln.lender,
       );
+      // The alerts' own gate, so the drawer never offers a refinance without the reason an alert withheld it.
+      // As there, a what-if scenario can withhold one the workbook clears, never the reverse.
+      const refiBlock =
+        ln.direction === 'borrower'
+          ? (ltvVerdicts(s).loan(ln).actionBlock ?? ltvVerdicts(applyScenario(s, scenario), undefined, undefined, s).loan(ln).actionBlock)
+          : null;
       return {
         kind: 'Loan',
         title: ln.name,
@@ -363,6 +373,7 @@ function resolve(sel: EntityRef, s: PortfolioSnapshot): Content | null {
           { label: 'Maturity', value: ln.isDemand ? 'Demand' : fmtDate(ln.maturity) },
           { label: 'Months to Maturity', value: ln.monthsToMaturity !== null ? fmtMonths(ln.monthsToMaturity) : '—' },
           { label: 'LTV', value: fmtPct(ln.ltv) },
+          ...(refiBlock === null ? [] : [{ label: 'Refinance', value: `Not cleared: ${refiBlock}` }]),
         ],
         chips: [
           ...(prop ? [{ ref: { type: 'property' as const, id: prop.id }, label: prop.name }] : []),

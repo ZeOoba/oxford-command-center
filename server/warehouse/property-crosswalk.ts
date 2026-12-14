@@ -8,34 +8,18 @@
 //
 // Most properties: slug(name) === id (aligned — e.g. address-based names).
 // A few entity/portfolio names diverge (e.g. FVC/Sepich). Those are listed
-// in PROPERTY_ALIASES below, derived by iterating CANON_PROPERTIES and
+// in PROPERTY_ALIASES, derived by iterating CANON_PROPERTIES and
 // comparing slug(name) to id.
 //
 // NEVER called at parse time — called at snapshot-write time to bind
 // the collateralProperty string to a real property_master id.
 
 import { slug } from '../../src/contracts/common';
+import { canonicalPropertyId } from '../../src/analytics/property-aliases';
 import type { Loan } from '../../src/contracts/index';
 
-// ── PROPERTY_ALIASES ─────────────────────────────────────────────────────────
-//
-// Maps: slug(name) → id, for every CANON_PROPERTY where slug(name) !== id.
-//
-// Derived by running slug() over each CANON_PROPERTIES entry:
-//   slug('FVC — Fairground Village Center / Sepich Portfolio (8 props)')
-//     → 'fvc-fairground-village-center-sepich-portfolio-8-props'
-//     ≠  'sepich-portfolio-columbus-oh-8-props'
-//
-//   slug('1851 S Club — Solar (25% roof project)')
-//     → '1851-s-club-solar-25-roof-project'
-//     ≠  '1851-s-club-solar'
-//
-// All other CANON_PROPERTIES have slug(name) === id (identity — no alias needed).
-
-export const PROPERTY_ALIASES: Record<string, string> = {
-  'fvc-fairground-village-center-sepich-portfolio-8-props': 'sepich-portfolio-columbus-oh-8-props',
-  '1851-s-club-solar-25-roof-project': '1851-s-club-solar',
-};
+// PROPERTY_ALIASES lives in src/analytics/property-aliases.ts, shared with the LTV verdicts.
+export { PROPERTY_ALIASES } from '../../src/analytics/property-aliases';
 
 // ── resolvePropertyMasterId ───────────────────────────────────────────────────
 //
@@ -77,7 +61,7 @@ export function resolvePropertyMasterId(
   const spineAId = matches.length === 1 ? matches[0]!.id : slug(collateralName);
 
   // Step 2: alias lookup — resolves entity names whose id differs from slug(name)
-  return PROPERTY_ALIASES[spineAId] ?? spineAId;
+  return canonicalPropertyId(spineAId);
 }
 
 // ── buildLoanPropertyMap ──────────────────────────────────────────────────────

@@ -288,7 +288,8 @@ now needs a trailer (a pure-routing edit may use the `Refute-Skip: route-only` e
 
 _Removed 2026-11-09:_ `server/warehouse/debt-api.ts` (refute run `wf_c135181a-31a`; architect
 sign-off: "Gabriel (architect) approved 2026-11-09"). It compares LTV against
-`RATIFIED_GOVERNORS.ltvCeiling` to return `governor-block`, owns the write-boundary Zod bounds
+`RATIFIED_GOVERNORS.ltvCeiling` to return `governor-block` (since 2026-12-14: the per-property
+ceiling, through `src/analytics/ltv-governor.ts`), owns the write-boundary Zod bounds
 (`BoundedLoanForSnapshotWrite`: `ltv` 0..1.5, non-negative balance) and the rate/LTV collision
 suppression. That is governor logic, not plumbing, by the same criterion that removed `api.ts`.
 

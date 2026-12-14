@@ -154,6 +154,7 @@ class Brain extends EventEmitter {
       // Runtime reconciliation: surface any internal inconsistency as data-quality flags.
       // A snapshot built on synthetic stand-ins (outside CI / tests) carries error-severity flags.
       const rtFlags = [...checkSnapshot(withQb), ...syntheticDataFlags()];
+      this.servingFallback = false;
       const adopted = this.adoptSnapshot(rtFlags.length ? { ...withQb, dataQuality: [...withQb.dataQuality, ...rtFlags] } : withQb);
       this.persist(adopted);
       this.setState({
@@ -479,12 +480,20 @@ class Brain extends EventEmitter {
    * that already checked may pass through it again. Returns the adopted snapshot.
    */
   private adoptSnapshot(next: PortfolioSnapshot): PortfolioSnapshot {
-    const adopted = { ...next, deals: this.rosterChecked(next.deals, 'adoptSnapshot') };
+    const adopted = {
+      ...next,
+      ...(this.servingFallback ? { meta: { ...next.meta, fallback: true } } : {}),
+      deals: this.rosterChecked(next.deals, 'adoptSnapshot'),
+    };
     this.snapshot = adopted;
     return adopted;
   }
 
+  /** The last workbook read failed. Stamped on every snapshot adopted until one succeeds, write-backs included. */
+  private servingFallback = false;
+
   private loadFallback(): boolean {
+    this.servingFallback = true;
     if (this.snapshot) {
       // Warm path: adopted earlier, roster may have changed since — re-adopt to re-check.
       this.adoptSnapshot(this.snapshot);

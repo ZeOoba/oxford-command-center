@@ -45,6 +45,7 @@ function score(overrides: Partial<DebtScore> = {}): DebtScore {
     dscrHeadroom: 0.35,
     ltv: 0.35,
     ltvHeadroom: 0.05,
+    ltvStanding: 'clear',
     debtYield: 0.11,
     signal: 'hold',
     signalReason: 'Governors clear; DSCR 1.60x, LTV 35.0%',

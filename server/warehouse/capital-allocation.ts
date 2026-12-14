@@ -632,8 +632,8 @@ function buildVerdict(
             ? 'The last debt snapshot write was REFUSED by the shrinkage guard — DSCR/LTV below ' +
               'are the last TRUSTED book and may be out of date; clearance-direction actions are withheld.'
             : 'The debt book is DEGRADED — the last snapshot write lost rows, so per-property ' +
-              'DSCR/LTV are withheld entirely; figures computed from the survivors would be wrong ' +
-              'in either direction.',
+              'DSCR and unproven LTVs are withheld; figures computed from the survivors would be wrong ' +
+              'in either direction. A measured LTV above the per-property ceiling still blocks.',
       severity: bookTrust === 'degraded' ? 'error' : 'warn',
     });
     reasons.push(
@@ -1078,6 +1078,7 @@ export async function buildPortfolioAllocation(
     metrics,
     dgs5,
     asOf,
+    snapshot,
   );
 
   // Index DebtScore by propertyId
@@ -1460,6 +1461,7 @@ export async function buildCapitalAllocationReport(
     metrics,
     null,
     refDate,
+    snapshot,
   );
   const debtByPropertyId = new Map(debtScores.map((d) => [d.propertyId, d]));
 
@@ -1666,7 +1668,7 @@ export async function buildCapitalAllocationReport(
       ...(debtUnknown
         ? [
             {
-              text: 'Debt book not trusted — DSCR/LTV withheld; this property may carry undisclosed debt',
+              text: 'Debt book not trusted — DSCR and unproven LTVs withheld; this property may carry undisclosed debt',
               impact: UNKNOWN_DEBT_URGENCY * 0.15,
             },
           ]

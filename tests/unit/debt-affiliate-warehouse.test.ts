@@ -27,7 +27,7 @@ import {
   computePortfolioAggregateLtv,
 } from '../../server/warehouse/debt-maturity';
 import { debtApi } from '../../server/warehouse/debt-api';
-import { loadGovernors } from '../../server/warehouse/governors';
+import { RATIFIED_GOVERNORS } from '../../src/contracts/governor-constants';
 import { MaturityLadderResponse } from '@contracts/debt';
 import { AFFILIATE_POSITION_LABEL, isAffiliateDebtPosition } from '../../src/analytics/debt-basis';
 import type { PeriodMetrics } from '../../src/contracts/warehouse';
@@ -291,10 +291,10 @@ describe('scoreDebtPositions — D1 LTV ignores affiliate rows; DSCR unchanged (
   it('a colliding affiliate row still lets a measured third-party BREACH through (one-directional poisoning)', () => {
     const db = freshDb();
     const p = seedProperty(db, 'prop-a');
-    seedLoan(db, { propertyId: p, lender: LIVE_THIRD_PARTY_BANK_LENDER, balance: 800_000, rate: null, ltv: 0.55 });
+    seedLoan(db, { propertyId: p, lender: LIVE_THIRD_PARTY_BANK_LENDER, balance: 800_000, rate: null, ltv: 0.75 });
     seedLoan(db, { propertyId: p, lender: LIVE_AFFILIATE_LENDER, balance: 200_000, rate: 0.0625, ltv: 0.0625 });
     const s = scoreDebtPositions(db, [yearMetric(p, 200_000)], null, ASOF).find((x) => x.propertyId === p);
-    expect(s!.ltv).toBeCloseTo(0.55, 6);
+    expect(s!.ltv).toBeCloseTo(0.75, 6);
     expect(s!.signal).toBe('governor-block');
   });
 
@@ -302,10 +302,9 @@ describe('scoreDebtPositions — D1 LTV ignores affiliate rows; DSCR unchanged (
     const db = freshDb();
     const a = seedProperty(db, 'prop-a');
     seedLoan(db, { propertyId: a, lender: LIVE_THIRD_PARTY_BANK_LENDER, balance: 800_000, ltv: 0.3 });
-    const g = loadGovernors(db);
     const s = scoreDebtPositions(db, [yearMetric(a, 100_000)], null, ASOF).find((x) => x.propertyId === a);
     expect(s!.ltv).toBeCloseTo(0.3, 6);
-    expect(s!.ltvHeadroom).toBeCloseTo(g.ltvCeiling - 0.3, 6);
+    expect(s!.ltvHeadroom).toBeCloseTo(RATIFIED_GOVERNORS.perPropertyLtvCeiling - 0.3, 6);
   });
 
   it('D1 picks the highest-balance THIRD-PARTY loan even when the affiliate note is larger', () => {
