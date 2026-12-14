@@ -5,8 +5,8 @@
 //
 //   1. DUPLICATE: data/ar/review-queue.json held one row -- "C 4 (storage)", $0.42, Northwood,
 //      sourceFile "2203-2207 Northwood Delinquency 8.21.2026.xlsx" -- while portfolio.json's
-//      arBalances ALREADY carried that same source row, attributed to 2207-northwood-c4-anibal-
-//      duketa: same sourceFile, same as-of (2026-08-21), same $0.42. The queue's dedup key
+//      arBalances ALREADY carried that same source row, attributed to 2207-northwood-c4-duketa-
+//      llc: same sourceFile, same as-of (2026-08-21), same $0.42. The queue's dedup key
 //      (`tenant::sourceFile::reason`) uses the RAW unit label, so the annotated "C 4 (storage)"
 //      and the roster's "C4" never matched. Before queuing, a Format B row is now keyed by
 //      (sourceFile, as-of date, CANONICAL unit tokens, amount) -- reusing resolve-by-unit.ts's

@@ -26,7 +26,7 @@ describe('normalizeTokens', () => {
   });
 
   // Real defect (found 2026-08-16 reconciling the a tenant's AR balance against the real lease roster):
-  // a dotted initialism like 'Q.R.T' tokenized to THREE single-letter tokens ['i','m','h'] instead of
+  // a dotted initialism like 'Q.R.T' tokenized to THREE single-letter tokens ['q','r','t'] instead of
   // one ['qrt'], because the generic punctuation strip turns every period into a space regardless of
   // context. The AR export's own spelling ('QRT LLC', no dots) tokenized to ['qrt'] -- zero overlap
   // between the two, so a real AR balance with an EXACT lease match sitting in the company

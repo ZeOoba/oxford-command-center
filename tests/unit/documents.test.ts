@@ -100,7 +100,7 @@ describe('isExcludedPath — confidentiality / personal guard', () => {
   });
   it('allows ordinary property lease/PSA paths', () => {
     expect(isExcludedPath('1100 Rarig/Tenant 155 LLC Lease.pdf')).toBe(false);
-    expect(isExcludedPath('29000 Information Lane/Shore United PSA.pdf')).toBe(false);
+    expect(isExcludedPath('29000 Information Lane/Example Tenant PSA.pdf')).toBe(false);
   });
   it('excludes the GDG/CRG estate folder and the Pictures tree (hardened)', () => {
     expect(isExcludedPath('GDG Estate 12-2022 and CRG Estate 03-2023/trust.pdf')).toBe(true);
@@ -217,7 +217,7 @@ describe('matchesIndexFilters — extension + optional path-include filter', () 
     expect(matchesIndexFilters('9050 Red Branch Rd/Leases.pdf', LEASES_RE)).toBe(false); // file, not a Leases folder
   });
   it('matches Windows backslash paths via separator normalization', () => {
-    expect(matchesIndexFilters('29000 Information Lane\\Leases\\Shore United.pdf', LEASES_RE)).toBe(true);
+    expect(matchesIndexFilters('29000 Information Lane\\Leases\\Example Tenant.pdf', LEASES_RE)).toBe(true);
     expect(matchesIndexFilters('29000 Information Lane\\Other\\x.pdf', LEASES_RE)).toBe(false);
   });
   it('drops non-lease docs even under a Leases folder', () => {
@@ -242,7 +242,7 @@ describe('isLikelyNonLease — corpus tightening (drops financials/rent-rolls/di
   it('keeps real leases and legitimate lease components', () => {
     expect(isLikelyNonLease('1100 Rarig/Leases/Tenant 155 LLC Lease.pdf')).toBe(false);
     expect(isLikelyNonLease('9050 Red Branch Rd/Leases/Exhibit Package -- Unit A Example Sports Lease 01-2025.pdf')).toBe(false);
-    expect(isLikelyNonLease('1900 North Broadway/Leases/Commencement Date Certificate -- Exhibit D Baltimore Dialysis Lease.pdf')).toBe(false);
+    expect(isLikelyNonLease('1900 North Broadway/Leases/Commencement Date Certificate -- Exhibit D Example Tenant Lease.pdf')).toBe(false);
   });
   it('matches via separator normalization (Windows backslash paths)', () => {
     expect(isLikelyNonLease('Sepich Portfolio\\Leases\\Rent Roll -- Dec 2020.pdf')).toBe(true);
