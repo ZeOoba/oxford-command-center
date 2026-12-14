@@ -12,6 +12,7 @@ import { rosterMatch, assertNoRosterMatch } from '../../server/briefing/roster-m
 import { extractOmFields } from '../../server/warehouse/om-extract';
 import { composeLeaseNarrative } from '../../server/ai/narrative';
 import { SYNTHETIC_ROSTER, ROSTER_VARIANTS, ROSTER_VALUE_VARIANTS } from './roster-variants';
+import { expectLinearWork } from '../support/linear-work';
 
 let dir: string;
 const saved = { path: process.env.CONFIDENTIAL_TERMS_PATH, ph: process.env.CONFIDENTIAL_TERMS_ALLOW_PLACEHOLDER };
@@ -53,25 +54,12 @@ describe('rosterMatch (shared egress matcher)', () => {
   });
   it('U1 perf: a multi-MB haystack scans linearly (no backtracking)', () => {
     // Pathological-for-regex shape: long runs of hyphens, spaces and newlines plus mixed text.
-    // Refute round 6, G5: compares 1x vs 4x input (min of two runs) instead of an absolute bound
-    // that flaked under load; linear is ~4x, quadratic ~16x.
+    // 1x against 4x the input, counting the work done rather than the time taken (see linear-work.ts).
     const chunk = 'Industrial OM - 22,000 SF -   \n  - clear height 24 ft; ' + '-'.repeat(50) + ' '.repeat(50) + '\n';
     const of = (bytes: number) => chunk.repeat(Math.ceil(bytes / chunk.length));
     const small = of(768 * 1024);
     const big = of(3 * 1024 * 1024);
-    const minTime = (s: string) => {
-      let best = Infinity;
-      for (let i = 0; i < 2; i++) {
-        const t0 = performance.now();
-        expect(rosterMatch(s)).toBeNull();
-        best = Math.min(best, performance.now() - t0);
-      }
-      return best;
-    };
-    const ts = minTime(small);
-    const tl = minTime(big);
-    expect(tl / Math.max(ts, 5)).toBeLessThan(10);
-    expect(tl).toBeLessThan(20_000);
+    expectLinearWork(() => expect(rosterMatch(small)).toBeNull(), () => expect(rosterMatch(big)).toBeNull());
     expect(rosterMatch(big + ' 9 9 0 0 Q U A R R Y')).not.toBeNull();
   });
   it('clean text passes', () => {
