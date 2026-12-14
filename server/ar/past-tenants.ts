@@ -13,7 +13,8 @@
 //      name. Such a row holds only the leases it could be (same unit, similar name, or an identity we do
 //      not have), not the whole series: these exports carry dozens of years-old past rows, and one
 //      series-wide hold would mean no paid-off tenant ever clears. A durable SKIP or mapping in
-//      the AR mapping cache settles the row and releases the hold. Past rulings have their own keys
+//      the AR mapping cache settles the row and releases the hold; a SKIP row that still owes
+//      keeps holding the leases it names (skipped-rows.ts). Past rulings have their own keys
 //      ("past::<name>"): a plain-name ruling governs the CURRENT tenant of that name, so one shared key
 //      would drop or redirect a live tenant's balance. A plain-name ruling still counts for a past row
 //      when no current tenant in the report has the name: a ruled tenant who then moved out.
@@ -47,6 +48,8 @@ export interface PastPartition {
   write: MergedRow[];
   review: ArReviewRow[];
   skipped: number;
+  /** The rows behind `skipped` (skipped-rows.ts). */
+  skippedRows: RentManagerRow[];
   /** The rows behind `review`, kept whole (with unit) for leasesNotProvenPaid. */
   unresolved: UnresolvedPastRow[];
 }
@@ -64,14 +67,14 @@ export function partitionPastTenantRows(
   const write: Array<{ leaseId: string; arrears: { d30: number; d60: number; d90: number; d90plus: number }; tenant: string }> = [];
   const review: ArReviewRow[] = [];
   const unresolved: UnresolvedPastRow[] = [];
-  let skipped = 0;
+  const skippedRows: RentManagerRow[] = [];
   for (const row of rows) {
     const { tenant, property, d30, d60, d90, d90plus } = row;
     const key = pastCacheKey(tenant);
     const plain = cacheKey(tenant);
     const cached = ruling(key) ?? (currentKeys.has(plain) ? undefined : ruling(plain));
     if (cached === 'SKIP') {
-      skipped++;
+      skippedRows.push(row);
       continue;
     }
     if (cached !== undefined && liveById.get(cached) === false && !row.untied) {
@@ -98,12 +101,12 @@ export function partitionPastTenantRows(
       proposedCandidate: null,
       confidence: 'none',
       ambiguous: false,
-      reason: `past tenant on an all-tenants export (${why}) — set "${key}" in the AR mapping cache to the ended lease's id, or to SKIP`,
+      reason: `past tenant on an all-tenants export (${why}) — set "${key}" in the AR mapping cache to the ended lease's id, or to SKIP if it is no lease of ours (while the row still owes, a SKIP keeps the last balance of any lease of that name)`,
     });
   }
   // A lease with one unsettled account gets no write from the others: their sum would be too low.
   const incomplete = new Set(unresolved.map((r) => r.ruledLeaseId));
-  return { write: mergeByLease(write.filter((w) => !incomplete.has(w.leaseId))), review, skipped, unresolved };
+  return { write: mergeByLease(write.filter((w) => !incomplete.has(w.leaseId))), review, skipped: skippedRows.length, skippedRows, unresolved };
 }
 
 /** A token the two sides can be compared on: a suite ("B", "A12", "2802") or a known named space. Any
@@ -126,11 +129,17 @@ function unitTokens(unit: string | null | undefined): Set<string> | null {
   return tokens.length > 0 && tokens.every((t) => COMPARABLE_UNIT_RE.test(t)) ? new Set(tokens) : null;
 }
 
+/** 'unknown' when either label cannot be read as a unit. */
+export function compareUnits(x: string | null | undefined, y: string | null | undefined): 'same' | 'different' | 'unknown' {
+  const a = unitTokens(x);
+  const b = unitTokens(y);
+  if (a === null || b === null) return 'unknown';
+  return [...a].some((t) => b.has(t)) ? 'same' : 'different';
+}
+
 /** Could this unmapped past row be this lease? Unknown on either side counts as yes. */
 function couldBe(row: RentManagerRow, lease: RosterLease): boolean {
-  const a = unitTokens(row.unit);
-  const b = unitTokens(lease.unit);
-  if (a === null || b === null || [...a].some((t) => b.has(t))) return true;
+  if (compareUnits(row.unit, lease.unit) !== 'different') return true;
   return matchTenantToLease(row.tenant, [lease]).leaseId !== null;
 }
 

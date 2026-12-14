@@ -41,6 +41,9 @@
 //   permanently blocking the very ghosts this fix exists to close. Only a REVIEW row (a name/unit
 //   the matcher genuinely could not attribute this sweep) triggers the series-wide exemption now;
 //   a SKIP is treated as resolved-as-omitted and does not block clearing.
+//   Narrowed 2026-12-14: a SKIP row that still owes money does hold the leases it names (`skippedLeaseIds`,
+//   skipped-rows.ts). The tenant is on the report, so the report cannot prove they paid. The rest of the
+//   series clears as before.
 //
 //   (b) the CALLER (scripts/ar-import-headless.ts) computed clears against the persisted map BEFORE
 //   applying this sweep's writes, then applied writes on top of the clears afterward -- so a
@@ -98,13 +101,17 @@ export interface SweepReportInfo {
    *  Deliberately EXCLUDES a cached-SKIP row: a SKIP is a durable, already-resolved human decision
    *  ("never attribute this name"), not an ambiguous one, and on live data a standing SKIP for a
    *  perpetually-reappearing non-tenant name would otherwise exempt its whole series from clearing
-   *  forever. Set this from review-queue rows only; do NOT fold a skip count into it. */
+   *  forever. Set this from review-queue rows only; do NOT fold a skip count into it: the leases a
+   *  SKIP row names go in `skippedLeaseIds`. */
   hadUnresolvedRow: boolean;
   /** Rent Manager reports only: whom the report was run for. A 'current' report omits past tenants, so
    *  it never clears a record an all-tenants report wrote. Absent for every other format. */
   audience?: ReportAudience;
   /** Leases whose absence from THIS report does not prove they paid (past-tenants.ts). */
   holdLeaseIds?: ReadonlySet<string>;
+  /** Leases named by a SKIP row of a CURRENT tenant that still owes on this report (skipped-rows.ts). Only a
+   *  strictly newer report of the series may clear them. Any format. A past account's go in `holdLeaseIds`. */
+  skippedLeaseIds?: ReadonlySet<string>;
   /** True when the report covers only some of its series' properties: it never proves an absent tenant
    *  paid, but an all-tenants one can still hold a lease (holdLeaseIds), and its unresolved rows count.
    *  Evidence kept from earlier sweeps (all-tenants-evidence.ts) is passed the same way. */
@@ -141,12 +148,12 @@ export function computeDroppedLeaseClears(
 }
 
 /** computeDroppedLeaseClears plus `held`: the leases absent from a newer report of their series that were
- *  kept because no report this sweep proves them paid. */
+ *  kept because no report this sweep proves them paid. `skipHeld`: those kept because a SKIP row names them. */
 function computeClearsAndHolds(
   persisted: Readonly<Record<string, TenantArrears>>,
   sweepReports: ReadonlyArray<SweepReportInfo>,
   sweepWrites: ReadonlyArray<SweepWrite>,
-): { clears: Record<string, TenantArrears>; held: string[] } {
+): { clears: Record<string, TenantArrears>; held: string[]; skipHeld: string[] } {
   // The reports at the newest date of each series, the all-tenants ones at THEIR newest date (the stronger
   // proof), and which series had ANY unresolved row. Every report at a date is kept, in a fixed order: two
   // can share one, and file order must not choose between them.
@@ -170,7 +177,7 @@ function computeClearsAndHolds(
     addNewest(seriesNewest, key, proof);
     if (r.audience === 'all') addNewest(seriesNewestAll, key, proof);
   }
-  if (seriesNewest.size === 0) return { clears: {}, held: [] };
+  if (seriesNewest.size === 0) return { clears: {}, held: [], skipHeld: [] };
 
   // A lease is protected from clearing for series S only if THIS sweep wrote it from S's newest
   // report specifically -- a write sourced from an OLDER report of S (a catch-up sweep processing
@@ -179,6 +186,7 @@ function computeClearsAndHolds(
 
   const clears: Record<string, TenantArrears> = {};
   const held: string[] = [];
+  const skipHeld: string[] = [];
   for (const [leaseId, existing] of Object.entries(persisted)) {
     if (!existing.sourceFile) continue; // no report provenance (manual entry) -- never auto-cleared
     if (asOfMs(existing) === -Infinity) continue; // undated vintage is unproven, not "old" -- never auto-cleared
@@ -207,9 +215,16 @@ function computeClearsAndHolds(
       held.push(leaseId);
       continue;
     }
+    const namedBySkip = sweepReports.some(
+      (r) => r.skippedLeaseIds?.has(leaseId) && r.asOfDate !== null && r.asOfDate.getTime() >= proof.asOfDate.getTime() && reportSeriesKey(r.sourceFile) === key,
+    );
+    if (namedBySkip) {
+      skipHeld.push(leaseId);
+      continue;
+    }
     clears[leaseId] = { d30: 0, d60: 0, d90: 0, d90plus: 0, asOfDate: proof.asOfDate, sourceFile: proof.sourceFile };
   }
-  return { clears, held };
+  return { clears, held, skipHeld };
 }
 
 /**
@@ -241,11 +256,11 @@ export function applyWritesAndClears(
   toWrite: ReadonlyArray<{ leaseId: string; arrears: TenantArrears }>,
   heldWrites: ReadonlyArray<{ leaseId: string; arrears: TenantArrears }>,
   sweepRows: ReadonlyArray<{ leaseId: string; arrears: TenantArrears }>,
-): { newArrears: Record<string, TenantArrears>; clearedLeaseIds: string[]; heldLeaseIds: string[] } {
+): { newArrears: Record<string, TenantArrears>; clearedLeaseIds: string[]; heldLeaseIds: string[]; skipHeldLeaseIds: string[] } {
   const staged: Record<string, TenantArrears> = { ...persisted };
   for (const r of toWrite) staged[r.leaseId] = r.arrears;
   const sweepWrites: SweepWrite[] = toWrite.map((r) => ({ leaseId: r.leaseId, sourceFile: r.arrears.sourceFile ?? null }));
-  const { clears, held } = computeClearsAndHolds(staged, sweepReports, sweepWrites);
+  const { clears, held, skipHeld } = computeClearsAndHolds(staged, sweepReports, sweepWrites);
   for (const h of heldWrites) {
     const clear = clears[h.leaseId];
     if (clear && asOfMs(h.arrears) >= asOfMs(clear)) delete clears[h.leaseId];
@@ -257,12 +272,13 @@ export function applyWritesAndClears(
     const record = staged[leaseId];
     if (!clears[leaseId] || !record || !arrears.sourceFile || asOfMs(arrears) !== asOfMs(record)) continue;
     if (reportSeriesKey(arrears.sourceFile) === reportSeriesKey(record.sourceFile ?? '')) continue;
-    if (computeClearsAndHolds({ [leaseId]: arrears }, sweepReports, []).clears[leaseId]) continue;
+    const other = computeClearsAndHolds({ [leaseId]: arrears }, sweepReports, []);
+    if (other.clears[leaseId]) continue;
     delete clears[leaseId];
-    held.push(leaseId);
+    (other.skipHeld.length > 0 ? skipHeld : held).push(leaseId);
   }
   const newArrears: Record<string, TenantArrears> = {};
   for (const r of toWrite) newArrears[r.leaseId] = r.arrears;
   Object.assign(newArrears, clears); // clears win over a stale (older-report) write for the same lease this sweep
-  return { newArrears, clearedLeaseIds: Object.keys(clears), heldLeaseIds: held };
+  return { newArrears, clearedLeaseIds: Object.keys(clears), heldLeaseIds: held, skipHeldLeaseIds: skipHeld };
 }

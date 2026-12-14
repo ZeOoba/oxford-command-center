@@ -1,6 +1,7 @@
 // server/ar/all-tenants-evidence.ts
 //
-// What the last all-tenants exports said about past tenants nobody has ruled on, kept between sweeps.
+// What the last all-tenants exports said about past tenants nobody has ruled on, or ruled SKIP, kept between
+// sweeps.
 //
 // An all-tenants export can list a past tenant who may be the very lease about to be cleared
 // (past-tenants.ts), so that lease is HELD. The export is archived after its sweep, and the next file is
@@ -8,7 +9,8 @@
 // balance one sweep after the importer refused to.
 //
 // Evidence only ever holds a lease; it never clears or writes one. The rows are judged again on every
-// sweep against the current mapping cache, so a ruling releases the hold. A newer FULL all-tenants export
+// sweep against the current mapping cache, so a ruling releases the hold (a SKIP keeps the leases
+// the row names, skipped-rows.ts). A newer FULL all-tenants export
 // of the series replaces everything older.
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
