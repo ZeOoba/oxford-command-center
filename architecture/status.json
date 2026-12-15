@@ -693,6 +693,15 @@
     "review_detail": "CLAUDE.md §2 updated: last merge = PR #121 (f951b40), 1713+ tests; §3 Directions 1+2+3 all Merged ✓. status.json: ic-memo → merged (PR #121). Stale worktrees (post-merge-116, post-merge-t2-t3, practical-buck-7ef7bc, recursing-chatelet-f908d3) removed. [Duplicate review_detail deduped 2026-07-05 and again 2026-07-06 after PR #162/#164/#165 + branch-merge auto-interleaving; if this file conflicts again, collapse to ONE line per key and keep the fullest narrative.]",
     "last_updated": "2026-06-22T10:00:00Z"
   },
+  "ci-install-python-calamine": {
+    "agent_role": "Engineering (Claude Code) - follow-up to PR #644 (OI-415), Gabriel-directed 2026-12-14",
+    "phase": "Shared-infra claim on .github/workflows/ci.yml: the gate job installs python-calamine on hosted runners so the end-to-end .xls import test in tests/unit/ar-import-headless-rm-exports.test.ts runs instead of skipping. Branch ci/install-python-calamine.",
+    "status": "in_progress",
+    "blocked_by": null,
+    "review_needed": false,
+    "review_detail": "Gabriel approved the change in-turn 2026-12-14 (\"approve the CI change for the .xls test\") and its merge once CI passes (\"merge the CI change once it passes\").",
+    "last_updated": "2026-12-15T03:30:00Z"
+  },
   "recursing-chatelet-f908d3": {
     "agent_role": "Analytics Agent + UX Agent — Claude Code Sonnet 4.6",
     "phase": "Phase 5 — Capital Allocation capstone rebuild (5-way verdict + Market Intelligence + Property Onboarding)",

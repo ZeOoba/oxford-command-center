@@ -76,6 +76,16 @@ jobs:
           $bin = Join-Path $root 'bin'
           if (-not (Test-Path (Join-Path $bin 'sh.exe'))) { throw "sh.exe not found under $bin" }
           $bin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      # PYTHON (2026-12-14): the AR importer reads Rent Manager .xls exports through python-calamine
+      # (server/ar/xls-read.ts). Without it the end-to-end .xls test in
+      # tests/unit/ar-import-headless-rm-exports.test.ts skips itself. Hosted runners only: the laptop
+      # runner uses its own Python. Wheels only, so the install runs no package build script.
+      - if: runner.environment == 'github-hosted'
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - if: runner.environment == 'github-hosted'
+        run: python -m pip install --disable-pip-version-check --only-binary=:all: python-calamine==0.8.2
       - run: npm ci --include=dev --prefer-offline --no-audit --no-fund
       - run: npm run gate:ci
 
