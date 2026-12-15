@@ -326,7 +326,7 @@ describe('ar-import-headless: Rent Manager portal exports', { timeout: 60_000 },
     expect(r.review).toEqual(['Alpha Widgets LLC']);
   });
 
-  it('the same two reports give the same balance in one sweep as in two', async () => {
+  it('the same two reports give the same balance in one sweep as in two, and a lower same-date re-export does not lower the combined balance', async () => {
     const results: unknown[] = [];
     for (const together of [false, true]) {
       rmSync(at('ar'), { recursive: true, force: true });
@@ -340,7 +340,9 @@ describe('ar-import-headless: Rent Manager portal exports', { timeout: 60_000 },
       results.push({ d30, asOfDate });
     }
     expect(results[1]).toEqual(results[0]);
-    expect(results[0]).toEqual({ d30: 120, asOfDate: '2026-10-27T00:00:00.000Z' });
+    // The re-export disagrees with the record of its date, so that date is frozen and the combined balance
+    // stands; a current-tenants report cannot speak for the past account.
+    expect(results[0]).toEqual({ d30: 1000, asOfDate: '2026-10-13T00:00:00.000Z' });
   });
 
   it('a SKIP for a current tenant does not swallow a past tenant of that name in another series of the file', async () => {

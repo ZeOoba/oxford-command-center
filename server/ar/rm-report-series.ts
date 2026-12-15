@@ -36,14 +36,26 @@ const SERIES_BY_PROPERTIES = new Map(KNOWN_SERIES.map((k) => [setKey(k.propertie
 /** A name the portal chose, which says nothing about the content. */
 const PORTAL_NAME_RE = /^delinquency[\s_-]*\d{12,}/i;
 
-/** Must the series come from the file's properties? Yes for a portal name, for a name that does not end in a
- *  report date (a browser's "(1)" copy), and for one that puts a known series' properties under another name.
- *  Taken at its name, such a file starts a series no other export joins, so a later all-tenants export could
- *  neither update what it wrote nor clear it. */
-function seriesFromContent(fileName: string, properties: readonly string[]): boolean {
-  if (/\.xls$/i.test(fileName) || PORTAL_NAME_RE.test(fileName) || !hasReportDate(fileName)) return true;
-  const known = parentSeries(properties);
-  return known !== null && known.toLowerCase() !== reportSeriesKey(fileName);
+/** Must the series come from the file's properties? Yes for a portal name and for a name that does not end in
+ *  a report date (a browser's "(1)" copy). A dated name a person gave the file is taken at its word, provided
+ *  it agrees with what the file holds (nameMismatch). */
+function seriesFromContent(fileName: string): boolean {
+  return /\.xls$/i.test(fileName) || PORTAL_NAME_RE.test(fileName) || !hasReportDate(fileName);
+}
+
+/** Why a dated, hand-named export cannot be read as the series its name says, or null when it can. It may
+ *  not cover a known series' properties under another series' name, nor mix a known series with anything
+ *  else (a misspelt header, another building). Read at its name it would start or join the wrong series; read
+ *  by its contents, balances stamped with its name would never be cleared or updated again, and a doubt raised
+ *  on one part would not hold the rest. Either way a wrong balance could follow, so the file is refused. */
+export function nameMismatch(fileName: string, properties: readonly string[]): string | null {
+  if (seriesFromContent(fileName)) return null;
+  const known = [...new Set(properties.map((p) => parentSeries([p])))];
+  if (known.every((k) => k === null)) return null;
+  const named = reportSeriesKey(fileName);
+  if (known.length === 1 && known[0]!.toLowerCase() === named) return null;
+  const listed = properties.map((p) => `${p} (${parentSeries([p]) ?? 'no known series'})`).join(', ');
+  return `the file's name does not match what it covers: '${named}' holds ${listed}. Drop the export with the name the portal gave it (Delinquency_<timestamp>.xls), or name it for the one series it covers`;
 }
 
 /** The known series whose property set contains all of these, or null. */
@@ -57,20 +69,18 @@ function parentSeries(properties: readonly string[]): string | null {
  *  the export, or have nobody delinquent, and the file cannot say which. A dated file named for its series is
  *  taken at its name. */
 export function coversOnlyPartOfSeries(fileName: string, properties: readonly string[]): boolean {
-  return seriesFromContent(fileName, properties) && parentSeries(properties) !== null && !SERIES_BY_PROPERTIES.has(setKey(properties));
+  return seriesFromContent(fileName) && parentSeries(properties) !== null && !SERIES_BY_PROPERTIES.has(setKey(properties));
 }
 
-/** One report per series for an export that spans several: each known series' properties together, and every
- *  other property on its own. A dated hand-named file is split only if it includes a known series. Labelled
- *  as a whole, such a file would start a series of its own, so it would clear nobody and strand every balance
- *  it wrote. Null when a row of a portal export names no property. */
+/** One report per series for a portal export that spans several: each known series' properties together, and
+ *  every other property on its own. A file a person named is never split (nameMismatch). Null when a row
+ *  names no property. */
 export function splitBySeries(fileName: string, parsed: RentManagerParseResult): RentManagerParseResult[] | null {
   const norm = (p: string): string => p.trim().toLowerCase();
   const groupOf = (p: string): string => parentSeries([p]) ?? norm(p);
   const groups = [...new Set(parsed.properties.map(groupOf))];
-  const unnamed = seriesFromContent(fileName, []);
-  if (groups.length < 2 || (!unnamed && !parsed.properties.some((p) => parentSeries([p]) !== null))) return [parsed];
-  if (parsed.rows.some((r) => r.property === null)) return unnamed ? null : [parsed];
+  if (groups.length < 2 || !seriesFromContent(fileName)) return [parsed];
+  if (parsed.rows.some((r) => r.property === null)) return null;
   return groups.map((g) => {
     // A totals mismatch that names no property could be any of them, so it counts against all.
     const mine = <T extends { property: string | null }>(xs: readonly T[]): T[] => xs.filter((x) => x.property === null || groupOf(x.property) === g);
@@ -84,16 +94,11 @@ export function splitBySeries(fileName: string, parsed: RentManagerParseResult):
   });
 }
 
-export function provenanceLabel(
-  fileName: string,
-  /** `split`: one of several reports read from the file, so the file's name cannot stand for it. */
-  report: { audience: ReportAudience; asOfDate: Date; properties: readonly string[]; split?: boolean },
-): string {
+export function provenanceLabel(fileName: string, report: { audience: ReportAudience; asOfDate: Date; properties: readonly string[] }): string {
   const ext = extname(fileName);
   const who = report.audience === 'all' ? 'All tenants' : 'Current tenants';
-  const known = parentSeries(report.properties);
-  if (report.properties.length > 0 && (seriesFromContent(fileName, report.properties) || (report.split === true && known === null))) {
-    const series = known ?? `Rent Manager Delinquency ${setKey(report.properties)}`;
+  if (report.properties.length > 0 && seriesFromContent(fileName)) {
+    const series = parentSeries(report.properties) ?? `Rent Manager Delinquency ${setKey(report.properties)}`;
     return `${series} [${who}, ${fileName.replace(/[[\]]/g, '')}] ${report.asOfDate.toISOString().slice(0, 10)}${ext}`;
   }
   // A hand-named .xlsx keeps its name; only an all-tenants one needs its audience recorded.

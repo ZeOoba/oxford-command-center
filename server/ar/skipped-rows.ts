@@ -40,14 +40,15 @@ const NOT_A_STREET_RE = /^(?:[nsew]|north|south|east|west|old|st|street|rd|road|
 
 /** Is this lease in the building the report's property header names? Lease ids begin with their building
  *  ("zettler-2016-...", "1100-rarig-ave-a-..."), so the street's name must appear there, and
- *  the house number too when the id starts with one. A header with no
- *  street name to compare, or no header, counts as no. */
+ *  the house number too when the id starts with one. A header whose words are all generic ("350 Highway
+ *  Center") is compared on all of them. No header counts as no. */
 function inBuilding(property: string | null | undefined, leaseId: string): boolean {
   const place = leaseId.toLowerCase().split('-');
   const header = (property ?? '').toLowerCase().split(/[^a-z0-9]+/).filter((w) => w !== '');
   const street = header.filter((w) => !NOT_A_STREET_RE.test(w));
+  const words = street.length > 0 ? street : header.filter((w) => !/^\d+$/.test(w));
   const number = place[0]!;
-  return street.length > 0 && street.every((w) => place.includes(w)) && (!/^\d+$/.test(number) || header.includes(number));
+  return words.length > 0 && words.every((w) => place.includes(w)) && (!/^\d+$/.test(number) || header.includes(number));
 }
 
 /** A strong match on more than one shared word. A one-word name scores a full match against any name that

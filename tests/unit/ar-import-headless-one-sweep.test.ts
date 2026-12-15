@@ -180,13 +180,15 @@ describe('a tenant any report still lists', { timeout: 120_000 }, () => {
     expect(r.out).toMatch(/NOT updated.*does not add up.*beta/);
   });
 
-  it('finding 3: is written when another report of that date read the same account in full', async () => {
+  it('finding 3 (round 5): keeps the old balance and flags it when one report of that date misreads the account and another reads it in full', async () => {
     setup({ arrears: { beta: owed(700) } });
     const r = await run(
       cur('202610131852502490', '10/13/26', pages([misread('Beta Gadgets Inc', '2004', 50, 250)])),
       all('202610131853002490', '10/13/26', pages([t('Beta Gadgets Inc', '2004', 300)])),
     );
-    expect(r.owes('beta'), r.out).toBe('300 @2026-10-13');
+    // The reports of that date disagree about the account, so neither may change it; a later date will.
+    expect(r.owes('beta'), r.out).toBe('700 @2026-08-21');
+    expect(r.out).toMatch(/NOT updated.*beta/);
   });
 
   it('finding 8: is not cleared by another series when a SKIP row names it', async () => {
@@ -214,7 +216,14 @@ describe('same-date exports, in either order', { timeout: 120_000 }, () => {
 });
 
 describe('a file whose name does not say which series it is', { timeout: 120_000 }, () => {
-  it.each(['Sepich Portfolio Delinquency 10.13.2026 (1).xlsx', 'October aging 10.13.2026.xlsx'])('finding 5: a combined balance from "%s" is updated and cleared by later exports', async (name) => {
+  it('finding 5 (round 5): a dated file named for another series is refused, not read under its contents', async () => {
+    setup({ cache: GONE });
+    const r = await run(['October aging 10.13.2026.xlsx', allTenantsGrid('10/13/26', pages([t('Gone Movers Inc', '2006', 900, true)]))]);
+    expect(r.arrears['gone'], r.out).toBeUndefined();
+    expect(r.out).toMatch(/name.*does not match/i);
+  });
+
+  it.each(['Sepich Portfolio Delinquency 10.13.2026 (1).xlsx'])('finding 5: a combined balance from "%s" is updated and cleared by later exports', async (name) => {
     setup({ cache: GONE });
     expect((await run([name, allTenantsGrid('10/13/26', pages([t('Gone Movers Inc', '2006', 900, true)]))])).owes('gone')).toBe('900 @2026-10-13');
     const second = await run(all('202611131852502490', '11/13/26', pages([t('Gone Movers Inc', '2006', 200, true)])));
