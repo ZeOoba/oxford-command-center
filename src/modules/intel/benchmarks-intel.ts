@@ -11,6 +11,7 @@
 // as an em-dash (never `.toFixed(null)` — pre-mortem #2).
 import { fmtPct, fmtUsd } from '@analytics/index';
 import type { NumericMetricKey, PeriodMetrics } from './analytics-hooks';
+import { periodLabel } from './property-intel';
 
 /** The 12 benchmarkable metric keys, in the order the engine's enum declares them. The
  *  selector offers exactly these (and only present full-year periods) so the route never
@@ -67,6 +68,20 @@ export function availableFyPeriods(metrics: PeriodMetrics[]): string[] {
     if (m.grainHint === 'year') set.add(m.period);
   }
   return [...set].sort((a, b) => b.localeCompare(a));
+}
+
+/** NOI-matrix column label from the grain behind each figure in it: 'FY2025', '2026 YTD', or
+ *  '2026 (FY + YTD)' when properties differ. Any unknown grain gives the bare year, never 'FY'. */
+export function matrixPeriodLabel(period: string, grains: ReadonlyArray<string | null>): string {
+  const distinct = new Set(grains);
+  if (distinct.size === 1) return periodLabel(period, grains[0] ?? null);
+  const known = [...distinct].every((g) => g === 'year' || g === 'ytd');
+  return known && distinct.size === 2 ? `${period} (FY + YTD)` : period;
+}
+
+/** Per-figure tag, shown where the figures in one column do not all share a grain. */
+export function grainTag(grain: string | null): string {
+  return grain === 'year' ? 'FY' : grain === 'ytd' ? 'YTD' : 'length unknown';
 }
 
 /** The value formatter for a metric: ratios → fmtPct, $/SF → fmtUsd with cents, other dollar
