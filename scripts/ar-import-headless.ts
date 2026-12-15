@@ -939,6 +939,7 @@ async function main(): Promise<void> {
   for (const r of reports) {
     if (r.hadUnresolvedRow || !doubtfulFiles.has(fileOf.get(r))) continue;
     r.hadUnresolvedRow = true;
+    r.full = false;
     console.log(`  ⚠ ${r.sourceFile}: clears nobody this sweep — another part of the same file has a row in review or misses a printed total`);
   }
 
@@ -1060,9 +1061,6 @@ async function main(): Promise<void> {
     if (outcome.incomplete.length > 0) {
       console.log(`  ⚠ ${outcome.incomplete.length} lease(s) NOT updated — one of their accounts on a report of that date does not add up to its printed subtotal, or that date's reports already disagreed about them. Nothing dated that day changes them; a report with a later as-of date does. Check the review row: ${outcome.incomplete.join(', ')}`);
     }
-    if (outcome.restored.length > 0) {
-      console.log(`  ⚠ ${outcome.restored.length} lease(s) given back the higher balance they had before that as-of date, because a report of the date could not be read in full or disagreed: ${outcome.restored.join(', ')}`);
-    }
     if (rejectedStale.length > 0) {
       console.log(`  ⚠ ${rejectedStale.length} lease(s) SKIPPED — a PERSISTED arrears record is already newer than this sweep's report (stale re-import blocked): ${rejectedStale.map((r) => r.leaseId).join(', ')}`);
     }
@@ -1089,7 +1087,6 @@ async function main(): Promise<void> {
     // (server/ar/derive-ar-balances.ts). applyReports works out each date's clears after its writes.
     // Saved before the balances: if this fails nothing is written and the files stay in the inbox.
     if (reports.some((r) => r.audience === 'all' && r.asOfDate !== null)) saveEvidence(EVIDENCE, outcome.evidence);
-    saveMemory(MEMORY, outcome.memory);
     const afterSweep = { ...overlay.tenantArrears, ...outcome.changed };
     const held = outcome.held.filter((id) => Math.round(rowTotal(afterSweep[id]!) * 100) !== 0).map((id) => `${id} (${dollars(afterSweep[id]!)})`);
     if (held.length > 0) {
@@ -1130,6 +1127,9 @@ async function main(): Promise<void> {
         writtenCount = outcome.written.length;
       }
     }
+    // The memory describes the overlay just written, so it is saved only once that write succeeded: a retry
+    // after a failed save must still see the balances as they were before it (round 6).
+    if (!overlayWriteFailed) saveMemory(MEMORY, outcome.memory);
   }
   await saveCache(cache); // tenant-name→lease mappings learned this sweep — independent of the arrears write outcome above
 

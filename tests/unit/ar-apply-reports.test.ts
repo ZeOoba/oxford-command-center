@@ -73,12 +73,61 @@ describe('applyReports', () => {
     expect([beside({}), beside({ partial: true }), beside({ audience: 'current' }), beside({ day: 12, id: 'b' })]).toEqual([true, false, false, false]);
   });
 
-  it('one sweep ends where one sweep per date would, in any file order, unless a later report of the sweep has an unwritten row for a lease cleared earlier in it', () => {
+  describe('round 6', () => {
+    // Separate sweeps, each carrying the memory and evidence of the one before.
+    const chain = (batches: Rep[][], start: State): TenantArrears | undefined => {
+      let state = start;
+      let evidence: AllTenantsEvidence[] = [];
+      let memory: ImportMemory | undefined;
+      for (const b of batches) {
+        const r = sweep(b, state, evidence, memory);
+        state = { ...state, ...r.changed };
+        evidence = r.evidence;
+        memory = r.memory;
+      }
+      return state['gone'];
+    };
+    const at11 = (audience: 'all' | 'current'): State => ({ gone: report({ day: 11, audience, amount: 500, id: 'old' }).rows[0]!.arrears });
+
+    it('a remembered current-tenants report still holds an ended lease in a later sweep of another series', () => {
+      const s1: Rep = { day: 12, audience: 'current', id: 'c12' };
+      const s2: Rep = { day: 14, audience: 'current', id: 'o14', other: true };
+      expect(after([s1, s2], at11('current'))?.d30).toBe(500);
+      expect(chain([[s1], [s2]], at11('current'))?.d30).toBe(500);
+    });
+
+    it('of two same-date files that disagree, the second never replaces the first, higher or lower', () => {
+      const a: Rep = { day: 20, audience: 'all', id: 'a', amount: 100 };
+      const b: Rep = { day: 20, audience: 'all', id: 'b', amount: 200 };
+      // Together they write nothing. Apart, the first was undisputed when it arrived and stays, flagged; nothing is
+      // restored from before the date (Gabriel, 2026-12-14: hold, don't combine).
+      const ends = [after([a, b], at11('all')), chain([[a], [b]], at11('all')), chain([[b], [a]], at11('all'))].map((x) => x?.d30);
+      expect(ends).toEqual([500, 100, 200]);
+      const second = sweep([b], { gone: report(a).rows[0]!.arrears });
+      expect([second.changed['gone'], second.conflicts.map((c) => [c.leaseId, c.onFile])]).toEqual([undefined, [['gone', true]]]);
+    });
+
+    it('re-importing the file that raised a same-date doubt does not lower the balance', () => {
+      const a: Rep = { day: 20, audience: 'all', id: 'a', amount: 300 };
+      const b: Rep = { day: 20, audience: 'all', id: 'b', amount: 100 };
+      expect(chain([[a], [b], [b]], at11('all'))?.d30).toBe(300);
+    });
+
+    it('a corrected re-export of one doubting file does not unfreeze a lease another same-date file still doubts', () => {
+      const au: Rep = { day: 20, audience: 'all', id: 'a', untied: true };
+      const bu: Rep = { day: 20, audience: 'all', id: 'b', untied: true };
+      const afix: Rep = { day: 20, audience: 'all', id: 'a', amount: 50 };
+      expect([chain([[au, bu], [afix]], at11('all'))?.d30, chain([[bu, au], [afix]], at11('all'))?.d30]).toEqual([500, 500]);
+    });
+  });
+
+  it('one sweep ends where one sweep per date would, in any file order, unless a later row of the sweep undid a clear, or the separate sweeps hold a higher balance', () => {
     let seed = 7;
     const rnd = (n: number): number => (seed = (seed * 48271) % 2147483647) % n;
     const key = (a: TenantArrears | undefined): string => JSON.stringify(a ?? null, (_k, v: unknown) => (v instanceof Date ? v.toISOString() : v));
     let same = 0;
     let kept = 0;
+    let held = 0;
     for (let i = 0; i < 6000; i++) {
       const start: State = rnd(2) === 0 ? onFile : {};
       const reps: Rep[] = Array.from({ length: 1 + rnd(5) }, (_, n) => {
@@ -113,13 +162,19 @@ describe('applyReports', () => {
       }
       const once = after(reps, start);
       expect(key(after([...reps].reverse(), start)), JSON.stringify(reps)).toBe(key(once));
+      const owed = (a: TenantArrears | undefined): number => (a ? a.d30 + a.d60 + a.d90 + a.d90plus : 0);
       if (key(once) === key(state['gone'])) same++;
-      else {
+      else if (undone) {
         kept++;
         // The exception: a later row undid the clear, so the sweep ends on the balance from before it.
-        expect([undone, key(once)], JSON.stringify(reps)).toEqual([true, key(beforeClear)]);
+        expect(key(once), JSON.stringify(reps)).toBe(key(beforeClear));
+      } else {
+        // Separate sweeps combine nothing but doubts and listings, so they may hold a balance one sweep settles;
+        // they never end lower.
+        held++;
+        expect(owed(state['gone']), JSON.stringify(reps)).toBeGreaterThan(owed(once));
       }
     }
-    expect([same > 5000, kept > 0]).toEqual([true, true]);
+    expect([same > 5900, kept > 0, held < 20]).toEqual([true, true, true]);
   });
 });

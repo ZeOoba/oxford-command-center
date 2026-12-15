@@ -6,23 +6,24 @@
 // per date would. Deciding up front that an older report was superseded lost balances whenever the newer
 // report could not settle a lease.
 //
-// When reports of one date disagree about a lease, or one of its accounts does not add up, the lease keeps
-// the balance it had before that date and is flagged; no report of that date may then write or clear it
-// (import-memory.ts keeps this between sweeps). A newer report settles it.
+// When reports of one date disagree about a lease (with each other or with the record already on file for that
+// date), or one of its accounts does not add up, nothing of that date writes or clears the lease: it keeps the
+// record it has and is flagged. import-memory.ts keeps that doubt between sweeps; only a report with a later
+// as-of date settles it. Nothing else is combined across sweeps (Gabriel, 2026-12-14: hold, don't combine), so
+// a sweep clears a lease only on its own reports and the all-tenants evidence.
 //
 // One exception to "one sweep ends where separate sweeps would": a clear is undone when a later report of the
 // same sweep has a row tied to the lease that could not be written, a SKIP row naming it included. Separate sweeps would have zeroed it
 // before that report arrived.
 
 import { mergeEvidence, type AllTenantsEvidence } from './all-tenants-evidence';
-import { EMPTY_MEMORY, pruneMemory, stillWritten, type ImportMemory, type RememberedProof } from './import-memory';
-import { hasPastAccountTag } from './report-label';
+import { EMPTY_MEMORY, pruneMemory, type ImportMemory } from './import-memory';
 import { applyWritesAndClears, reportSeriesKey, type SweepReportInfo } from './clear-dropped-leases';
 import { cacheKey } from './mapping-cache';
 import { leasesNotProvenPaid, partitionPastTenantRows, type RosterLease, type UnresolvedPastRow } from './past-tenants';
 import { planArrearsWrites, type ArrearsConflict, type PlanReport } from './plan-arrears-writes';
 import type { RentManagerRow, ReportAudience } from './rent-manager-delinquency';
-import { asOfMs as asOfMsOf, type DatedArrearsWrite, type EqualDateOverwrite, type RejectedStaleWrite, type UndatedConflict } from './resolve-latest';
+import { type DatedArrearsWrite, type EqualDateOverwrite, type RejectedStaleWrite, type UndatedConflict } from './resolve-latest';
 import { leasesNamedBySkips, rowOwes, type SkippedRow } from './skipped-rows';
 import type { TenantArrears } from '../../src/contracts/index';
 
@@ -55,8 +56,6 @@ export interface SweepOutcome {
   unmatchedSkips: SkippedRow[];
   keptCombined: string[];
   incomplete: string[];
-  /** Leases given back a higher balance they had before a report of the date lowered it. */
-  restored: string[];
   conflicts: ArrearsConflict[];
   superseded: string[];
   rejectedStale: RejectedStaleWrite[];
@@ -65,7 +64,6 @@ export interface SweepOutcome {
 }
 
 const dateMs = (d: Date | null): number => (d === null || Number.isNaN(d.getTime()) ? -Infinity : d.getTime());
-const total = (a: TenantArrears): number => a.d30 + a.d60 + a.d90 + a.d90plus;
 const iso = (ms: number): string => new Date(ms).toISOString();
 
 export function applyReports(
@@ -103,41 +101,24 @@ export function applyReports(
 
   const state: Record<string, TenantArrears> = { ...persisted };
   let evidence = [...priorEvidence];
-  // A report of this sweep re-imported replaces what memory says about it.
-  const sources = new Set(reports.map((r) => r.sourceFile));
-  const doubts = priorMemory.doubts.filter((d) => !sources.has(d.sourceFile));
-  const listings = priorMemory.listings.filter((d) => !sources.has(d.sourceFile));
-  const priorProofs = priorMemory.proofs.filter((p) => !sources.has(p.sourceFile));
-  const remembered: SweepReportInfo[] = priorProofs.map((p) => ({
-    sourceFile: p.sourceFile,
-    asOfDate: new Date(p.asOfDate),
-    hadUnresolvedRow: p.hadUnresolvedRow,
-    skippedLeaseIds: new Set(p.skippedLeaseIds),
-    ...(p.audience === undefined ? {} : { audience: p.audience, partial: p.partial, holdLeaseIds: new Set(p.holdLeaseIds) }),
-  }));
-  const replaced = { ...priorMemory.replaced };
-  const halves = { ...priorMemory.halves };
+  // A doubt stays until a report with a later as-of date settles the lease (pruneMemory), even when a file behind
+  // it is imported again: a re-read, or a corrected export of the same date, cannot change the balance either.
+  const doubts = [...priorMemory.doubts];
+  // Rows tied to a lease that their date could not write: evidence against clearing it, kept between sweeps.
+  const listings = [...priorMemory.listings];
   const written = new Set<string>();
   const cleared = new Map<string, { at: number; before: TenantArrears }>();
   const held = new Set<string>();
   const skipHeld = new Set<string>();
   const keptCombined = new Set<string>();
   const incomplete = new Set<string>();
-  const restored = new Set<string>();
   const conflicts = new Map<string, ArrearsConflict>();
   const rejectedStale = new Map<string, RejectedStaleWrite>();
   const undatedConflict = new Map<string, UndatedConflict>();
   const equalDateOverwrite: EqualDateOverwrite[] = [];
   /** A date that writes or clears a lease settles whatever an earlier one left open. */
   const settle = (id: string): void => {
-    for (const open of [held, skipHeld, keptCombined, incomplete, restored, conflicts, rejectedStale, undatedConflict]) open.delete(id);
-  };
-  /** Change a lease's record, remembering what it had before this date first changed it. */
-  const put = (id: string, next: TenantArrears, at: number): void => {
-    const prior = replaced[id];
-    const keep = prior !== undefined && Date.parse(prior.asOfDate) === at && stillWritten(state[id], prior.after);
-    if (at !== -Infinity) replaced[id] = { asOfDate: iso(at), before: keep ? prior.before : (state[id] ?? null), after: next };
-    state[id] = next;
+    for (const open of [held, skipHeld, keptCombined, incomplete, conflicts, rejectedStale, undatedConflict]) open.delete(id);
   };
   /** A doubt as a row that lists the lease: nothing short of a newer report of its series may clear it. */
   const asListing = (d: { leaseId: string; asOfDate: string; sourceFile: string }) => ({
@@ -149,12 +130,7 @@ export function applyReports(
     const now = views.filter((v) => v.ms === at);
     const earlier = views.filter((v) => v.ms < at);
     const frozen = new Set(doubts.filter((d) => Date.parse(d.asOfDate) === at).map((d) => d.leaseId));
-    const recordHalves = new Map(
-      Object.entries(halves)
-        .filter(([id, h]) => state[id]?.sourceFile === h.sourceFile && asOfMsOf(state[id]!) === Date.parse(h.asOfDate))
-        .map(([id, h]) => [id, h.half] as const),
-    );
-    const plan = planArrearsWrites(now.flatMap((v) => v.report.rows), state, now.map((v) => v.plan), roster, frozen, recordHalves);
+    const plan = planArrearsWrites(now.flatMap((v) => v.report.rows), state, now.map((v) => v.plan), roster, frozen);
 
     evidence = mergeEvidence(evidence, now.flatMap((v) => evidenceOf(v.report)));
     // Past tenants that earlier all-tenants exports left unsettled still hold (all-tenants-evidence.ts),
@@ -176,21 +152,9 @@ export function applyReports(
         };
       });
 
-    // A lease this date cannot settle keeps the balance it had before the date, if that was higher.
+    // A lease this date cannot settle keeps its record, and stays frozen at this date until a newer report.
     for (const { leaseId, sourceFile } of plan.doubted) {
-      if (!doubts.some((d) => d.leaseId === leaseId && Date.parse(d.asOfDate) === at)) doubts.push({ leaseId, asOfDate: iso(at), sourceFile });
-    }
-    for (const id of new Set([...frozen, ...plan.doubted.map((d) => d.leaseId)])) {
-      const prior = replaced[id];
-      const record = state[id];
-      if (prior === undefined || record === undefined || Date.parse(prior.asOfDate) !== at || !stillWritten(record, prior.after)) continue;
-      if (prior.before === null || total(prior.before) <= total(record)) continue;
-      state[id] = prior.before;
-      delete replaced[id];
-      restored.add(id);
-      written.delete(id);
-      cleared.delete(id);
-      if (prior.before !== persisted[id]) written.add(id);
+      if (!doubts.some((d) => d.leaseId === leaseId && Date.parse(d.asOfDate) === at && d.sourceFile === sourceFile)) doubts.push({ leaseId, asOfDate: iso(at), sourceFile });
     }
 
     // A row tied to a lease that this date could not write (a SKIP row naming it included) undoes a clear an
@@ -213,24 +177,20 @@ export function applyReports(
     for (const w of plan.toWrite) before[w.leaseId] = w.arrears;
     const step = applyWritesAndClears(
       state,
-      [...remembered, ...[...earlier, ...now].map((v) => v.info), ...earlierHolds],
+      [...[...earlier, ...now].map((v) => v.info), ...earlierHolds],
       plan.toWrite,
       [...[...earlier, ...now].flatMap((v) => v.listed), ...doubts.map(asListing), ...listings.map(asListing)],
     );
     const clearedNow = new Set(step.clearedLeaseIds);
     for (const w of plan.toWrite.filter((x) => !clearedNow.has(x.leaseId))) {
-      put(w.leaseId, w.arrears, at);
-      if (hasPastAccountTag(w.arrears.sourceFile ?? '')) {
-        const report = now.find((v) => v.report.rows.includes(w))?.report;
-        halves[w.leaseId] = { asOfDate: iso(at), sourceFile: w.arrears.sourceFile!, half: report?.currentHalves.get(w.leaseId) ?? { d30: 0, d60: 0, d90: 0, d90plus: 0 } };
-      }
+      state[w.leaseId] = w.arrears;
       settle(w.leaseId);
       cleared.delete(w.leaseId);
       written.add(w.leaseId);
     }
     for (const id of step.clearedLeaseIds) {
       const was = before[id]!;
-      put(id, step.newArrears[id]!, asOfMsOf(step.newArrears[id]!));
+      state[id] = step.newArrears[id]!;
       settle(id);
       written.delete(id);
       cleared.set(id, { at, before: cleared.get(id)?.before ?? was });
@@ -263,7 +223,7 @@ export function applyReports(
   return {
     changed: Object.fromEntries(Object.entries(state).filter(([id, a]) => a !== persisted[id])),
     evidence,
-    memory: pruneMemory({ doubts, listings, proofs: newestProofs([...priorProofs, ...views.filter((v) => v.ms !== -Infinity).map((v) => toProof(v.info))]), replaced, halves }, state),
+    memory: pruneMemory({ doubts, listings }, state),
     written: [...written],
     cleared: [...cleared.keys()],
     held: [...held].filter((id) => !skipHeld.has(id)),
@@ -277,37 +237,12 @@ export function applyReports(
       }),
     keptCombined: [...keptCombined],
     incomplete: [...incomplete],
-    restored: [...restored],
     conflicts: [...conflicts.values()],
     superseded: [...reportCount].filter(([, n]) => n > 1).map(([id]) => id),
     rejectedStale: [...rejectedStale.values()],
     undatedConflict: [...undatedConflict.values()],
     equalDateOverwrite,
   };
-}
-
-function toProof(info: SweepReportInfo): RememberedProof {
-  return {
-    sourceFile: info.sourceFile,
-    asOfDate: info.asOfDate!.toISOString(),
-    ...(info.audience === undefined ? {} : { audience: info.audience }),
-    partial: info.partial === true,
-    hadUnresolvedRow: info.hadUnresolvedRow,
-    // Past-tenant holds are not kept: the all-tenants evidence carries them between sweeps and checks them
-    // against the rulings made since.
-    holdLeaseIds: [],
-    skippedLeaseIds: [...(info.skippedLeaseIds ?? [])].sort(),
-  };
-}
-
-/** Per series, audience and coverage, the reports at the newest date: what can still prove a tenant absent, or
- *  hold one. */
-function newestProofs(proofs: readonly RememberedProof[]): RememberedProof[] {
-  const group = (p: RememberedProof): string => `${reportSeriesKey(p.sourceFile)}|${p.audience ?? ''}|${p.partial}`;
-  const newest = new Map<string, number>();
-  for (const p of proofs) newest.set(group(p), Math.max(newest.get(group(p)) ?? -Infinity, Date.parse(p.asOfDate)));
-  const bySource = new Map(proofs.filter((p) => Date.parse(p.asOfDate) === newest.get(group(p))).map((p) => [p.sourceFile, p] as const));
-  return [...bySource.values()].sort((a, b) => (a.sourceFile < b.sourceFile ? -1 : 1));
 }
 
 /** What a report leaves for later sweeps to remember: all-tenants exports only. */

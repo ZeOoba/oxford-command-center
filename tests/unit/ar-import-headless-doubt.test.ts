@@ -2,7 +2,7 @@
 // is flagged, however the files are split over sweeps. Doubtful evidence never lowers or clears a balance.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { sheetsToWorkbook, type XlsCell } from '../../server/ar/xls-read';
@@ -84,16 +84,26 @@ const splits = (a: File, b: File): Array<[string, File[][]]> => [['together', [[
 
 const LONG = { timeout: 180_000 };
 
+/** What the balance should end at: the old one, unless the first file arrived alone and was undisputed then.
+ *  A later same-date file that disagrees flags the lease but restores nothing (Gabriel, 2026-12-14: hold, don't
+ *  combine), so then it is whatever that file wrote. */
+async function expected(s: Setup, batches: File[][], old: string, id: string): Promise<string | undefined> {
+  if (batches.length === 1) return old;
+  return (await sweeps(s, [batches[0]!])).owes(id);
+}
+
 describe('one of a lease\'s accounts does not add up', LONG, () => {
   it.each([
     ['another property is read in full by a second file', { arrears: { beta: owed(5300) } }, 'beta', '5300 @08-21', cur('10/13', full({ 0: [t(BETA, '2004', 5000)], 1: [misread(BETA, '2004', 50, 250)] })), cur('10/13', [page(P[1]!, t(BETA, '2004', 300))])],
     ['the past account is only on the misread file', { arrears: { gone: owed(9050) }, cache: GONE }, 'gone', '9050 @08-21', all('10/13', full({ 0: [misread(MOVERS, '2006', 50, 50), t(MOVERS, '2006', 9000, true)] })), cur('10/13', full({ 0: [t(MOVERS, '2006', 100)] }))],
     ['the second file lists only the good property', { arrears: { beta: owed(5300) } }, 'beta', '5300 @08-21', cur('10/13', full({ 0: [misread(BETA, '2004', 50, 4950)], 1: [t(BETA, '2004', 300)] })), cur('10/13', [page(P[1]!, t(BETA, '2004', 300))])],
     ['the second file does not list the tenant at all', { arrears: { beta: owed(700) } }, 'beta', '700 @08-21', cur('10/13', full({ 0: [misread(BETA, '2004', 50, 650)] })), all('10/13', full())],
-  ] as Array<[string, Setup, string, string, File, File]>)('keeps the old balance and flags the lease: %s', async (_name, s, id, want, bad, good) => {
+  ] as Array<[string, Setup, string, string, File, File]>)('keeps the balance it had and flags the lease: %s', async (_name, s, id, want, bad, good) => {
     for (const [how, batches] of splits(bad, good)) {
+      const end = await expected(s, batches, want, id);
+      if (how !== 'second file first') expect(end, how).toBe(want); // the misread file first: nothing written
       const r = await sweeps(s, batches);
-      expect(r.owes(id), `${how}\n${r.out}`).toBe(want);
+      expect(r.owes(id), `${how}\n${r.out}`).toBe(end);
       expect(r.review.map((q) => q.proposedLeaseId), how).toContain(id);
       expect(r.files('inbox'), how).toEqual([]);
     }
@@ -140,20 +150,23 @@ describe('same-date reports that disagree', LONG, () => {
     ['the current accounts differ', cur('10/13', full({ 0: [t(MOVERS, '2006', 5000)] })), all('10/13', full({ 0: [t(MOVERS, '2006', 100), t(MOVERS, '2006', 900, true)] }))],
   ] as Array<[string, File, File]>)('a past-account sum does not override a current list it does not explain: %s', async (_name, a, b) => {
     for (const [how, batches] of splits(a, b)) {
-      const r = await sweeps({ arrears: { gone: owed(6000) }, cache: GONE }, batches);
-      expect(r.owes('gone'), `${how}\n${r.out}`).toBe('6000 @08-21');
+      const s = { arrears: { gone: owed(6000) }, cache: GONE };
+      const r = await sweeps(s, batches);
+      expect(r.owes('gone'), `${how}\n${r.out}`).toBe(await expected(s, batches, '6000 @08-21', 'gone'));
       expect(r.review.map((q) => q.proposedLeaseId), how).toContain('gone');
     }
   });
 
-  it('a lower amount from another file of the same date is held for review in either order, and a newer one settles it', async () => {
+  it('a second file of the same date never replaces the first, higher or lower; it is flagged, and a newer report settles it', async () => {
     const high = cur('10/13', full({ 0: [t(BETA, '2004', 5000)] }));
     const low = all('10/13', full({ 0: [t(BETA, '2004', 4000)] }));
     const r = await sweeps({ arrears: {} }, [[high], [low]]);
     expect(r.owes('beta'), r.out).toBe('5000 @10-13');
     expect(r.review.map((q) => q.proposedLeaseId)).toContain('beta');
     expect((await run([cur('10/20', full({ 0: [t(BETA, '2004', 4000)] }))])).owes('beta')).toBe('4000 @10-20');
-    expect((await sweeps({ arrears: {} }, [[low], [high]])).owes('beta')).toBe('5000 @10-13');
+    const other = await sweeps({ arrears: {} }, [[low], [high]]);
+    expect(other.owes('beta'), other.out).toBe('4000 @10-13');
+    expect(other.review.map((q) => q.proposedLeaseId)).toContain('beta');
   });
 });
 
@@ -227,4 +240,19 @@ it('a SKIP row holds the lease of its own suite at 350 Highway Center', LONG, as
     [[cur('10/13', [page('350 Highway Center', t('Trade Name Only', 'C', 5000))], '9620 State 350 Delinquency 10.13.2026.xlsx')]],
   );
   expect(r.owes(id), r.out).toBe('5000 @08-21');
+});
+
+describe('round 6: an overlay save that fails', LONG, () => {
+  it('leaves the import memory as it was', async () => {
+    reset();
+    setup({ arrears: { beta: owed(700) } });
+    chmodSync(at('overlay.json'), 0o444);
+    try {
+      const r = await run([cur('10/13', full({ 0: [t(BETA, '2004', 300)] }))]);
+      expect(r.out).toMatch(/overlay save failed/);
+      expect(existsSync(at('ar', 'import-memory.json')), r.out).toBe(false);
+    } finally {
+      chmodSync(at('overlay.json'), 0o644);
+    }
+  });
 });

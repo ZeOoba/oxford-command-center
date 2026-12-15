@@ -95,7 +95,6 @@ export function planArrearsWrites(
   /** Leases already frozen at this date. */
   frozen: ReadonlySet<string> = new Set(),
   /** For a combined record of this date: what its current account came to (import-memory.ts). */
-  recordHalves: ReadonlyMap<string, Buckets> = new Map(),
 ): ArrearsPlan {
   const byLabel = new Map(reports.map((r) => [r.sourceFile, r] as const));
   const reportOf = (row: DatedArrearsWrite): PlanReport | undefined => byLabel.get(labelOf(row.arrears));
@@ -143,11 +142,9 @@ export function planArrearsWrites(
     const report = reportOf(row);
     const half = hasPastAccountTag(row.arrears.sourceFile ?? '') ? report?.currentHalves.get(row.leaseId) : undefined;
     if (half !== undefined && labelAudience(record.sourceFile ?? '') !== 'all' && sameBuckets({ ...record, ...half }, record)) return false;
-    // Not the combined record's current half (dropped before this is asked), so it says something else.
-    if (hasPastAccountTag(record.sourceFile ?? '') && !hasPastAccountTag(row.arrears.sourceFile ?? '')) return true;
-    const rm = report?.audience !== undefined;
-    const sameSeries = reportSeriesKey(labelOf(row.arrears)) === reportSeriesKey(labelOf(record));
-    return !(total(row.arrears) > total(record) && (!rm || (sameSeries && report.partial !== true)));
+    // Anything else another file says about the same date disagrees with the record, higher or lower: two
+    // reports of one day that differ cannot both be the balance, so neither is taken (round 6).
+    return true;
   };
 
   /** Within one date a combined row explains a current-only row only if that row is exactly its current half. */
@@ -155,22 +152,18 @@ export function planArrearsWrites(
     const half = reportOf(sum)?.currentHalves.get(row.leaseId) ?? ZERO;
     return !disjoint(sum, row) && sameBuckets({ ...row.arrears, ...half }, row.arrears);
   };
-  /** The same, for a combined record of this date imported earlier. */
-  const explainedByRecord = (row: DatedArrearsWrite, record: TenantArrears | undefined): boolean => {
-    if (record === undefined || !hasPastAccountTag(record.sourceFile ?? '') || hasPastAccountTag(row.arrears.sourceFile ?? '')) return false;
-    const half = recordHalves.get(row.leaseId);
-    return half !== undefined && asOfMs(row.arrears) === asOfMs(record) && sameBuckets({ ...row.arrears, ...half }, row.arrears);
-  };
-  const untied = new Map<string, string>(); // lease → a report whose account of it does not add up
-  for (const report of reports) for (const row of report.unwritten) if (row.untied) untied.set(row.leaseId, report.sourceFile);
+  const untied = new Map<string, Set<string>>(); // lease → every report whose account of it does not add up
+  for (const report of reports) {
+    for (const row of report.unwritten) if (row.untied) untied.set(row.leaseId, (untied.get(row.leaseId) ?? new Set()).add(report.sourceFile));
+  }
 
   const plan: ArrearsPlan = { toWrite: [], keptCombined: [], incomplete: [], doubted: [], conflicts: [], rejectedStale: [], undatedConflict: [], equalDateOverwrite: [] };
   const byLease = new Map<string, DatedArrearsWrite[]>();
   for (const row of rows) byLease.set(row.leaseId, [...(byLease.get(row.leaseId) ?? []), row]);
 
   const day = reports[0]?.asOfDate;
-  for (const [leaseId, sourceFile] of untied) {
-    if (day != null && !Number.isNaN(day.getTime())) plan.doubted.push({ leaseId, sourceFile });
+  for (const [leaseId, files] of untied) {
+    if (day != null && !Number.isNaN(day.getTime())) for (const sourceFile of [...files].sort()) plan.doubted.push({ leaseId, sourceFile });
     if (!byLease.has(leaseId)) plan.incomplete.push(leaseId);
   }
   for (const [leaseId, own] of byLease) {
@@ -185,7 +178,7 @@ export function planArrearsWrites(
       }
       // Within one date, a combined row is not contradicted by a report that lists only its current half.
       const sums = group.filter((r) => hasPastAccountTag(r.arrears.sourceFile ?? ''));
-      group = group.filter((r) => !(!sums.includes(r) && sums.some((s) => explainedBy(r, s))) && !explainedByRecord(r, record));
+      group = group.filter((r) => !(!sums.includes(r) && sums.some((s) => explainedBy(r, s))));
       if (group.length === 0) continue;
       const separate = separateAccounts(group);
       if (separate || resolveLatestArrears(group).ambiguousTies.length > 0) {
