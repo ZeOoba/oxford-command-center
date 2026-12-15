@@ -101,8 +101,9 @@ describe('applyWritesAndClears: leases a SKIP row names', () => {
   it('a partial report still counts as naming the tenant', () => {
     expect(run(report('2026-10-13'), report('2026-10-13', { ...skip, partial: true })).skipHeld).toEqual(['beta']);
   });
-  it('an undated report does not hold it; one of another series does, until a newer report', () => {
-    expect(run(report('2026-10-13'), report(null, skip)).cleared).toEqual(['alpha', 'beta']);
+  it('an undated report holds it, as an undated review row does; one of another series does, until a newer report', () => {
+    // Gabriel 2026-12-14 (wf_feccfa9f-a59): an undated owing SKIP row holds against every date.
+    expect(run(report('2026-10-13'), report(null, skip))).toMatchObject({ cleared: ['alpha'], skipHeld: ['beta'] });
     expect(run(report('2026-10-13'), report('2026-10-13', { ...skip, sourceFile: file('2026-10-13', 'Other Delinquency') })).skipHeld).toEqual(['beta']);
     expect(run(report('2026-10-20'), report('2026-10-13', { ...skip, sourceFile: file('2026-10-13', 'Other Delinquency') })).cleared).toEqual(['alpha', 'beta']);
   });

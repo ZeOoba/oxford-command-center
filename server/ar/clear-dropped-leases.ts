@@ -179,11 +179,16 @@ function computeClearsAndHolds(
     if (r.audience === 'all') addNewest(seriesNewestAll, key, proof);
   }
   if (seriesNewest.size === 0) return { clears: {}, held: [], skipHeld: [] };
-  const datedNewest = new Map<string, number>(); // each series' newest whole report: a partial one may omit the row
+  // Each series' newest whole report (a partial one may omit the row), and its newest whole report that is not
+  // current-tenants: a current-tenants report omits every past tenant, so it cannot end a SKIP hold on a lease
+  // whose balance an all-tenants report recorded, as it cannot clear one (newestSpeaks below; wf_feccfa9f-a59).
+  const datedNewest = new Map<string, number>();
+  const datedNewestNotCurrent = new Map<string, number>();
   for (const r of sweepReports) {
     if (r.asOfDate === null || Number.isNaN(r.asOfDate.getTime()) || r.partial === true) continue;
     const key = reportSeriesKey(r.sourceFile);
     datedNewest.set(key, Math.max(datedNewest.get(key) ?? -Infinity, r.asOfDate.getTime()));
+    if (r.audience !== 'current') datedNewestNotCurrent.set(key, Math.max(datedNewestNotCurrent.get(key) ?? -Infinity, r.asOfDate.getTime()));
   }
 
   // A lease is protected from clearing for series S only if THIS sweep wrote it from S's newest
@@ -225,13 +230,13 @@ function computeClearsAndHolds(
       continue;
     }
     // A SKIP row holds only while it is on its series' newest report: one a newer report dropped says nothing.
-    const namedBySkip = sweepReports.some(
-      (r) =>
-        r.skippedLeaseIds?.has(leaseId) &&
-        r.asOfDate !== null &&
-        r.asOfDate.getTime() >= proof.asOfDate.getTime() &&
-        r.asOfDate.getTime() >= (datedNewest.get(reportSeriesKey(r.sourceFile)) ?? -Infinity),
-    );
+    // An undated one holds against every date, as an undated review row does (unresolvedAt).
+    const newestFor = labelAudience(existing.sourceFile) === 'all' ? datedNewestNotCurrent : datedNewest;
+    const namedBySkip = sweepReports.some((r) => {
+      if (!r.skippedLeaseIds?.has(leaseId)) return false;
+      const at = r.asOfDate === null || Number.isNaN(r.asOfDate.getTime()) ? Infinity : r.asOfDate.getTime();
+      return at >= proof.asOfDate.getTime() && at >= (newestFor.get(reportSeriesKey(r.sourceFile)) ?? -Infinity);
+    });
     if (namedBySkip) {
       skipHeld.push(leaseId);
       continue;

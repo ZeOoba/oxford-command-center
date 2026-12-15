@@ -128,6 +128,19 @@ describe('applyReports', () => {
       expect([after([x, z, w], at11('all'))?.d30, chain([[x, z], [w]], at11('all'))?.d30]).toEqual([500, 500]);
     });
 
+    // Scoped review wf_feccfa9f-a59: one holding rule inside a sweep and between sweeps.
+    it('within one sweep, a newer current-tenants report does not lift an all-tenants report\'s owing SKIP hold', () => {
+      const a: Rep = { day: 20, audience: 'all', id: 'a', skip: true };
+      const z: Rep = { day: 25, audience: 'current', id: 'z' };
+      expect([after([a, z], at11('all'))?.d30, chain([[a], [z]], at11('all'))?.d30]).toEqual([500, 500]);
+    });
+
+    it('an undated owing SKIP row holds the lease against a dated clear, as an undated review row does', () => {
+      const u: Rep = { day: null, audience: 'all', id: 'u', skip: true };
+      const c: Rep = { day: 20, audience: 'all', id: 'c' };
+      expect([after([u, c], at11('all'))?.d30, after([{ ...u, skip: false, review: true }, c], at11('all'))?.d30]).toEqual([500, 500]);
+    });
+
     it('an undated report with a review row or an owing SKIP row is named to stay in the inbox', () => {
       const held = sweep([{ day: null, audience: 'all', id: 'u', review: true }, { day: null, audience: 'all', id: 's', other: true, skip: true }, { day: null, audience: 'all', id: 'c' }]);
       expect(held.undatedHolds).toEqual(['Other Delinquency [All tenants, fs.xls].xls', 'Sample Delinquency [All tenants, fu.xls].xls']);
