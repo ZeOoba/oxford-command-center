@@ -342,7 +342,7 @@ export function writeObligations(db: WarehouseDb, leaseId: string): ObligationRe
     /** A document changes this term in a form nobody could enter, or a person rejected what a later one says. */
     const unclear = (field: string) =>
       facts[field] !== undefined && (facts[field].value === null || touchedBy(field) > setBy(field));
-    const UNCLEAR = 'was rejected or could not be entered. If the older term still stands, add it to that document';
+    const UNCLEAR = 'was rejected, ended or could not be entered. If the older term still stands, correct or add it on that document';
 
     const schedules = rows
       .filter((r) => r.field === 'rent_schedule')

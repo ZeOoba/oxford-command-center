@@ -94,6 +94,65 @@ describe('re-running extraction', () => {
   });
 });
 
+describe('a term whose partner an amendment changes', () => {
+  const DELETED = 'Section 9 (Renewal Option) is deleted in its entirety.';
+  const notice = { count: 270, unit: 'days' };
+  const amendment = { ...base, documentId: 'doc-2', pages: ['FIRST AMENDMENT', DELETED] };
+  const deletes = { values: { renewal_options: 'deleted; none remains' }, quotes: { renewal_options: DELETED } };
+  const ofAmendment = () =>
+    db
+      .prepare("SELECT field, value_json AS v, status, page, quote FROM lease_facts WHERE document_id = 'doc-2' AND status <> 'superseded' ORDER BY field")
+      .all();
+  const idOf = (field: string) =>
+    db.prepare("SELECT fact_id FROM lease_facts WHERE document_id = 'doc-2' AND field = ? AND status <> 'superseded'").pluck().get(field) as string;
+
+  beforeEach(() => {
+    db.prepare("UPDATE documents SET executed = 'yes', chain_seq = 0").run();
+    db.prepare(
+      `INSERT INTO documents (document_id, sha256, path, doc_type, lease_canonical_id, landed_at, executed, chain_seq)
+       VALUES ('doc-2','h2','C:/a.pdf','amendment','lease-1','2026-09-17T00:00:00Z','yes',1)`,
+    ).run();
+  });
+
+  it('sends the notice period to a person when the option changes, with the words that changed it', () => {
+    persistFacts(db, { ...base, values: { renewal_notice: notice }, quotes: {} });
+    expect(persistFacts(db, { ...amendment, ...deletes }).disputed).toContain('renewal_notice');
+    expect(ofAmendment()).toContainEqual({ field: 'renewal_notice', v: 'null', status: 'disputed', page: 2, quote: DELETED });
+  });
+
+  it('sends the escalation to a person when the rent steps change', () => {
+    persistFacts(db, { ...base, values: { escalations: '3% a year' }, quotes: {} });
+    const rent_schedule = [{ from: '2030-03-01', to: '2031-02-28', annualRent: 42000 }];
+    expect(persistFacts(db, { ...amendment, values: { rent_schedule }, quotes: {} }).disputed).toContain('escalations');
+  });
+
+  it.each([
+    ['no earlier document has a notice period', {}, deletes],
+    ['the amendment does not touch the option', { renewal_notice: notice }, { values: { security_deposit: 1 }, quotes: {} }],
+  ])('adds nothing when %s', (_name, values, change) => {
+    persistFacts(db, { ...base, values, quotes: {} });
+    persistFacts(db, { ...amendment, ...change });
+    expect(ofAmendment()).toHaveLength(1);
+  });
+
+  it('keeps the notice period the amendment states itself', () => {
+    persistFacts(db, { ...base, values: { renewal_notice: notice }, quotes: {} });
+    persistFacts(db, { ...amendment, ...deletes, values: { ...deletes.values, renewal_notice: { count: 6, unit: 'months' } } });
+    expect(ofAmendment()).toContainEqual(expect.objectContaining({ field: 'renewal_notice', v: '{"count":6,"unit":"months"}' }));
+  });
+
+  it('does not ask again once a person has answered or rejected it', () => {
+    persistFacts(db, { ...base, values: { renewal_notice: notice }, quotes: {} });
+    persistFacts(db, { ...amendment, ...deletes });
+    correctFact(db, idOf('renewal_notice'), null, 'gabriel');
+    persistFacts(db, { ...amendment, ...deletes });
+    expect(ofAmendment()).toContainEqual(expect.objectContaining({ field: 'renewal_notice', v: 'null', status: 'verified' }));
+    rejectFact(db, idOf('renewal_notice'), 'gabriel');
+    persistFacts(db, { ...amendment, ...deletes });
+    expect(ofAmendment()).toHaveLength(1);
+  });
+});
+
 describe('decisions by a person', () => {
   it('marks a fact verified and records who did it', () => {
     persistFacts(db, { ...base, ...expires });

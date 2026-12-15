@@ -33,6 +33,15 @@ export interface PersistResult {
   disputed: string[];
 }
 
+/** A change to the first term usually ends or resets the second, and neither pass reports a term the document never
+ *  names. "Section 9 (Renewal Option) is deleted" also ends the notice period in Section 9.
+ *  One way only: a blank rent table holds back every date, and a changed escalation already holds back the bumps.
+ *  A change a person enters with addFact asks nothing here; writeObligations still holds its dates back. */
+const PARTNER_TERMS: ReadonlyArray<readonly [changed: string, partner: string]> = [
+  ['renewal_options', 'renewal_notice'],
+  ['rent_schedule', 'escalations'],
+];
+
 const CONFIDENCE_VERIFIABLE = 0.9;
 const CONFIDENCE_UNSUPPORTED = 0.3;
 
@@ -58,6 +67,12 @@ export function persistFacts(db: WarehouseDb, input: PersistInput): PersistResul
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   const supersede = db.prepare("UPDATE lease_facts SET status = 'superseded', superseded_by = ? WHERE fact_id = ?");
+  const setEarlier = db.prepare(
+    `SELECT 1 FROM lease_facts f JOIN documents older ON older.document_id = f.document_id
+       JOIN documents this ON this.document_id = ?
+      WHERE f.lease_canonical_id = ? AND f.field = ? AND f.status <> 'superseded'
+        AND older.executed = 'yes' AND older.chain_seq < this.chain_seq`,
+  );
 
   db.transaction(() => {
     const prior = db
@@ -72,6 +87,13 @@ export function persistFacts(db: WarehouseDb, input: PersistInput): PersistResul
       ...(input.invalid ?? []),
       ...live.map((r) => r.field),
     ]);
+    // An older document's term would stay in force unseen, so a person is asked, shown the words that changed its partner.
+    const evidence = { ...input.quotes };
+    for (const [changed, partner] of PARTNER_TERMS) {
+      if (!fieldIds.has(changed) || !setEarlier.get(input.documentId, input.leaseCanonicalId, partner)) continue;
+      fieldIds.add(partner);
+      if (!(partner in input.values)) evidence[partner] ??= input.quotes[changed] ?? '';
+    }
 
     for (const field of fieldIds) {
       const earlier = live.filter((r) => r.field === field);
@@ -80,7 +102,7 @@ export function persistFacts(db: WarehouseDb, input: PersistInput): PersistResul
       if (rejected.some((r) => r.field === field && r.value_json === valueJson)) continue;
 
       const kind = LEASE_FIELDS.find((f) => f.id === field)?.kind;
-      const quote = input.quotes[field] ?? '';
+      const quote = evidence[field] ?? '';
       const onPages = findQuotePages(quote, input.pages);
       const unsafePage = onPages.find((p) => input.needsHuman.includes(p));
       const machineChecked = onPages.length > 0 && unsafePage === undefined;
@@ -133,8 +155,8 @@ function liveFact(db: WarehouseDb, factId: string): FactRecord {
   return row;
 }
 
-/** From a person, null means: this document changes the term, but not in a form that can be entered, such as a notice
- *  due on a fixed date. It still controls the field, so the older term cannot come back, and its dates are held back. */
+/** From a person, null means: this document ends the term, or changes it in a form that cannot be entered, such as a
+ *  notice due on a fixed date. It still controls the field, so the older term cannot come back, and its dates are held back. */
 function checkedValue(field: string, value: unknown): string {
   if (value === null && LEASE_FIELDS.some((f) => f.id === field)) return 'null';
   const check = validateFieldValue(field, value);

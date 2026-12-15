@@ -7,9 +7,10 @@
  *   npm run leases -- queue       --lease <id>           facts waiting for a human
  *   npm run leases -- verify      --fact <id> --actor <name>
  *   npm run leases -- correct     --fact <id> --actor <name> --value '<json>'
+ *                                  --value null: the document ends this term, or changes it in a form that cannot be entered
  *   npm run leases -- reject      --fact <id> --actor <name>
  *   npm run leases -- add         --document <id> --field <field> --value '<json>' --page <n> --actor <name>
- *                                  --value null: the document changes this term, but not in a form that can be entered
+ *                                  --value null: as for correct
  *   npm run leases -- documents   --lease <id>           which documents are extracted and signed off
  *   npm run leases -- signoff     --lease <id> --document <id> --actor <name> [--confirm yes]
  *   npm run leases -- obligations --lease <id>           dates, once every document is signed off
@@ -109,7 +110,7 @@ try {
       signOffDocument(db, lease, document, actor);
       console.log('signed off');
     } else {
-      console.log('If the document does set or change one of these, use "add" (--value null if it cannot be entered). If not, repeat with --confirm yes.');
+      console.log('If the document does set or change one of these, use "add" (--value null if it ends the term or cannot be entered). If not, repeat with --confirm yes.');
     }
   } else if (command === 'obligations') {
     const { written, blocked, notRead } = writeObligations(db, need('lease'));
