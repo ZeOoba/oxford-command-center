@@ -42,7 +42,7 @@ The original plan (2026-09-17) was checked by running its own code and tests, an
 | Rent bumps dated from the free-text escalation clause | False rent bumps on the calendar for "none" and for bumps that do not fall on the anniversary | Rent bumps come only from verified, dated rent steps |
 | Accuracy scored by exact match on free text | Two correct wordings of "3% a year" score as wrong | Free text is graded by a person; a wrong value the pipeline flagged is scored apart from one it did not |
 
-Every code block below is the code on this branch: typechecked, linted and tested together (290 tests in the nine lease test files), with a stand-in for the API. No real lease has been sent to a model yet.
+Every code block below is the code on this branch: typechecked, linted and tested together (297 tests in the nine lease test files), with a stand-in for the API. No real lease has been sent to a model yet.
 
 ### Second pass: the adversarial review
 
@@ -1971,6 +1971,65 @@ describe('re-running extraction', () => {
   });
 });
 
+describe('a term whose partner an amendment changes', () => {
+  const DELETED = 'Section 9 (Renewal Option) is deleted in its entirety.';
+  const notice = { count: 270, unit: 'days' };
+  const amendment = { ...base, documentId: 'doc-2', pages: ['FIRST AMENDMENT', DELETED] };
+  const deletes = { values: { renewal_options: 'deleted; none remains' }, quotes: { renewal_options: DELETED } };
+  const ofAmendment = () =>
+    db
+      .prepare("SELECT field, value_json AS v, status, page, quote FROM lease_facts WHERE document_id = 'doc-2' AND status <> 'superseded' ORDER BY field")
+      .all();
+  const idOf = (field: string) =>
+    db.prepare("SELECT fact_id FROM lease_facts WHERE document_id = 'doc-2' AND field = ? AND status <> 'superseded'").pluck().get(field) as string;
+
+  beforeEach(() => {
+    db.prepare("UPDATE documents SET executed = 'yes', chain_seq = 0").run();
+    db.prepare(
+      `INSERT INTO documents (document_id, sha256, path, doc_type, lease_canonical_id, landed_at, executed, chain_seq)
+       VALUES ('doc-2','h2','C:/a.pdf','amendment','lease-1','2026-09-17T00:00:00Z','yes',1)`,
+    ).run();
+  });
+
+  it('sends the notice period to a person when the option changes, with the words that changed it', () => {
+    persistFacts(db, { ...base, values: { renewal_notice: notice }, quotes: {} });
+    expect(persistFacts(db, { ...amendment, ...deletes }).disputed).toContain('renewal_notice');
+    expect(ofAmendment()).toContainEqual({ field: 'renewal_notice', v: 'null', status: 'disputed', page: 2, quote: DELETED });
+  });
+
+  it('sends the escalation to a person when the rent steps change', () => {
+    persistFacts(db, { ...base, values: { escalations: '3% a year' }, quotes: {} });
+    const rent_schedule = [{ from: '2030-03-01', to: '2031-02-28', annualRent: 42000 }];
+    expect(persistFacts(db, { ...amendment, values: { rent_schedule }, quotes: {} }).disputed).toContain('escalations');
+  });
+
+  it.each([
+    ['no earlier document has a notice period', {}, deletes],
+    ['the amendment does not touch the option', { renewal_notice: notice }, { values: { security_deposit: 1 }, quotes: {} }],
+  ])('adds nothing when %s', (_name, values, change) => {
+    persistFacts(db, { ...base, values, quotes: {} });
+    persistFacts(db, { ...amendment, ...change });
+    expect(ofAmendment()).toHaveLength(1);
+  });
+
+  it('keeps the notice period the amendment states itself', () => {
+    persistFacts(db, { ...base, values: { renewal_notice: notice }, quotes: {} });
+    persistFacts(db, { ...amendment, ...deletes, values: { ...deletes.values, renewal_notice: { count: 6, unit: 'months' } } });
+    expect(ofAmendment()).toContainEqual(expect.objectContaining({ field: 'renewal_notice', v: '{"count":6,"unit":"months"}' }));
+  });
+
+  it('does not ask again once a person has answered or rejected it', () => {
+    persistFacts(db, { ...base, values: { renewal_notice: notice }, quotes: {} });
+    persistFacts(db, { ...amendment, ...deletes });
+    correctFact(db, idOf('renewal_notice'), null, 'gabriel');
+    persistFacts(db, { ...amendment, ...deletes });
+    expect(ofAmendment()).toContainEqual(expect.objectContaining({ field: 'renewal_notice', v: 'null', status: 'verified' }));
+    rejectFact(db, idOf('renewal_notice'), 'gabriel');
+    persistFacts(db, { ...amendment, ...deletes });
+    expect(ofAmendment()).toHaveLength(1);
+  });
+});
+
 describe('decisions by a person', () => {
   it('marks a fact verified and records who did it', () => {
     persistFacts(db, { ...base, ...expires });
@@ -2078,6 +2137,15 @@ export interface PersistResult {
   disputed: string[];
 }
 
+/** A change to the first term usually ends or resets the second, and neither pass reports a term the document never
+ *  names. "Section 9 (Renewal Option) is deleted" also ends the notice period in Section 9.
+ *  One way only: a blank rent table holds back every date, and a changed escalation already holds back the bumps.
+ *  A change a person enters with addFact asks nothing here; writeObligations still holds its dates back. */
+const PARTNER_TERMS: ReadonlyArray<readonly [changed: string, partner: string]> = [
+  ['renewal_options', 'renewal_notice'],
+  ['rent_schedule', 'escalations'],
+];
+
 const CONFIDENCE_VERIFIABLE = 0.9;
 const CONFIDENCE_UNSUPPORTED = 0.3;
 
@@ -2103,6 +2171,12 @@ export function persistFacts(db: WarehouseDb, input: PersistInput): PersistResul
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   const supersede = db.prepare("UPDATE lease_facts SET status = 'superseded', superseded_by = ? WHERE fact_id = ?");
+  const setEarlier = db.prepare(
+    `SELECT 1 FROM lease_facts f JOIN documents older ON older.document_id = f.document_id
+       JOIN documents this ON this.document_id = ?
+      WHERE f.lease_canonical_id = ? AND f.field = ? AND f.status <> 'superseded'
+        AND older.executed = 'yes' AND older.chain_seq < this.chain_seq`,
+  );
 
   db.transaction(() => {
     const prior = db
@@ -2117,6 +2191,13 @@ export function persistFacts(db: WarehouseDb, input: PersistInput): PersistResul
       ...(input.invalid ?? []),
       ...live.map((r) => r.field),
     ]);
+    // An older document's term would stay in force unseen, so a person is asked, shown the words that changed its partner.
+    const evidence = { ...input.quotes };
+    for (const [changed, partner] of PARTNER_TERMS) {
+      if (!fieldIds.has(changed) || !setEarlier.get(input.documentId, input.leaseCanonicalId, partner)) continue;
+      fieldIds.add(partner);
+      if (!(partner in input.values)) evidence[partner] ??= input.quotes[changed] ?? '';
+    }
 
     for (const field of fieldIds) {
       const earlier = live.filter((r) => r.field === field);
@@ -2125,7 +2206,7 @@ export function persistFacts(db: WarehouseDb, input: PersistInput): PersistResul
       if (rejected.some((r) => r.field === field && r.value_json === valueJson)) continue;
 
       const kind = LEASE_FIELDS.find((f) => f.id === field)?.kind;
-      const quote = input.quotes[field] ?? '';
+      const quote = evidence[field] ?? '';
       const onPages = findQuotePages(quote, input.pages);
       const unsafePage = onPages.find((p) => input.needsHuman.includes(p));
       const machineChecked = onPages.length > 0 && unsafePage === undefined;
@@ -2178,8 +2259,8 @@ function liveFact(db: WarehouseDb, factId: string): FactRecord {
   return row;
 }
 
-/** From a person, null means: this document changes the term, but not in a form that can be entered, such as a notice
- *  due on a fixed date. It still controls the field, so the older term cannot come back, and its dates are held back. */
+/** From a person, null means: this document ends the term, or changes it in a form that cannot be entered, such as a
+ *  notice due on a fixed date. It still controls the field, so the older term cannot come back, and its dates are held back. */
 function checkedValue(field: string, value: unknown): string {
   if (value === null && LEASE_FIELDS.some((f) => f.id === field)) return 'null';
   const check = validateFieldValue(field, value);
@@ -2309,7 +2390,7 @@ export function addFact(
 - [ ] **Step 4: Run to verify it passes**
 
 Run: `npx vitest run tests/unit/lease-facts-persist.test.ts`
-Expected: PASS, 18 tests.
+Expected: PASS, 24 tests.
 
 - [ ] **Step 5: Commit**
 
@@ -3181,6 +3262,34 @@ describe('grading', () => {
     expect(grade(gold(), rows).rent_schedule).toMatchObject({ verdict: 'invented', flagged: false });
   });
 
+  it('flags the notice period and escalation an amendment leaves behind, and dates come back only if a person restates them', async () => {
+    await scanManifest(db, manifest(LEASE));
+    await extractLease(db, 'lease-1', api({ values: { ...FOUND.values, escalations: '3% a year' } }));
+    for (const f of liveFacts(db, 'lease-1')) verifyFact(db, f.factId, 'gabriel');
+    await scanManifest(db, manifest(LEASE, AMENDMENT));
+    const values = {
+      renewal_options: 'deleted; none remains',
+      expiration_date: '2031-01-31',
+      rent_schedule: [{ from: '2029-02-01', to: '2031-01-31', annualRent: 13000 }],
+    };
+    const reports = await extractLease(db, 'lease-1', api({ values, quotes: {} }));
+    expect(reports.at(-1)!.disputed).toEqual(expect.arrayContaining(['renewal_notice', 'escalations']));
+    const ids = documentStates(db, 'lease-1').map((d) => d.documentId);
+    const graded = gradeFacts(gold({ escalations: 'fixed steps' }), liveFacts(db, 'lease-1'), ids);
+    expect(graded.renewal_notice).toMatchObject({ flagged: true });
+    expect(graded.escalations).toMatchObject({ flagged: true });
+
+    const asked = () => liveFacts(db, 'lease-1').find((f) => f.chainSeq === 1 && f.field === 'renewal_notice')!.factId;
+    correctFact(db, liveFacts(db, 'lease-1').find((f) => f.chainSeq === 1 && f.field === 'escalations')!.factId, 'fixed steps', 'gabriel');
+    correctFact(db, asked(), null, 'gabriel');
+    approveAll();
+    expect(writeObligations(db, 'lease-1')).toMatchObject({ written: 0 });
+    correctFact(db, asked(), { count: 180, unit: 'days' }, 'gabriel');
+    approveAll();
+    expect(writeObligations(db, 'lease-1')).toMatchObject({ written: 1 });
+    expect(dueDates()).toEqual(['2030-08-02']);
+  });
+
   it('refuses a gold set with a missing or misspelled field, or a bad value', () => {
     expect(() => grade({ expiration_date: null }, [])).toThrow(/exactly these fields/);
     expect(() => grade(gold({ expiration_dat: null }), [])).toThrow(/exactly these fields/);
@@ -3553,7 +3662,7 @@ export function writeObligations(db: WarehouseDb, leaseId: string): ObligationRe
     /** A document changes this term in a form nobody could enter, or a person rejected what a later one says. */
     const unclear = (field: string) =>
       facts[field] !== undefined && (facts[field].value === null || touchedBy(field) > setBy(field));
-    const UNCLEAR = 'was rejected or could not be entered. If the older term still stands, add it to that document';
+    const UNCLEAR = 'was rejected, ended or could not be entered. If the older term still stands, correct or add it on that document';
 
     const schedules = rows
       .filter((r) => r.field === 'rent_schedule')
@@ -3755,9 +3864,10 @@ Create `scripts/lease-pilot.ts`:
  *   npm run leases -- queue       --lease <id>           facts waiting for a human
  *   npm run leases -- verify      --fact <id> --actor <name>
  *   npm run leases -- correct     --fact <id> --actor <name> --value '<json>'
+ *                                  --value null: the document ends this term, or changes it in a form that cannot be entered
  *   npm run leases -- reject      --fact <id> --actor <name>
  *   npm run leases -- add         --document <id> --field <field> --value '<json>' --page <n> --actor <name>
- *                                  --value null: the document changes this term, but not in a form that can be entered
+ *                                  --value null: as for correct
  *   npm run leases -- documents   --lease <id>           which documents are extracted and signed off
  *   npm run leases -- signoff     --lease <id> --document <id> --actor <name> [--confirm yes]
  *   npm run leases -- obligations --lease <id>           dates, once every document is signed off
@@ -3857,7 +3967,7 @@ try {
       signOffDocument(db, lease, document, actor);
       console.log('signed off');
     } else {
-      console.log('If the document does set or change one of these, use "add" (--value null if it cannot be entered). If not, repeat with --confirm yes.');
+      console.log('If the document does set or change one of these, use "add" (--value null if it ends the term or cannot be entered). If not, repeat with --confirm yes.');
     }
   } else if (command === 'obligations') {
     const { written, blocked, notRead } = writeObligations(db, need('lease'));
@@ -3883,7 +3993,7 @@ Two repo guards list every script that opens a warehouse for writing. Add `scrip
 - [ ] **Step 5: Run to verify it passes**
 
 Run: `npx vitest run tests/unit/lease-pilot.test.ts tests/unit/warehouse-open-sites.test.ts tests/unit/warehouse-writers-guard.test.ts`
-Expected: PASS; in the first file, 71 tests.
+Expected: PASS; in the first file, 73 tests.
 
 - [ ] **Step 6: Run the full gate and commit**
 
@@ -3988,7 +4098,7 @@ npm run leases -- signoff --lease example-lease-1 --document <document-id> --act
 npm run leases -- obligations --lease example-lease-1
 ```
 
-Use `correct` for a wrong value, `reject` for a fact that should not exist, and `add` for a term the pipeline missed. If a document changes a term in a form that cannot be entered, such as a notice due on a fixed date, use `correct` or `add` with `--value null`. If an amendment only repeats a term, check that the term is still the current one. If it is, verify it, because rejecting it holds that term's dates back. If another document changed the term in between, `correct` it to the current value: the last document controls, so verifying the old value would bring it back with no warning. `signoff` lists the fields with nothing recorded from that document. Check the document for each one, then repeat with `--confirm yes`. `obligations` writes nothing until every signed document is signed off, and prints a `HELD BACK` line for each date it could not support: work those out by hand. If a later document changes the option but the notice period still stands, `add` the period to that document. Three things the code cannot judge, so check them by hand for every lease:
+Use `correct` for a wrong value, `reject` for a fact that should not exist, and `add` for a term the pipeline missed. If a document changes a term in a form that cannot be entered, such as a notice due on a fixed date, use `correct` or `add` with `--value null`. If an amendment only repeats a term, check that the term is still the current one. If it is, verify it, because rejecting it holds that term's dates back. If another document changed the term in between, `correct` it to the current value: the last document controls, so verifying the old value would bring it back with no warning. `signoff` lists the fields with nothing recorded from that document. Check the document for each one, then repeat with `--confirm yes`. `obligations` writes nothing until every signed document is signed off, and prints a `HELD BACK` line for each date it could not support: work those out by hand. When a later document changes the option or the rent steps but does not mention the notice period or the escalation an older document set, the pipeline sends that term to you with no value, quoting the words that made the change. If the term ended, `correct` it with `--value null`. If it still stands, `correct` it to its current value. If you entered the change yourself with `add`, `add` the notice period or escalation to that document too. Three things the code cannot judge, so check them by hand for every lease:
 
 - each notice deadline against the lease, including that the renewal option still exists after any extension, and that it does not fall on a holiday (only weekends are adjusted)
 - each rent bump against the wording of the escalation clause, including bumps that are not listed. When an amendment touches the rent, the escalation or the term, the tool writes no bumps at all: work out every one by hand

@@ -553,6 +553,34 @@ describe('grading', () => {
     expect(grade(gold(), rows).rent_schedule).toMatchObject({ verdict: 'invented', flagged: false });
   });
 
+  it('flags the notice period and escalation an amendment leaves behind, and dates come back only if a person restates them', async () => {
+    await scanManifest(db, manifest(LEASE));
+    await extractLease(db, 'lease-1', api({ values: { ...FOUND.values, escalations: '3% a year' } }));
+    for (const f of liveFacts(db, 'lease-1')) verifyFact(db, f.factId, 'gabriel');
+    await scanManifest(db, manifest(LEASE, AMENDMENT));
+    const values = {
+      renewal_options: 'deleted; none remains',
+      expiration_date: '2031-01-31',
+      rent_schedule: [{ from: '2029-02-01', to: '2031-01-31', annualRent: 13000 }],
+    };
+    const reports = await extractLease(db, 'lease-1', api({ values, quotes: {} }));
+    expect(reports.at(-1)!.disputed).toEqual(expect.arrayContaining(['renewal_notice', 'escalations']));
+    const ids = documentStates(db, 'lease-1').map((d) => d.documentId);
+    const graded = gradeFacts(gold({ escalations: 'fixed steps' }), liveFacts(db, 'lease-1'), ids);
+    expect(graded.renewal_notice).toMatchObject({ flagged: true });
+    expect(graded.escalations).toMatchObject({ flagged: true });
+
+    const asked = () => liveFacts(db, 'lease-1').find((f) => f.chainSeq === 1 && f.field === 'renewal_notice')!.factId;
+    correctFact(db, liveFacts(db, 'lease-1').find((f) => f.chainSeq === 1 && f.field === 'escalations')!.factId, 'fixed steps', 'gabriel');
+    correctFact(db, asked(), null, 'gabriel');
+    approveAll();
+    expect(writeObligations(db, 'lease-1')).toMatchObject({ written: 0 });
+    correctFact(db, asked(), { count: 180, unit: 'days' }, 'gabriel');
+    approveAll();
+    expect(writeObligations(db, 'lease-1')).toMatchObject({ written: 1 });
+    expect(dueDates()).toEqual(['2030-08-02']);
+  });
+
   it('refuses a gold set with a missing or misspelled field, or a bad value', () => {
     expect(() => grade({ expiration_date: null }, [])).toThrow(/exactly these fields/);
     expect(() => grade(gold({ expiration_dat: null }), [])).toThrow(/exactly these fields/);
