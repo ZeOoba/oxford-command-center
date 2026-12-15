@@ -9,6 +9,7 @@
 
 import type ExcelJS from 'exceljs';
 import type { ArAgingRow } from './ar-aging';
+import { netCredits } from './net-credits';
 
 // `owed` (Current Owed) carries every CHARGE row's amount; `prepay` (Pre-payments Owed) carries
 // every CREDIT row's amount, with the OTHER column at 0 on that row (verified against the real
@@ -91,36 +92,10 @@ export function parseDelinquencyTransactional(ws: ExcelJS.Worksheet, asOf: Date)
     row[bucketOf(asDate(ws.getRow(r).getCell(COL.date).value), asOf)] += owed;
   }
 
-  // Net credits against the OLDEST outstanding buckets first (standard AR application order) AFTER
-  // summation, then drop tenants netting to nothing — a zero is not a delinquency. A credit is
-  // almost always dated near the as-of date (-> a young bucket) while the charge it offsets is old
-  // (-> an old bucket); clamping each bucket independently to >=0 discarded the credit entirely and
-  // left the old charge overstated by the full credit amount. Pooling first and applying oldest-first
-  // matches how a tenant's payment actually reduces their oldest outstanding balance.
-  const BUCKETS_OLDEST_FIRST = ['d90plus', 'd90', 'd60', 'd30'] as const;
+  // Net credits (net-credits.ts), then drop tenants netting to nothing: a zero is not a delinquency.
   const out: ArAgingRow[] = [];
   for (const row of byTenant.values()) {
-    let creditPool = 0;
-    for (const b of BUCKETS_OLDEST_FIRST) {
-      if (row[b] < 0) {
-        creditPool += -row[b];
-        row[b] = 0;
-      }
-    }
-    for (const b of BUCKETS_OLDEST_FIRST) {
-      if (creditPool <= 0) break;
-      const applied = Math.min(row[b], creditPool);
-      row[b] -= applied;
-      creditPool -= applied;
-    }
-    // Round to cents (2026-08-17 refute-pass fix): repeated float subtraction across the pool/apply
-    // loops above can leave a bucket at a sub-cent positive residue (e.g. 3.55e-15) instead of exact
-    // 0 for an ordinary cent-denominated fully-paid tenant, which the keep-filter below would then
-    // treat as a genuine delinquency -- a phantom $0.00 row for a tenant who owes nothing.
-    row.d30 = Math.round(row.d30 * 100) / 100;
-    row.d60 = Math.round(row.d60 * 100) / 100;
-    row.d90 = Math.round(row.d90 * 100) / 100;
-    row.d90plus = Math.round(row.d90plus * 100) / 100;
+    [row.d90plus, row.d90, row.d60, row.d30] = netCredits([row.d90plus, row.d90, row.d60, row.d30]) as [number, number, number, number];
     if (row.d30 + row.d60 + row.d90 + row.d90plus > 0) out.push(row);
   }
   return out;

@@ -532,8 +532,11 @@ describe('runAgent with the REAL agentEgressGuards (live roster file, synthetic)
     expect(route).not.toMatch(/dealClaimed|confidentialScan|Claimed|Scan'|Scan"|\.\.\.(?!agentEgressGuards\(\)|snapshot\b)/);
     // The deals the live roster judges must be the FULL served rows (owner/lender anchors intact).
     expect(route).toContain('const snapshot = brain.getSnapshot();');
-    expect(route).toContain('snapshot: { ...snapshot, governors: liveGovernors() },');
-    expect(route.match(/\bsnapshot\b/g)).toHaveLength(4); // const, !snapshot guard, spread source, the key
+    expect(route).toContain('snapshot: withLiveDebtInputs(snapshot),');
+    const indexSource = readFileSync(join(__dirname, '../../server/index.ts'), 'utf8').replace(/\r\n/g, '\n');
+    expect(indexSource).toMatch(/function withLiveDebtInputs\(snapshot: PortfolioSnapshot\): PortfolioSnapshot \{\s+return \{\s+\.\.\.snapshot,\s+governors: liveGovernors\(\),\s+debtBook: /);
+    expect(routeSource("app.get('/api/snapshot'")).toContain('snapshot: withLiveDebtInputs(snapshot), state');
+    expect(route.match(/\bsnapshot\b/g)).toHaveLength(4); // const, !snapshot guard, the key, its argument
   });
 
   // ── round 3 (wf_9509d62d-325) ──

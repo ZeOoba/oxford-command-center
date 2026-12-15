@@ -14,7 +14,7 @@ import { streamSSE } from 'hono/streaming';
 import { brain } from './brain';
 import { RenewalStageInput, NoiBudgetInput, AcquisitionInput, TenantArrearsInput } from '../src/contracts/index';
 import { DealCompsActionInput } from '../src/contracts/index';
-import type { GovernorSet } from '../src/contracts/index';
+import type { GovernorSet, PortfolioSnapshot } from '../src/contracts/index';
 import { loadGovernors, GOVERNOR_DEFAULTS } from './warehouse/governors';
 import { fetchDealComps } from './ai/comps';
 import { runAgent, sanitizeAgentInput } from './ai/agent';
@@ -37,6 +37,7 @@ import { onboardProperty, PropertyOnboardingInputSchema } from './warehouse/prop
 import type { PropertyOnboardingInput } from './warehouse/property-onboarding';
 import { MarketRentInput } from '../src/contracts/lease-forecast';
 import { writeDebtSnapshot } from './warehouse/debt-snapshot';
+import { debtBookForPayload } from './warehouse/debt-book';
 import { buildLoanPropertyMap } from './warehouse/property-crosswalk';
 import { captureOccupancy } from './warehouse/occupancy';
 import { captureMonthSnapshot, describeCaptureOutcome } from './warehouse/month-snapshot';
@@ -381,11 +382,23 @@ function liveGovernors(): GovernorSet {
   }
 }
 
+/** The snapshot with what the alert engine needs from the warehouse: the ratified governors and the loan book. */
+function withLiveDebtInputs(snapshot: PortfolioSnapshot): PortfolioSnapshot {
+  return {
+    ...snapshot,
+    governors: liveGovernors(),
+    debtBook: debtBookForPayload(() => {
+      if (!existsSync(warehouseDbPath())) throw new Error('warehouse absent');
+      return getWarehouse();
+    }),
+  };
+}
+
 /** The single typed payload: snapshot + live meta. */
 app.get('/api/snapshot', (c) => {
   const snapshot = brain.getSnapshot();
   if (!snapshot) return c.json({ error: 'no snapshot available', state: brain.getState() }, 503);
-  return c.json({ snapshot: { ...snapshot, governors: liveGovernors() }, state: brain.getState() });
+  return c.json({ snapshot: withLiveDebtInputs(snapshot), state: brain.getState() });
 });
 
 app.post('/api/refresh', async (c) => {
@@ -635,7 +648,7 @@ app.post('/api/ai', (c) =>
       // Governor attach (refute finding): the agent's get_alerts tool runs evaluateConditions —
       // without this it would use the compile-time fallback and diverge from the dashboard
       // after a DB-only re-ratification.
-      snapshot: { ...snapshot, governors: liveGovernors() },
+      snapshot: withLiveDebtInputs(snapshot),
       apiKey: process.env.ANTHROPIC_API_KEY,
       model: process.env.ANTHROPIC_MODEL,
       effort: process.env.ANTHROPIC_EFFORT as 'low' | 'medium' | 'high' | 'max' | undefined,

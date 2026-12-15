@@ -84,12 +84,22 @@ describe('parseDelinquencyBucketed', () => {
     expect(rows.some((r) => r.unit.toLowerCase() === 'total')).toBe(false);
   });
 
-  it('clamps credit balances to zero', () => {
+  it('a credit with no debt to offset leaves the tenant at 0', () => {
     const ws = sheet([...PREAMBLE, HEADER,
       ['grp-a - 100 Example Dr', 'grp-a - 100 Example Dr'], // merge echoes text into col2, per the real file
       ['9B', -250, null, 0, 'Current', null, null, 0, -250, 0],
     ]);
     expect(parseDelinquencyBucketed(ws)[0]?.d30).toBe(0);
+  });
+
+  it('nets a credit in one column against the debt in the other', () => {
+    const ws = sheet([...PREAMBLE, HEADER,
+      ['grp-a - 100 Example Dr', 'grp-a - 100 Example Dr'],
+      ['9B', 150, null, 0, 'Current', null, null, 0, -50, 200],
+      ['9C', 80, null, 0, 'Current', null, null, 0, 100, -20],
+      ['9D', -60, null, 0, 'Current', null, null, 0, -100, 40],
+    ]);
+    expect(parseDelinquencyBucketed(ws).map((r) => [r.d30, r.d30plus])).toEqual([[0, 150], [80, 0], [0, 0]]);
   });
 
   it('does not mistake a merged property-header row for a unit row with a fabricated amount', () => {

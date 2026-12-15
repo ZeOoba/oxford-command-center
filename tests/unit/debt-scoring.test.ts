@@ -14,6 +14,8 @@ import { openWarehouse } from '../../server/warehouse/db';
 import type { WarehouseDb } from '../../server/warehouse/db';
 import { scoreDebtPositions, noDebtScore } from '../../server/warehouse/debt-scoring';
 import { CAPITAL_CONFIG } from '../../server/warehouse/capital-config';
+import { RATIFIED_GOVERNORS } from '../../src/contracts/governor-constants';
+import { clearPortfolio } from '../support/ltv';
 import type { PeriodMetrics } from '../../src/contracts/warehouse';
 
 // --- helpers ---
@@ -127,6 +129,9 @@ function makePeriodMetrics(overrides: Partial<PeriodMetrics> & { propertyId: str
   };
 }
 
+/** The test property in a portfolio well under its 40% ceiling, so action signals are reachable. */
+const PORTFOLIO_CLEAR = clearPortfolio(['prop-a']);
+
 // Governors from compile-time constants (what freshDb() will return on an empty capital_config)
 const GOV = CAPITAL_CONFIG; // dscrFloor=1.25, ltvCeiling=0.40, refiTriggerBps=150
 
@@ -186,19 +191,19 @@ describe('TC2 — governor-block on DSCR: dscr < dscrFloor → signal=governor-b
   });
 });
 
-describe('TC3 — governor-block on LTV: ltv > ltvCeiling → signal=governor-block (takes priority over refi)', () => {
-  it('fires governor-block when LTV exceeds 0.40, even if refi would otherwise trigger', () => {
+describe('TC3 — governor-block on LTV: ltv > perPropertyLtvCeiling → signal=governor-block (takes priority over refi)', () => {
+  it('fires governor-block when LTV exceeds the 65% per-property ceiling, even if refi would otherwise trigger', () => {
     const db = freshDb();
-    // Rate 10% >> market proxy 6.5%; would normally trigger refi — but LTV=0.55 > 0.40 → governor-block
+    // Rate 10% >> market proxy 6.5%; would normally trigger refi — but LTV=0.75 > 0.65 → governor-block
     // NOI = 200_000, monthly_pmt = 1000 → dscr >> floor (DSCR governor clear)
-    insertLoan(db, { rate: 0.10, ltv: 0.55, monthly_pmt: 1_000 });
+    insertLoan(db, { rate: 0.10, ltv: 0.75, monthly_pmt: 1_000 });
     const metrics = [makePeriodMetrics({ propertyId: 'prop-a', noi: 200_000 })];
     // Market rate that would trigger refi: 6.5% proxy, refiTrigger=150bps → threshold=8%
     // rate=10% > 8% would trigger refi, but LTV governor takes priority
     const results = scoreDebtPositions(db, metrics, MARKET_5Y);
     const s = results.find((r) => r.propertyId === 'prop-a')!;
     expect(s.signal).toBe('governor-block');
-    expect(s.ltv).toBeGreaterThan(GOV.ltvCeiling);
+    expect(s.ltv).toBeGreaterThan(RATIFIED_GOVERNORS.perPropertyLtvCeiling);
     expect(s.signalReason).toContain('LTV');
   });
 });
@@ -209,10 +214,10 @@ describe('TC4 — refi signal: rate above market + spread + refiTriggerBps, gove
     // Market proxy = 4.5% + 2.0% = 6.5%; refiTrigger = 150bps = 1.5%; threshold = 8.0%
     // Loan rate = 9.0% > 8.0% → refi
     // NOI = 200_000, monthly_pmt = 3_000 → dscr = 200_000 / 36_000 ≈ 5.56 (clear)
-    // LTV = 0.30 < 0.40 (clear)
+    // LTV = 0.30 < 0.65 (clear)
     insertLoan(db, { rate: 0.09, ltv: 0.30, monthly_pmt: 3_000 });
     const metrics = [makePeriodMetrics({ propertyId: 'prop-a', noi: 200_000 })];
-    const results = scoreDebtPositions(db, metrics, 0.045);
+    const results = scoreDebtPositions(db, metrics, 0.045, undefined, PORTFOLIO_CLEAR);
     const s = results.find((r) => r.propertyId === 'prop-a')!;
     expect(s.signal).toBe('refi');
     expect(s.signalReason).toContain('market proxy');
@@ -223,17 +228,26 @@ describe('C-2 TC4b — refiCashSavingsPct: post-refi annual cash savings as % of
   it('computes a drivable value when rate, LTV, and balance are all known (refi signal)', () => {
     const db = freshDb();
     // Market proxy = 4.5% + 2.0% = 6.5%; loan rate = 9.0% > 8.0% threshold → refi
-    // currentAnnualInterest = 0.09 * 800_000 = 72_000
-    // refiAnnualInterest   = 0.065 * 800_000 = 52_000 → savings = 20_000
-    // value = balance / ltv = 800_000 / 0.30 = 2_666_666.67; equity = value - balance = 1_866_666.67
-    // refiCashSavingsPct = 20_000 / 1_866_666.67 ≈ 0.0107143
-    insertLoan(db, { rate: 0.09, ltv: 0.30, monthly_pmt: 3_000 });
+    // currentAnnualInterest = 0.09 * 1_000_000 = 90_000
+    // refiAnnualInterest   = 0.065 * 1_000_000 = 65_000 → savings = 25_000
+    // value = balance / ltv = 1_000_000 / 0.30 = 3_333_333.33; equity = value - balance = 2_333_333.33
+    // refiCashSavingsPct = 25_000 / 2_333_333.33 ≈ 0.0107143
+    insertLoan(db, { rate: 0.09, ltv: 0.30, current_balance: 1_000_000, monthly_pmt: 3_000 });
     const metrics = [makePeriodMetrics({ propertyId: 'prop-a', noi: 200_000 })];
-    const results = scoreDebtPositions(db, metrics, MARKET_5Y);
+    const results = scoreDebtPositions(db, metrics, MARKET_5Y, undefined, PORTFOLIO_CLEAR);
     const s = results.find((r) => r.propertyId === 'prop-a')!;
     expect(s.signal).toBe('refi');
     expect(s.refiCashSavingsPct).not.toBeNull();
     expect(s.refiCashSavingsPct!).toBeCloseTo(0.0107143, 5);
+  });
+
+  it('returns null when the property sheet shows a materially larger debt than the scored loan', () => {
+    const db = freshDb();
+    // The fixture's sheet row owes 1,000,000: 800,000 / 0.30 would divide one debt by the other's LTV.
+    insertLoan(db, { rate: 0.09, ltv: 0.30, current_balance: 800_000, monthly_pmt: 3_000 });
+    const s = scoreDebtPositions(db, [makePeriodMetrics({ propertyId: 'prop-a', noi: 200_000 })], MARKET_5Y, undefined, PORTFOLIO_CLEAR)[0]!;
+    expect(s.signal).toBe('refi');
+    expect(s.refiCashSavingsPct).toBeNull();
   });
 
   it('returns null when the loan rate is unknown, even though cash-out signal fires', () => {
@@ -244,7 +258,7 @@ describe('C-2 TC4b — refiCashSavingsPct: post-refi annual cash savings as % of
     const metrics = [makePeriodMetrics({ propertyId: 'prop-a', noi: 120_000 })];
     // Pinned to the fixture's snapshot_date: the stored 30 months is discounted by the time elapsed
     // since the snapshot, so on the wall clock it fell to the 24-month cash-out gate on 2026-12-01.
-    const results = scoreDebtPositions(db, metrics, MARKET_5Y, '2026-06-01');
+    const results = scoreDebtPositions(db, metrics, MARKET_5Y, '2026-06-01', PORTFOLIO_CLEAR);
     const s = results.find((r) => r.propertyId === 'prop-a')!;
     expect(s.signal).toBe('cash-out');
     expect(s.refiCashSavingsPct).toBeNull();
@@ -283,9 +297,8 @@ describe('TC6 — hold default: governors clear, rate not above threshold → si
     const db = freshDb();
     // rate=6.5%, market proxy=6.5%, threshold=8.0% → rate NOT > threshold → no refi
     // NOI=120_000, monthly_pmt=5_000 → annual DS=60_000, dscr=2.0 → dscrHeadroom=0.75 > 0.5
-    // LTV=0.38 → ltvHeadroom = 0.40 - 0.38 = 0.02, which is NOT > 0.10 → no cash-out
-    // (Note: 0.40 - 0.30 = 0.10000...3 due to floating point, which IS > 0.10; use 0.38 to be unambiguous)
-    insertLoan(db, { rate: 0.065, ltv: 0.38, monthly_pmt: 5_000, months_to_maturity: 42 });
+    // LTV=0.60 → ltvHeadroom = 0.65 - 0.60 = 0.05, which is NOT > 0.10 → no cash-out
+    insertLoan(db, { rate: 0.065, ltv: 0.60, monthly_pmt: 5_000, months_to_maturity: 42 });
     const metrics = [makePeriodMetrics({ propertyId: 'prop-a', noi: 120_000 })];
     const results = scoreDebtPositions(db, metrics, MARKET_5Y);
     const s = results.find((r) => r.propertyId === 'prop-a')!;
@@ -470,7 +483,7 @@ describe('cash-out signal', () => {
   it('fires cash-out when DSCR headroom > 0.5, LTV headroom > 0.10, and maturity > 24 months', () => {
     const db = freshDb();
     // DSCR = 200_000 / (2_000 * 12) = 200_000 / 24_000 ≈ 8.33 → headroom = 8.33 - 1.25 = 7.08 > 0.5 ✓
-    // LTV = 0.20 → ltvHeadroom = 0.40 - 0.20 = 0.20 > 0.10 ✓
+    // LTV = 0.20 → ltvHeadroom = 0.65 - 0.20 = 0.45 > 0.10 ✓
     // months_to_maturity = 36 > 24 ✓
     // Rate = 5.5%; market proxy = 6.5%; threshold = 8.0% → rate NOT > 8% → no refi
     insertLoan(db, {
@@ -480,7 +493,7 @@ describe('cash-out signal', () => {
       months_to_maturity: 36,
     });
     const metrics = [makePeriodMetrics({ propertyId: 'prop-a', noi: 200_000 })];
-    const results = scoreDebtPositions(db, metrics, MARKET_5Y, '2026-06-01'); // pinned to snapshot_date (else 36mo decays past the gate ~2027-06)
+    const results = scoreDebtPositions(db, metrics, MARKET_5Y, '2026-06-01', PORTFOLIO_CLEAR); // pinned to snapshot_date (else 36mo decays past the gate ~2027-06)
     const s = results.find((r) => r.propertyId === 'prop-a')!;
     expect(s.signal).toBe('cash-out');
   });
@@ -501,7 +514,7 @@ describe('cash-out signal', () => {
       maturity_date: '2029-01-12',
     });
     const metrics = [makePeriodMetrics({ propertyId: 'prop-a', noi: 200_000 })];
-    const results = scoreDebtPositions(db, metrics, MARKET_5Y, asOf);
+    const results = scoreDebtPositions(db, metrics, MARKET_5Y, asOf, PORTFOLIO_CLEAR);
     const s = results.find((r) => r.propertyId === 'prop-a')!;
     // If the stale cell (10) had been consulted, minMonthsToMaturity would fail the >24mo gate
     // and signal would be 'hold', not 'cash-out'.
@@ -765,9 +778,9 @@ describe('R2 regression — refiCashSavingsPct must be gated on governors being 
 
   it('still computes a drivable value for a single loan when governors ARE clear (no regression on TC4b)', () => {
     const db = freshDb();
-    insertLoan(db, { rate: 0.09, ltv: 0.30, monthly_pmt: 3_000 });
+    insertLoan(db, { rate: 0.09, ltv: 0.30, current_balance: 1_000_000, monthly_pmt: 3_000 });
     const metrics = [makePeriodMetrics({ propertyId: 'prop-a', noi: 200_000 })];
-    const results = scoreDebtPositions(db, metrics, MARKET_5Y);
+    const results = scoreDebtPositions(db, metrics, MARKET_5Y, undefined, PORTFOLIO_CLEAR);
     const s = results.find((r) => r.propertyId === 'prop-a')!;
     expect(s.signal).toBe('refi');
     expect(s.refiCashSavingsPct).not.toBeNull();
@@ -894,11 +907,11 @@ describe('scoreDebtPositions — ltv/rate collision defense (round 7 follow-up)'
 
   it('a sibling collision never suppresses a breach measured on a clean loan (poisoning is one-directional)', () => {
     const db = freshDb();
-    // Refute round 2: the dominant CLEAN loan genuinely breaches (ltv 0.50 > 0.40 ceiling); the
+    // Refute round 2: the dominant CLEAN loan genuinely breaches (ltv 0.75 > 0.65 ceiling); the
     // minority loan's collision must not demote that breach alarm to hold — isGovernorBlock
     // 'fires even on partial knowledge', and a breach surfaced from suspect-adjacent data is the
     // conservative direction. Only CLEARANCE is forbidden from a poisoned snapshot.
-    insertLoan(db, { id: 'loan-a', current_balance: 600_000, rate: 0.065, ltv: 0.50, monthly_pmt: 3_000 }); // clean, breaching
+    insertLoan(db, { id: 'loan-a', current_balance: 600_000, rate: 0.065, ltv: 0.75, monthly_pmt: 3_000 }); // clean, breaching
     insertLoan(db, { id: 'loan-b', current_balance: 100_000, rate: 0.06, ltv: 0.06, monthly_pmt: 500 });   // collided
     const metrics = [makePeriodMetrics({ propertyId: 'prop-a', noi: 200_000 })];
     const s = scoreDebtPositions(db, metrics, MARKET_5Y).find((r) => r.propertyId === 'prop-a')!;
@@ -906,17 +919,17 @@ describe('scoreDebtPositions — ltv/rate collision defense (round 7 follow-up)'
     expect(s.signalReason).toMatch(/above ceiling/);
     // Full parity with pre-change breach reporting: the clean breaching value is reported, and
     // its negative headroom keeps ltvComp at 0 (no +12.5 score inflation for a breach).
-    expect(s.ltv).toBe(0.50);
+    expect(s.ltv).toBe(0.75);
     expect(s.ltvHeadroom).toBeLessThan(0);
   });
 
   it('a poisoned pick exactly at the ceiling is nulled to hold (keep predicate = exact complement of governorsClear)', () => {
     const db = freshDb();
-    // Guards the complement invariant (refute round 3): at ltv == ltvCeiling (0.40) a poisoned
-    // pick must be NULLED — an unpoisoned 0.40 clears, but clearance can never come from a
+    // Guards the complement invariant (refute round 3): at ltv == the per-property ceiling (0.65) a poisoned
+    // pick must be NULLED — an unpoisoned 0.65 clears, but clearance can never come from a
     // poisoned snapshot, and if the keep predicate ever drifts from isGovernorBlock's LTV
     // clause (e.g. an epsilon "harmonization"), a kept-but-not-blocked gap opens here first.
-    insertLoan(db, { id: 'loan-a', current_balance: 600_000, rate: 0.065, ltv: 0.40, monthly_pmt: 3_000 }); // clean, exactly at ceiling
+    insertLoan(db, { id: 'loan-a', current_balance: 600_000, rate: 0.065, ltv: 0.65, monthly_pmt: 3_000 }); // clean, exactly at ceiling
     insertLoan(db, { id: 'loan-b', current_balance: 100_000, rate: 0.06, ltv: 0.06, monthly_pmt: 500 });   // collided
     const metrics = [makePeriodMetrics({ propertyId: 'prop-a', noi: 200_000 })];
     const s = scoreDebtPositions(db, metrics, MARKET_5Y).find((r) => r.propertyId === 'prop-a')!;
@@ -960,11 +973,11 @@ describe('scoreDebtPositions — ltv/rate collision defense (round 7 follow-up)'
 
   it('exact equality at breach magnitude is excluded too → hold, never a governor-block computed from suspect data', () => {
     // Mirrors round 7's documented narrow false-positive: exact equality is exact equality — the
-    // value is suspect in EITHER direction, so a colliding 0.45 (above the 0.40 ceiling if
+    // value is suspect in EITHER direction, so a colliding 0.75 (above the 0.65 ceiling if
     // trusted) produces the conservative unknown→hold, not a breach verdict built on a value
     // that is never trusted as data.
     const db = freshDb();
-    insertLoan(db, { rate: 0.45, ltv: 0.45, monthly_pmt: 2_000 });
+    insertLoan(db, { rate: 0.75, ltv: 0.75, monthly_pmt: 2_000 });
     const metrics = [makePeriodMetrics({ propertyId: 'prop-a', noi: 200_000 })];
     const s = scoreDebtPositions(db, metrics, MARKET_5Y).find((r) => r.propertyId === 'prop-a')!;
     expect(s.ltv).toBeNull();
@@ -998,12 +1011,12 @@ describe('2026-07-25 hardening — getLoansForProperty ORDER BY is total under d
 
   it('picks the later-snapshot_date row for D1 regardless of insertion order (earlier-then-later)', () => {
     const db = freshDb();
-    // Clean row (ltv clears the 0.40 ceiling) inserted FIRST, breaching row inserted SECOND.
+    // Clean row (ltv clears the 0.65 ceiling) inserted FIRST, breaching row inserted SECOND.
     insertDup(db, '2026-01-01', 0.30);
-    insertDup(db, '2026-02-01', 0.55);
+    insertDup(db, '2026-02-01', 0.75);
     const metrics = [makePeriodMetrics({ propertyId: 'prop-a', noi: 200_000 })];
     const s = scoreDebtPositions(db, metrics, MARKET_5Y).find((r) => r.propertyId === 'prop-a')!;
-    expect(s.ltv).toBe(0.55);
+    expect(s.ltv).toBe(0.75);
     expect(s.signal).toBe('governor-block');
   });
 
@@ -1012,11 +1025,11 @@ describe('2026-07-25 hardening — getLoansForProperty ORDER BY is total under d
     // Same two rows, opposite insertion order — the query result, and therefore the score,
     // must be identical to the case above. Pre-fix this flips ltv to 0.30 and signal to
     // something other than governor-block, because the sort has no total order to fall back on.
-    insertDup(db, '2026-02-01', 0.55);
+    insertDup(db, '2026-02-01', 0.75);
     insertDup(db, '2026-01-01', 0.30);
     const metrics = [makePeriodMetrics({ propertyId: 'prop-a', noi: 200_000 })];
     const s = scoreDebtPositions(db, metrics, MARKET_5Y).find((r) => r.propertyId === 'prop-a')!;
-    expect(s.ltv).toBe(0.55);
+    expect(s.ltv).toBe(0.75);
     expect(s.signal).toBe('governor-block');
   });
 });
@@ -1099,11 +1112,11 @@ describe('HIGH #6 — a $0 balance beside a positive LTV withholds the property 
   it('an unknown-balance loan whose own LTV breaches keeps the block (round 3)', () => {
     const db = freshDb();
     insertLoan(db, { id: 'loan-known', property_id: 'prop-a', current_balance: 1_000_000, ltv: 0.30, monthly_pmt: 2_000 });
-    insertLoan(db, { id: 'loan-blank-low', property_id: 'prop-a', current_balance: 0, ltv: 0.45, monthly_pmt: 0 });
-    insertLoan(db, { id: 'loan-blank-high', property_id: 'prop-a', current_balance: 0, ltv: 0.55, monthly_pmt: 0 });
-    insertLoan(db, { id: 'loan-blank-mid', property_id: 'prop-a', current_balance: 0, ltv: 0.50, monthly_pmt: 0 });
+    insertLoan(db, { id: 'loan-blank-low', property_id: 'prop-a', current_balance: 0, ltv: 0.70, monthly_pmt: 0 });
+    insertLoan(db, { id: 'loan-blank-high', property_id: 'prop-a', current_balance: 0, ltv: 0.80, monthly_pmt: 0 });
+    insertLoan(db, { id: 'loan-blank-mid', property_id: 'prop-a', current_balance: 0, ltv: 0.75, monthly_pmt: 0 });
     const s = scoreDebtPositions(db, [makePeriodMetrics({ propertyId: 'prop-a', noi: 400_000 })], MARKET_5Y, '2026-06-01')[0]!;
-    expect(s.ltv).toBeCloseTo(0.55, 10);
+    expect(s.ltv).toBeCloseTo(0.80, 10);
     expect(s.signal).toBe('governor-block');
     expect(s.signalReason).toMatch(/balance is unreadable or \$0/);
   });
@@ -1111,8 +1124,8 @@ describe('HIGH #6 — a $0 balance beside a positive LTV withholds the property 
   it('neither a rate-colliding nor an affiliate unknown-balance loan can mint a breach', () => {
     const db = freshDb();
     insertLoan(db, { id: 'loan-known', property_id: 'prop-a', current_balance: 1_000_000, ltv: 0.30 });
-    insertLoan(db, { id: 'loan-collide', property_id: 'prop-a', current_balance: 0, ltv: 0.55, rate: 0.55 });
-    insertLoan(db, { id: 'loan-aff', property_id: 'prop-a', current_balance: 0, ltv: 0.6, lender: 'Lender 05 / Oxford Capital' });
+    insertLoan(db, { id: 'loan-collide', property_id: 'prop-a', current_balance: 0, ltv: 0.75, rate: 0.75 });
+    insertLoan(db, { id: 'loan-aff', property_id: 'prop-a', current_balance: 0, ltv: 0.8, lender: 'Lender 05 / Oxford Capital' });
     const s = scoreDebtPositions(db, [makePeriodMetrics({ propertyId: 'prop-a', noi: 400_000 })], MARKET_5Y, '2026-06-01')[0]!;
     expect(s.ltv).toBeNull();
     expect(s.signal).toBe('hold');
@@ -1136,11 +1149,11 @@ describe('HIGH #6 — a $0 balance beside a positive LTV withholds the property 
 
   it('keeps an LTV that already breaches the ceiling (one-directional, like the rate-collision rule)', () => {
     const db = freshDb();
-    insertLoan(db, { id: 'loan-known', property_id: 'prop-a', current_balance: 1_000_000, ltv: 0.45 });
+    insertLoan(db, { id: 'loan-known', property_id: 'prop-a', current_balance: 1_000_000, ltv: 0.75 });
     insertLoan(db, { id: 'loan-blank', property_id: 'prop-a', current_balance: 0, ltv: 0.3 });
     const metrics = [makePeriodMetrics({ propertyId: 'prop-a', noi: 400_000 })];
     const s = scoreDebtPositions(db, metrics, MARKET_5Y).find((r) => r.propertyId === 'prop-a')!;
-    expect(s.ltv).toBeCloseTo(0.45, 10);
+    expect(s.ltv).toBeCloseTo(0.75, 10);
     expect(s.signal).toBe('governor-block');
   });
 
@@ -1177,7 +1190,7 @@ describe('HIGH #6 — a $0 balance beside a positive LTV withholds the property 
   it('an affiliate note at $0 beside a positive LTV does not withhold the third-party LTV', () => {
     const db = freshDb();
     insertLoan(db, { id: 'loan-known', property_id: 'prop-a', current_balance: 1_000_000, ltv: 0.30 });
-    insertLoan(db, { id: 'loan-aff', property_id: 'prop-a', current_balance: 0, ltv: 0.5, lender: 'Lender 05 / Oxford Capital' });
+    insertLoan(db, { id: 'loan-aff', property_id: 'prop-a', current_balance: 0, ltv: 0.75, lender: 'Lender 05 / Oxford Capital' });
     const metrics = [makePeriodMetrics({ propertyId: 'prop-a', noi: 400_000 })];
     const s = scoreDebtPositions(db, metrics, MARKET_5Y).find((r) => r.propertyId === 'prop-a')!;
     expect(s.ltv).toBeCloseTo(0.30, 10);
@@ -1214,8 +1227,8 @@ describe('HIGH #6 residual — an implausibly small balance withholds the proper
     expect(held.ltv).toBeNull();
     expect(held.signal).toBe('hold');
     expect(held.signalReason).toMatch(/implausibl/);
-    const blocked = scoreWithTinyLoanAt(0.55);
-    expect(blocked.ltv).toBeCloseTo(0.55, 10);
+    const blocked = scoreWithTinyLoanAt(0.75);
+    expect(blocked.ltv).toBeCloseTo(0.75, 10);
     expect(blocked.signal).toBe('governor-block');
     expect(blocked.signalReason).toMatch(/implausibly small/);
   });
@@ -1231,18 +1244,18 @@ describe('HIGH #6 residual — an implausibly small balance withholds the proper
 
   it('keeps an LTV that already breaches the ceiling (one-directional)', () => {
     const db = freshDb();
-    insertLoan(db, { id: 'loan-known', property_id: 'prop-a', current_balance: 1_000_000, ltv: 0.45 });
+    insertLoan(db, { id: 'loan-known', property_id: 'prop-a', current_balance: 1_000_000, ltv: 0.75 });
     insertLoan(db, { id: 'loan-tiny', property_id: 'prop-a', current_balance: 6, ltv: 0.30, monthly_pmt: 30_000 });
     const metrics = [makePeriodMetrics({ propertyId: 'prop-a', noi: 400_000 })];
     const s = scoreDebtPositions(db, metrics, MARKET_5Y).find((r) => r.propertyId === 'prop-a')!;
-    expect(s.ltv).toBeCloseTo(0.45, 10);
+    expect(s.ltv).toBeCloseTo(0.75, 10);
     expect(s.signal).toBe('governor-block');
   });
 
   it('an affiliate note with a tiny balance does not withhold the third-party LTV', () => {
     const db = freshDb();
     insertLoan(db, { id: 'loan-known', property_id: 'prop-a', current_balance: 1_000_000, ltv: 0.30 });
-    insertLoan(db, { id: 'loan-aff', property_id: 'prop-a', current_balance: 6, ltv: 0.5, lender: 'Lender 05 / Oxford Capital' });
+    insertLoan(db, { id: 'loan-aff', property_id: 'prop-a', current_balance: 6, ltv: 0.75, lender: 'Lender 05 / Oxford Capital' });
     const metrics = [makePeriodMetrics({ propertyId: 'prop-a', noi: 400_000 })];
     const s = scoreDebtPositions(db, metrics, MARKET_5Y).find((r) => r.propertyId === 'prop-a')!;
     expect(s.ltv).toBeCloseTo(0.30, 10);
@@ -1305,7 +1318,7 @@ describe('an LTV typed as 0, or several blank LTVs together, cannot clear a prop
   });
 
   it('a sole tiny-balance loan above the ceiling blocks and names the balance cell', () => {
-    const s = score([{ ...clearing, current_balance: 6, ltv: 0.55 }]);
+    const s = score([{ ...clearing, current_balance: 6, ltv: 0.75 }]);
     expect(s.signal).toBe('governor-block');
     expect(s.signalReason).toMatch(/implausibly small; fix that cell/);
   });
@@ -1324,8 +1337,8 @@ describe('an LTV typed as 0, or several blank LTVs together, cannot clear a prop
   });
 
   it('a 0 LTV on a larger loan does not hide a breach on the loan with a real LTV', () => {
-    const s = score([{ ...clearing, ltv: 0.45 }, { ...clearing, id: 'loan-big', current_balance: 6_000_000, ltv: 0, monthly_pmt: 38_000 }]);
-    expect(s.ltv).toBeCloseTo(0.45, 10);
+    const s = score([{ ...clearing, ltv: 0.75 }, { ...clearing, id: 'loan-big', current_balance: 6_000_000, ltv: 0, monthly_pmt: 38_000 }]);
+    expect(s.ltv).toBeCloseTo(0.75, 10);
     expect(s.signal).toBe('governor-block');
   });
 

@@ -371,6 +371,7 @@ describe('check-refute-required — financial-source classification', () => {
   });
   it('flags the ratified governor and liquidity-floor constants (2026-11-08)', () => {
     expect(isFinancialSourcePath('src/contracts/governor-constants.ts')).toBe(true);
+    expect(isFinancialSourcePath('src/contracts/ltv.ts')).toBe(true);
     expect(isFinancialSourcePath('src/contracts/liquidity-policy.ts')).toBe(true);
   });
   // PR 585 (refute wf_4e534dab-dcd, medium): the DSCR-governor input bounds moved out of acquisition.ts into their own

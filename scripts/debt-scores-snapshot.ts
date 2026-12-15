@@ -9,6 +9,7 @@
 // route — that route is documented as a pure read (H6 read boundary) and should stay side-effect-free.
 //
 // Usage: npx tsx scripts/debt-scores-snapshot.ts [--db <path>] [--snapshot-date YYYY-MM-DD]
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { openWarehouseNoMigrate } from '../server/warehouse/db';
 import type { WarehouseDb } from '../server/warehouse/db';
@@ -17,7 +18,8 @@ import { persistDebtScores } from '../server/warehouse/debt-scores-persistence';
 import { propertyPeriodMetrics } from '../server/warehouse/metrics';
 import { loadGovernors } from '../server/warehouse/governors';
 import { fetchFredMacro } from '../server/macro/fred';
-import { referenceDate } from '../server/config';
+import { isSnapshotStale, referenceDate, SNAPSHOT_PATH } from '../server/config';
+import { PortfolioSnapshot } from '../src/contracts/index';
 import { refuseIfSynthetic } from '../server/real-data-status';
 
 export interface CliArgs {
@@ -46,6 +48,17 @@ export function parseArgs(argv: string[]): CliArgs {
 
 function defaultDbPath(): string {
   return process.env.WAREHOUSE_DB ?? join(process.cwd(), 'data', 'warehouse', 'finance.sqlite');
+}
+
+/** The persisted snapshot, for the LTV verdicts. Missing or unreadable is null and a stale one is marked a
+ *  fallback; either leaves the aggregate unknown, so actions are withheld. */
+export function readSnapshot(path: string = SNAPSHOT_PATH): PortfolioSnapshot | null {
+  try {
+    const snapshot = PortfolioSnapshot.parse(JSON.parse(readFileSync(path, 'utf8')));
+    return isSnapshotStale(Date.now(), snapshot.meta.generatedAt) ? { ...snapshot, meta: { ...snapshot.meta, fallback: true } } : snapshot;
+  } catch {
+    return null;
+  }
 }
 
 export async function main(argv: string[]): Promise<number> {
@@ -100,7 +113,13 @@ export async function main(argv: string[]): Promise<number> {
     // this guard exists to prevent, just reached via the path this guard forgot to check. Fixed by
     // consuming the SAME bookTrust scoreDebtPositionsWithTrust already computed, rather than a
     // second, narrower, marker-only read.
-    const { scores, bookTrust } = scoreDebtPositionsWithTrust(db, metrics, marketRateFiveYearTreasury);
+    const { scores, bookTrust } = scoreDebtPositionsWithTrust(
+      db,
+      metrics,
+      marketRateFiveYearTreasury,
+      undefined,
+      readSnapshot(),
+    );
     if (bookTrust === 'degraded') {
       console.error(
         `debt-scores-snapshot: REFUSED -- the debt book is 'degraded' (the last snapshot write ` +

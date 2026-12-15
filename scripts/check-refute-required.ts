@@ -96,7 +96,8 @@ import { dirname, join, posix, resolve, win32 } from 'node:path';
 // halves of the score contract now need the same attestation.
 // REMOVED 2026-11-09: server/warehouse/debt-api.ts (refute run wf_c135181a-31a, medium; architect
 // sign-off: "Gabriel (architect) approved 2026-11-09"). It compares LTV against
-// RATIFIED_GOVERNORS.ltvCeiling ('governor-block'), owns the write-boundary Zod bounds
+// RATIFIED_GOVERNORS.ltvCeiling ('governor-block'; since 2026-12-14 the per-property ceiling, through
+// src/analytics/ltv-governor.ts), owns the write-boundary Zod bounds
 // (BoundedLoanForSnapshotWrite: ltv 0..1.5, non-negative balance) and the rate/LTV collision
 // suppression -- governor logic, not plumbing.
 export const DELIVERY_ONLY_PATHS: ReadonlySet<string> = new Set([
@@ -136,6 +137,8 @@ const FINANCIAL_CONTRACT_PATHS: ReadonlySet<string> = new Set([
   // whether a balance counts toward the LTV governors, so loosening either can mint a false clearance.
   'src/contracts/loan-plausibility.ts',
   'src/contracts/debt.ts',
+  // ltv.ts (2026-12-14): the standings and loan-source states that decide whether an LTV can clear.
+  'src/contracts/ltv.ts',
   // deal.ts (2026-08-12): carries estPrice / capRate / irr / equityMultiple, the `confidential`
   // flag the bake redaction acts on, and notionDealId — the join key that decides which live
   // economics attach to which record. Added with the server/sources/ prefix below.

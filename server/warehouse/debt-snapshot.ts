@@ -1,6 +1,7 @@
 import type { Database } from 'better-sqlite3';
 import type { Loan } from '../../src/contracts/index';
 import { UNREADABLE_BALANCE_ISSUE } from '../../src/analytics/debt-basis';
+import { classifyLoanStatus } from '../../src/analytics/loan-status';
 
 export interface DebtSnapshotResult {
   written: number;
@@ -301,31 +302,7 @@ function markerValue(
 // All matching is done on text with dash variants (-, em/en dash) and repeated whitespace
 // normalized to a single space FIRST, so "Closed-End" / "Closed—End" / "Closed  End" all resolve
 // identically regardless of which separator glyph the workbook cell happens to use.
-function normalizeLoanStatusText(status: string): string {
-  return status.trim().toLowerCase().replace(/[-–—]/g, ' ').replace(/\s+/g, ' ');
-}
-
-const KNOWN_ACTIVE_PREFIXES = [
-  'active', 'amortizing', 'interest only', 'io', 'balloon', 'closed end', 'construction', 'bridge', 'demand',
-];
-
-const KNOWN_TERMINAL_TOKENS = [
-  'paid off', 'paidoff', 'paid in full', 'pif',
-  'satisfied', 'released', 'refinanced', 'repaid',
-  'defeased', 'extinguished', 'cancelled', 'canceled',
-  'assumed', 'retired', 'inactive', 'discharged',
-];
-const KNOWN_TERMINAL_PATTERN = new RegExp(
-  `\\b(${KNOWN_TERMINAL_TOKENS.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})\\b`,
-);
-
-/** See the three-bucket design note above. */
-function classifyLoanStatus(status: string): 'active' | 'terminal' | 'unrecognized' {
-  const normalized = normalizeLoanStatusText(status);
-  if (KNOWN_ACTIVE_PREFIXES.some((p) => normalized.startsWith(p))) return 'active';
-  if (KNOWN_TERMINAL_PATTERN.test(normalized)) return 'terminal';
-  return 'unrecognized';
-}
+// The classifier itself lives in src/analytics/loan-status.ts, shared with the LTV verdicts.
 
 /**
  * Writes a snapshot of ORA borrower-side debt positions to the warehouse.
@@ -390,7 +367,7 @@ export function writeDebtSnapshot(
     const classification = classifyLoanStatus(l.status);
     if (classification === 'unrecognized') {
       errors.push(
-        `loan ${l.id}: unrecognized status '${l.status}' — kept active but unverified; add to KNOWN_ACTIVE_PREFIXES or KNOWN_TERMINAL_TOKENS in debt-snapshot.ts once confirmed`,
+        `loan ${l.id}: unrecognized status '${l.status}' — kept active but unverified; add to KNOWN_ACTIVE_PREFIXES or KNOWN_TERMINAL_TOKENS in src/analytics/loan-status.ts once confirmed`,
       );
     }
     return classification !== 'terminal';

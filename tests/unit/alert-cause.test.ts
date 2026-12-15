@@ -133,7 +133,7 @@ describe('describeAlertCause — LTV ceiling label', () => {
     const { ALERT_THRESHOLDS } = await import('../../src/analytics/conditions');
     const { fmtPct } = await import('../../src/analytics/format');
     const title = describeAlertCause('ltv-ceiling', [{ id: 'a' }, { id: 'b' }] as never).title;
-    expect(title).toBe(`2 properties above the ${fmtPct(ALERT_THRESHOLDS.refiLtvCeilingPerProperty, 0)} LTV ceiling`);
-    expect(title).toBe('2 properties above the 65% LTV ceiling');
+    expect(title).toBe(`2 properties or loans above the ${fmtPct(ALERT_THRESHOLDS.refiLtvCeilingPerProperty, 0)} LTV ceiling`);
+    expect(title).toBe('2 properties or loans above the 65% LTV ceiling');
   });
 });

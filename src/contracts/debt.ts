@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { LtvStanding } from './ltv';
 
 export const DebtSignal = z.enum(['refi', 'cash-out', 'hold', 'governor-block', 'no-debt']);
 export type DebtSignal = z.infer<typeof DebtSignal>;
@@ -69,7 +70,9 @@ export const DebtScore = z.object({
   dscr: z.number().nullable(),
   dscrHeadroom: z.number().nullable(),
   ltv: z.number().nullable(),
+  /** vs the 65% per-property ceiling; null whenever ltvStanding is 'unknown'. */
   ltvHeadroom: z.number().nullable(),
+  ltvStanding: LtvStanding,
   debtYield: z.number().nullable(),
   signal: DebtSignal,
   signalReason: z.string().nullable(),
@@ -194,7 +197,7 @@ export const RefiWindowEntry = z.object({
   dscr: z.number().nullable(),
   dscrFloorBreach: z.boolean().nullable(),
   ltv: z.number().nullable(),
-  /** vs the ratified LTV governor (capital_config ltv_ceiling). */
+  /** Informational: above the 40% AGGREGATE ceiling. The per-property block is refiCeilingBreach (ruling 2026-11-13). */
   govLtvCeilingBreach: z.boolean().nullable(),
   /** vs the per-property refi ceiling (ALERT_THRESHOLDS.refiLtvCeilingPerProperty). */
   refiLtvHeadroom: z.number().nullable(),
@@ -232,9 +235,21 @@ export const PortfolioAggregateLtv = z.object({
 });
 export type PortfolioAggregateLtv = z.infer<typeof PortfolioAggregateLtv>;
 
+/** The RULED 40% aggregate (Gabriel, 2026-12-13): third-party debt over total portfolio value, the reading
+ *  that gates refi and cash-out. 'unknown' carries its gap and never clears. */
+export const PortfolioAggregateStanding = z.object({
+  ltv: z.number().nullable(),
+  standing: LtvStanding,
+  gap: z.string().nullable(),
+});
+export type PortfolioAggregateStanding = z.infer<typeof PortfolioAggregateStanding>;
+
 export const RefiWindowsResponse = z.object({
   asOf: z.string(),
   windows: z.array(RefiWindowEntry),
+  /** The governor verdict on the 40% aggregate. */
+  portfolioAggregate: PortfolioAggregateStanding,
+  /** Loan-book coverage check on the older levered-only basis. Not the 40% verdict: see portfolioAggregate. */
   aggregate: PortfolioAggregateLtv,
   /** The governor values the flags were computed against — echoed for auditability. */
   governors: z.object({
