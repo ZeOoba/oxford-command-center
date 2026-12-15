@@ -85,7 +85,8 @@ jobs:
         with:
           python-version: '3.13'
       - if: runner.environment == 'github-hosted'
-        run: python -m pip install --disable-pip-version-check --only-binary=:all: python-calamine==0.8.2
+        run: |
+          python -m pip install --disable-pip-version-check --only-binary=:all: python-calamine==0.8.2
       - run: npm ci --include=dev --prefer-offline --no-audit --no-fund
       - run: npm run gate:ci
 
