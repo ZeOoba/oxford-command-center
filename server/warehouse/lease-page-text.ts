@@ -4,10 +4,10 @@
 // there is no way to falsify a model's claim about where a clause lives, and an unfalsifiable
 // citation is decoration.
 import { readFile } from 'node:fs/promises';
-import { createRequire } from 'node:module';
-import { dirname, extname } from 'node:path';
+import { extname } from 'node:path';
 import { inflateSync } from 'node:zlib';
 import { PDFParse } from 'pdf-parse';
+import { fromPdfParse, pdfAssets } from '../lib/pdf-text';
 
 const PAGE_IMAGE_WIDTH = 1568;
 
@@ -54,15 +54,6 @@ async function readPdfPages(filePath: string): Promise<string[]> {
   } finally {
     await parser.destroy();
   }
-}
-
-const fromPdfParse = createRequire(createRequire(import.meta.url).resolve('pdf-parse'));
-
-/** pdf.js loads its JPEG 2000 decoder, standard fonts and character maps from disk, and draws the page without them
- *  unless told where they are: a scan then comes out white. Resolved from pdf-parse, to match the version it runs. */
-function pdfAssets() {
-  const root = dirname(fromPdfParse.resolve('pdfjs-dist/package.json')).replaceAll('\\', '/');
-  return { wasmUrl: `${root}/wasm/`, standardFontDataUrl: `${root}/standard_fonts/`, cMapUrl: `${root}/cmaps/`, cMapPacked: true };
 }
 
 /** The file lists its own index twice. Nothing on a page is affected. */
