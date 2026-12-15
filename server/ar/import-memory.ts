@@ -12,7 +12,8 @@
 //           newer report of that row's own series omits the tenant.
 //   holds:    a report whose rows include one in review (it might be any tenant of its series) or an owing SKIP
 //           row naming leases. It can never prove anyone paid; it only stops a clear of that date, as it would
-//           in one sweep, until a newer whole report of its series arrives.
+//           in one sweep, until a newer whole all-tenants report of its series is imported. An undated
+//           report's hold cannot be dated: its file stays in the inbox and is read again each sweep.
 //
 // Nothing else is carried between sweeps (Gabriel, 2026-12-14: hold, don't combine). Both only ever keep a
 // balance; neither writes one. An entry lapses once the lease's record is newer than it.
@@ -26,7 +27,8 @@ import { asOfMs } from './resolve-latest';
 
 const Doubt = z.object({ leaseId: z.string(), asOfDate: z.string().datetime(), sourceFile: z.string() });
 const Hold = z.object({ sourceFile: z.string(), asOfDate: z.string().datetime(), hadUnresolvedRow: z.boolean(), skippedLeaseIds: z.array(z.string()) });
-const MemorySchema = z.object({ doubts: z.array(Doubt), listings: z.array(Doubt), holds: z.array(Hold) });
+// Older files of this branch lack a list: a missing list only loses holds, so it loads as empty.
+const MemorySchema = z.object({ doubts: z.array(Doubt), listings: z.array(Doubt).default([]), holds: z.array(Hold).default([]) });
 
 export type Doubt = z.infer<typeof Doubt>;
 export type ReportHold = z.infer<typeof Hold>;

@@ -48,6 +48,9 @@ export interface SweepOutcome {
   written: string[];
   cleared: string[];
   held: string[];
+  /** Undated reports with a review row or an owing SKIP row. Their hold cannot be dated, so it is not
+   *  remembered; the file stays in the inbox and is read again each sweep instead (wf_22abe9a0-fd5). */
+  undatedHolds: string[];
   /** Leases kept because a SKIP row names them, with those rows. */
   skipHeld: Map<string, SkippedRow[]>;
   /** Leases cleared although another series' older report has an owing SKIP row naming them. */
@@ -238,6 +241,10 @@ export function applyReports(
     memory: pruneMemory({ doubts, listings, holds: liveHolds([...priorHolds, ...views.flatMap((v) => holdOf(v.info))], views) }, state),
     written: [...written],
     cleared: [...cleared.keys()],
+    undatedHolds: views
+      .filter((v) => v.info.asOfDate === null && (v.info.hadUnresolvedRow || (v.info.skippedLeaseIds?.size ?? 0) > 0))
+      .map((v) => v.info.sourceFile)
+      .sort(),
     held: [...held].filter((id) => !skipHeld.has(id)),
     skipHeld: new Map([...skipHeld].map((id) => [id, views.flatMap((v) => v.skips.get(id) ?? [])])),
     clearedDespiteSkip,
@@ -264,11 +271,13 @@ function holdOf(info: SweepReportInfo): ReportHold[] {
   return [{ sourceFile: info.sourceFile, asOfDate: info.asOfDate.toISOString(), hadUnresolvedRow: info.hadUnresolvedRow, skippedLeaseIds: skipped }];
 }
 
-/** Holds no newer whole report of their series has answered yet. Deduplicated and sorted. */
+/** Holds no newer whole report of their series has answered yet: one that could have proved a lease paid, so an
+ *  all-tenants report, or one of a format without an audience. A current-tenants report proves nothing about a
+ *  lease an all-tenants report stamped (wf_22abe9a0-fd5). Deduplicated and sorted. */
 function liveHolds(holds: readonly ReportHold[], views: ReadonlyArray<{ info: SweepReportInfo; ms: number }>): ReportHold[] {
   const newest = new Map<string, number>();
   for (const v of views) {
-    if (v.ms === -Infinity || v.info.partial === true) continue;
+    if (v.ms === -Infinity || v.info.partial === true || v.info.audience === 'current') continue;
     const key = reportSeriesKey(v.info.sourceFile);
     newest.set(key, Math.max(newest.get(key) ?? -Infinity, v.ms));
   }

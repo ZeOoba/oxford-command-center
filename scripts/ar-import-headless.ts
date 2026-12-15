@@ -1055,6 +1055,15 @@ async function main(): Promise<void> {
         if (p) conflictPdfPaths.add(p);
       }
     }
+    // An undated report's review row or owing SKIP row cannot be remembered by date, so its file stays in the
+    // inbox and holds again next sweep, as it held this one (wf_22abe9a0-fd5).
+    for (const f of outcome.undatedHolds) {
+      const p = pdfBySourceFile.get(f);
+      if (p) conflictPdfPaths.add(p);
+    }
+    if (outcome.undatedHolds.length > 0) {
+      console.log(`  ⚠ ${outcome.undatedHolds.length} undated file(s) LEFT IN THE INBOX — a row in review or an owing SKIP row stops clears of its series, and with no as-of date that hold can only be kept by reading the file again. Export it with an as-of date, or resolve the row, then remove it: ${outcome.undatedHolds.join(', ')}`);
+    }
     if (outcome.keptCombined.length > 0) {
       console.log(`  ⚠ ${outcome.keptCombined.length} lease(s) NOT updated — the record includes a past-account balance that this sweep's reports leave out or do not settle. An "All tenants" export of the whole series, with its past tenants ruled on and no SKIP on an account of theirs, updates them: ${outcome.keptCombined.join(', ')}`);
     }
@@ -1152,7 +1161,7 @@ async function main(): Promise<void> {
   }
 
   console.log(
-    `\n${overlayWriteFailed ? '✗' : '✓'} Done — ${writtenCount} lease(s) written · ${allReviews.length} queued for review · ${totalSkipped} skipped · ${archivedCount}/${files.length} archived${conflictPdfPaths.size > 0 ? ` · ${conflictPdfPaths.size} left in inbox (ambiguous tie)` : ''}`,
+    `\n${overlayWriteFailed ? '✗' : '✓'} Done — ${writtenCount} lease(s) written · ${allReviews.length} queued for review · ${totalSkipped} skipped · ${archivedCount}/${files.length} archived${conflictPdfPaths.size > 0 ? ` · ${conflictPdfPaths.size} left in inbox (ambiguous tie or undated hold)` : ''}`,
   );
   if (allReviews.length > 0) {
     console.log(`  ⚠ ${allReviews.length} row(s) need a human map — see ${REVIEW_QUEUE}.`);

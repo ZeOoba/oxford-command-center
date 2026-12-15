@@ -120,6 +120,19 @@ describe('applyReports', () => {
       expect(chain([[a], [c], [{ day: 25, audience: 'all', id: 'n' }]], start)?.d30).toBe(0);
     });
 
+    // Scoped review wf_22abe9a0-fd5: a hold lapses only on a newer report that could have proved the lease paid.
+    it('a newer current-tenants report does not lapse a review-row hold on a lease an all-tenants report stamped', () => {
+      const x: Rep = { day: 20, audience: 'current', id: 'x', review: true };
+      const z: Rep = { day: 25, audience: 'current', id: 'z' };
+      const w: Rep = { day: 20, audience: 'all', id: 'w' };
+      expect([after([x, z, w], at11('all'))?.d30, chain([[x, z], [w]], at11('all'))?.d30]).toEqual([500, 500]);
+    });
+
+    it('an undated report with a review row or an owing SKIP row is named to stay in the inbox', () => {
+      const held = sweep([{ day: null, audience: 'all', id: 'u', review: true }, { day: null, audience: 'all', id: 's', other: true, skip: true }, { day: null, audience: 'all', id: 'c' }]);
+      expect(held.undatedHolds).toEqual(['Other Delinquency [All tenants, fs.xls].xls', 'Sample Delinquency [All tenants, fu.xls].xls']);
+    });
+
     it('an owing SKIP row of another series holds the lease against a same-date clear in a later sweep', () => {
       const q: Rep = { day: 14, audience: 'current', id: 'q', other: true, skip: true };
       const p: Rep = { day: 14, audience: 'all', id: 'p' };
