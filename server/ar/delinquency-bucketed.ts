@@ -23,6 +23,7 @@
 // collections alert.
 
 import type ExcelJS from 'exceljs';
+import { netCredits } from './net-credits';
 
 export interface BucketedUnitRow {
   /** Unit/suite label exactly as printed (e.g. '4A', '11-12A', 'C 1-2'). */
@@ -91,12 +92,8 @@ export function parseDelinquencyBucketed(ws: ExcelJS.Worksheet): BucketedUnitRow
       continue;
     }
 
-    out.push({
-      unit: label,
-      property,
-      d30: Math.max(0, num(ws.getRow(r).getCell(COL.d30).value)),
-      d30plus: Math.max(0, num(ws.getRow(r).getCell(COL.d30plus).value)),
-    });
+    const [d30plus, d30] = netCredits([num(ws.getRow(r).getCell(COL.d30plus).value), num(ws.getRow(r).getCell(COL.d30).value)]) as [number, number];
+    out.push({ unit: label, property, d30, d30plus });
   }
   return out;
 }

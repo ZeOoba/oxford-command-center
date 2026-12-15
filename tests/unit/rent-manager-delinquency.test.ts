@@ -93,10 +93,46 @@ describe('parseRentManagerRows — bucket computation', () => {
     expect(r.subtotalMismatches).toEqual([]);
   });
 
-  it('clamps a negative (credit) charge amount to 0', () => {
+  it('a credit with no charge to offset leaves the tenant at 0', () => {
     const cells = [tenantCharge('Credit Co', { other: -50 }, 'Adjustment', new Date(Date.UTC(2026, 6, 1))), subtotal(0, -50)];
     const r = parseRentManagerRows(cells, ASOF);
     expect(r.rows[0]!.d30).toBe(0);
+  });
+
+  const day = (age: number): Date => new Date(ASOF.getTime() - age * 86_400_000);
+
+  it('a non-finite charge counts as 0 and does not wipe the other charges in its bucket', () => {
+    const cells = [
+      tenantCharge('Invented Co', { rent: 500 }, 'Rent Charge', day(100)),
+      tenantCharge(null, { rent: Number.NaN }, 'Rent Charge', day(100)),
+      subtotal(0, 500),
+    ];
+    const res = parseRentManagerRows(cells, ASOF);
+    expect(res.rows).toHaveLength(1);
+    expect(res.rows[0]!.d90plus).toBe(500);
+  });
+
+  it('nets a credit against the charges of its tenant, so the buckets add up to the printed subtotal', () => {
+    const r = parseRentManagerRows([tenantCharge('T', { rent: 500 }, 'Rent Charge', day(10)), tenantCharge(null, { other: -100 }, 'Payment', day(5)), subtotal(500, -100)], ASOF);
+    expect(r.rows).toEqual([{ tenant: 'T', property: null, d30: 400, d60: 0, d90: 0, d90plus: 0 }]);
+    expect(r.subtotalMismatches).toEqual([]);
+  });
+
+  it('a credit offsets charges of its own age, then the oldest debt first', () => {
+    const r = parseRentManagerRows(
+      [tenantCharge('T', { rent: 300 }, 'Rent Charge', day(100)), tenantCharge(null, { rent: 200 }, 'Rent Charge', day(45)), tenantCharge(null, { rent: 50 }, 'Rent Charge', day(5)), tenantCharge(null, { other: -350 }, 'Payment', day(2)), subtotal(550, -350)],
+      ASOF,
+    );
+    expect(r.rows).toEqual([{ tenant: 'T', property: null, d30: 0, d60: 200, d90: 0, d90plus: 0 }]);
+  });
+
+  it('a credit larger than the debt leaves exactly 0, and never reduces the next tenant', () => {
+    const r = parseRentManagerRows(
+      [tenantCharge('T', { rent: 5.1 }, 'Rent Charge', day(40)), tenantCharge(null, { rent: 11.17 }, 'Rent Charge', day(5)), tenantCharge(null, { other: -20 }, 'Payment', day(2)), subtotal(16.27, -20), tenantCharge('U', { rent: 80 }, 'Rent Charge', day(5)), subtotal(80, 0)],
+      ASOF,
+    );
+    expect(r.rows.map((x) => [x.d30, x.d60, x.d90, x.d90plus])).toEqual([[0, 0, 0, 0], [80, 0, 0, 0]]);
+    expect(r.subtotalMismatches).toEqual([]);
   });
 
   it('handles an explicit K=0 subtotal (all delinquency in Other) — matches the real Sepich file', () => {

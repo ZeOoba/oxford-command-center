@@ -55,7 +55,8 @@ function money(token: string): number {
   const n = Number(token.replace(/,/g, ''));
   return Number.isFinite(n) ? n : 0;
 }
-/** A past-due bucket is never negative: a credit/prepayment nets to 0 (matches overlay salvage). */
+/** A past-due bucket is never negative: a credit/prepayment nets to 0 (matches overlay salvage). The Excel
+ *  parsers net credits against older debt instead (net-credits.ts); these PDF parsers still clamp. */
 const bucket = (n: number): number => (Number.isFinite(n) && n > 0 ? n : 0);
 
 /**
