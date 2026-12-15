@@ -13,7 +13,7 @@ import type { WarehouseDb } from './db';
 //   category; $/SF null when rentableSf missing/0; oxfordNoi = noi × ownershipPct.
 export type { PeriodMetrics };
 
-interface Row { propertyId: string; propertyName: string | null; period: string;
+interface Row { propertyId: string; propertyName: string | null; period: string; rawAccount: string;
   classification: string; normalizedCategory: string; amount: number;
   rentableSf: number | null; ownershipPct: number; grainHint: string | null; basis: string | null;
   importId: number; periodEnd: string | null; }
@@ -77,10 +77,29 @@ export function isOperatingRealEstate(m: PeriodMetrics): boolean {
   return typeof m.rentableSf === 'number' && Number.isFinite(m.rentableSf) && m.rentableSf > 0;
 }
 
+/**
+ * Escrow funding is excluded from NOI (ruling 2026-06-12: a balance-sheet transfer, never opex). Where
+ * the lender pays the tax and insurance bills from that escrow, no bill reaches the books and NOI is
+ * overstated. Per kind, the gap is the escrow funded less whatever expense of that kind IS booked: a
+ * small unrelated policy (a crime bond) must not hide an escrowed property premium. Reported as a label
+ * only; it never changes NOI.
+ */
+function escrowNotInNoi(rows: Row[], opexByCategory: Record<string, number>): number {
+  let gap = 0;
+  for (const kind of ['Taxes', 'Insurance']) {
+    let funded = 0;
+    for (const r of rows) {
+      if (r.classification === 'excluded' && r.normalizedCategory === kind && /\bescrow\b/i.test(r.rawAccount)) funded += r.amount;
+    }
+    gap += Math.max(0, funded - Math.max(0, opexByCategory[kind] ?? 0));
+  }
+  return Math.round(gap * 100) / 100;
+}
+
 export function propertyPeriodMetrics(db: WarehouseDb): PeriodMetrics[] {
   const rows = db.prepare(`
     SELECT l.property_id AS propertyId, p.name AS propertyName, l.period,
-           l.classification, l.normalized_category AS normalizedCategory, l.amount,
+           l.raw_account AS rawAccount, l.classification, l.normalized_category AS normalizedCategory, l.amount,
            p.rentable_sf AS rentableSf, COALESCE(p.ownership_pct, 1) AS ownershipPct,
            b.period_grain AS grainHint,
            b.basis AS basis,
@@ -127,6 +146,7 @@ export function propertyPeriodMetrics(db: WarehouseDb): PeriodMetrics[] {
     }
     const noi = revenue - opex;
     const sf = head.rentableSf;
+    const escrowGap = escrowNotInNoi(g, categories);
     out.push({
       propertyId: head.propertyId, propertyName: head.propertyName, period: head.period,
       grainHint: head.grainHint, basis: head.basis ?? 'unknown', rentableSf: sf, ownershipPct: head.ownershipPct,
@@ -139,6 +159,7 @@ export function propertyPeriodMetrics(db: WarehouseDb): PeriodMetrics[] {
       insurancePerSf: 'Insurance' in categories ? perSf(categories['Insurance']!, sf) : null,
       repairsPerSf: 'Repairs & Maintenance' in categories ? perSf(categories['Repairs & Maintenance']!, sf) : null,
       oxfordNoi: noi * head.ownershipPct,
+      ...(escrowGap > 0 ? { escrowNotInNoi: escrowGap } : {}),
     });
   }
   return out.sort((a, b) => a.propertyId.localeCompare(b.propertyId) || a.period.localeCompare(b.period));

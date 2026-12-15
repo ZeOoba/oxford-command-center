@@ -183,3 +183,49 @@ describe('PropertyIntelView — NOI basis label', () => {
     expect(tile!.querySelector('[data-basis="ledger"]')).not.toBeNull();
   });
 });
+
+// Gabriel 2026-12-15: warn where escrow left out of NOI overstates it; the figure itself is unchanged.
+describe('escrow warning on NOI tiles', () => {
+  beforeEach(() => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 500 })));
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const withGap = () => {
+    const qc = seededClient();
+    qc.setQueryData(ANALYTICS_KEYS.metrics, [
+      pm({ propertyId: 'red-branch', propertyName: '9050 Red Branch', ownershipPct: 0.5, escrowNotInNoi: 200_000 }),
+      pm({ propertyId: 'red-branch', propertyName: '9050 Red Branch', ownershipPct: 0.5, period: '2026', grainHint: 'ytd', escrowNotInNoi: 100_000 }),
+      pm({ propertyId: 'club-solar', propertyName: '1851 Solar' }),
+    ]);
+    return qc;
+  };
+  const chips = () => screen.queryAllByText(/too high: escrow not counted$/).map((e) => e.textContent);
+  const ownership = (qc: QueryClient, period: string | null) =>
+    render(<QueryClientProvider client={qc}><OwnershipView onOpenProperty={() => {}} period={period} periodLabel={period} /></QueryClientProvider>);
+
+  it('shows the 100% and Oxford-share gaps of the selected period on the portfolio tiles', () => {
+    ownership(withGap(), null);
+    expect(chips()).toEqual(['~$200K too high: escrow not counted', '~$100K too high: escrow not counted']);
+    cleanup();
+    ownership(withGap(), '2026');
+    expect(chips()).toEqual(['~$100K too high: escrow not counted', '~$50K too high: escrow not counted']);
+  });
+
+  it('shows nothing when no property has a gap', () => {
+    ownership(seededClient(), null);
+    expect(chips()).toEqual([]);
+  });
+
+  it('warns on the property NOI tile only for the affected property', () => {
+    const view = (id: string) => render(<QueryClientProvider client={withGap()}><PropertyIntelView propertyId={id} onSelectProperty={() => {}} period={null} periodLabel={null} /></QueryClientProvider>);
+    view('red-branch');
+    expect(chips()).toEqual(['~$200K too high: escrow not counted']);
+    cleanup();
+    view('club-solar');
+    expect(chips()).toEqual([]);
+  });
+});
