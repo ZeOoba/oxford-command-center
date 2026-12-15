@@ -198,7 +198,7 @@ either has a working default or disables one feature when unset.
 | Server and request boundary | `BRAIN_SERVER_PORT`, `BRAIN_ALLOWED_HOSTS`, `BRAIN_HOST_AUTH`, `ACCESS_REQUIRE`, `ACCESS_AUD`, `ACCESS_ISSUER`, `ACCESS_ALLOWLIST`, `ORA_SERVER` |
 | Notion | `NOTION_TOKEN`, `NOTION_VERSION`, `NOTION_DEALS_DB`, `NOTION_DEALS_DATA_SOURCE`, `NOTION_DEALS_ID_PROP`, `NOTION_DEALS_NAME_ALIASES`, `NOTION_TENANT_DB`, `NOTION_TENANT_DATA_SOURCE`, `NOTION_CONFIDENTIAL_NAME_PATTERNS` |
 | HubSpot / Microsoft 365 | `HUBSPOT_TOKEN`, `GRAPH_TENANT_ID`, `GRAPH_CLIENT_ID`, `GRAPH_CLIENT_SECRET`, `GRAPH_TOKEN`, `GRAPH_USER` |
-| AI | `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`, `ANTHROPIC_EFFORT`, `OM_EXTRACT_MODEL` |
+| AI | `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`, `ANTHROPIC_EFFORT`, `OM_EXTRACT_MODEL`, `LEASE_EXTRACT_MODEL`, `LEASE_QUOTE_MODEL` |
 | Macro | `FRED_API_KEY` |
 | Documents (RAG) | `DOCUMENTS_DIR`, `DOC_INDEX_PATH`, `DOCUMENTS_INCLUDE_DIRS`, `DOCUMENTS_PATH_INCLUDE`, `DOCUMENTS_EXCLUDE`, `DOCUMENTS_ALLOW_UNSCOPED`, `DOCUMENTS_MAX_DEPTH`, `DOCUMENTS_MAX_FILES`, `DOCUMENTS_MAX_FILE_MB`, `DOCUMENTS_MAX_CHUNKS_PER_DOC`, `DOCUMENTS_EMBED_BATCH`, `DOCUMENTS_EMBED_LIMIT`, `DOCUMENTS_DROP_NONLEASE`, `DOCUMENTS_NONLEASE_PATTERNS` |
 | Alerts and brief | `ALERT_INBOX_PATH`, `ALERT_STATE_PATH`, `ALERT_CONFIRM_CLEAR_RUNS`, `BRIEF_ENABLED`, `BRIEF_HEALTH_PATH`, `BRIEF_OUTBOX_DIR`, `BRIEF_SEND_SCRIPT`, `BRIEF_DASHBOARD_URL` |
@@ -266,6 +266,7 @@ All commands are `npm run <script>`; [`package.json`](package.json) is the sourc
 | `warehouse:drift` | Compare the live warehouse against a fresh re-ingest |
 | `warehouse:import-loss-runs` | Import insurance loss-run / policy data (replaces placeholder fixtures, see [`docs/placeholder-data.md`](docs/placeholder-data.md)) |
 | `warehouse:import-pca` | Import the property-condition (PCA) register |
+| `leases` | Lease pilot: read signed leases, verify each term by hand, then compute notice and rent dates (separate database in `data/lease-pilot/`) |
 | `lease-market:ingest` / `lease-market:compute` | Ingest lease-market feed data / compute positioning |
 | `calibration:propose` / `calibration:promote` | Propose and promote calibration parameter changes |
 | `xref:seed` | Report unlinked lease-market entities; `-- --write` mirrors config-blessed links |

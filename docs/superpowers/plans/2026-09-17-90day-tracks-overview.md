@@ -31,13 +31,14 @@ Track 1 (Record Spine)  ├─ T1 T2 ──────────────�
                                                         │ needs lm_property
 Track 2 (lease-market)  ── owned elsewhere ── merge ────┘
                                                         │
-Track 3 (Obligations)   ────────────────────────────────┴─► T1…T9 (needs 030 tables)
+Track 3 (Obligations)   ────────────────────────────────┴─► T1…T10 (needs 030 tables)
 ```
 
 - **Track 1 T1–T2 (backup) has no dependencies.** It is the single highest-value hour in the program and starts first.
 - **Track 1 T6 (crosswalk seeder) requires `feat/lease-market-intel` to be merged**, for two reasons: it reads `lm_property`, and it imports that branch's `splitAddress`. It feature-detects and skips cleanly when `lm_*` is absent, so it can be written before the merge — but its behaviour must not be pinned until the normalizer fix lands. Every other Track 1 task is independent.
 - **Expect the ambiguity path to fire on real data.** `address_norm` is not unique within a market by design: two cities can share a street address, and blank-city rows may not yet be bridged to their city-bearing twins. The seeder refuses any match that is not one-to-one in both directions and reports the rest.
 - **Track 3 requires Track 1 T3 (migration 030)** for `documents`, `lease_facts`, `obligations`, `audit_log`, `agent_runs`.
+- **Track 3 was approved 2026-12-13 as a five-lease pilot** and its plan amended the same day. The Track 3 plan file wins wherever this overview differs from it (file list, CLI names, scope).
 
 ## Track 2 — coordination only (no code in this plan)
 

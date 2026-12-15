@@ -1190,5 +1190,14 @@
     "review_needed": true,
     "detail": "Branch fix/deploy-mirror-manual-access-probe. Touches ARCHITECT-OWNED package.json (deploy:mirror + //deployMirrorNote); Gabriel approved the edit in chat 2026-11-23. New scripts/deploy-mirror-manual.ps1, scripts/lib/mirror-manual-deploy.ps1, smoke test + vitest. REFUTE: wf_8c04876e-bc9 (1 medium fixed), wf_ecebe6df-109 (scoped; lows fixed).",
     "last_updated": "2026-11-23T20:30:00Z"
+  },
+  "track3-pilot-plan": {
+    "agent_role": "Engineering (Claude Code) - Gabriel-directed 2026-12-13",
+    "phase": "Track 3: five-lease extraction pilot (OI-414), plan docs/superpowers/plans/2026-09-17-lease-obligation-intelligence-p1.md",
+    "status": "in_progress",
+    "blocked_by": null,
+    "review_needed": true,
+    "detail": "Branch docs/track3-pilot-plan, worktree track3-pilot-plan. Touches ARCHITECT-OWNED package.json (one added script, \"leases\") and Intelligence-owned server/ai/models.ts (two lease model defaults); both are named in the plan Gabriel approved. New files server/warehouse/lease-*.ts and scripts/lease-pilot.ts, two model settings documented in env.example and README.md, plus one allowlist entry each in warehouse-open-sites.test.ts and warehouse-writers-guard.test.ts (the CLI opens only a scratch file in data/lease-pilot/). No migration, no reader of the live warehouse.",
+    "last_updated": "2026-12-13T22:00:00Z"
   }
 }
