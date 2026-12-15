@@ -12,7 +12,7 @@ import { z } from 'zod';
 import { leaseExtractModel, leaseQuoteModel } from '../ai/models';
 import type { WarehouseDb } from './db';
 import { recordUsage, withAgentRun } from './agent-runs';
-import { appendAudit } from './audit';
+import { appendAudit, auditTrail } from './audit';
 import type { AiCallOptions } from './lease-ai-call';
 import { READ_TYPES, hasDraftMarker, mayHoldGuaranty, registerDocument, sha256File } from './lease-documents';
 import { extractQuotes } from './lease-extract-quotes';
@@ -21,7 +21,7 @@ import { FIELD_IDS, type RentStep } from './lease-fact-fields';
 import { clearOpenObligations, persistFacts } from './lease-facts-persist';
 import { buildObligations, coversThrough, mergeSchedules, type FactRef } from './lease-obligation-dates';
 import { mergeReview, reviewPages, type PageReview } from './lease-page-review';
-import { extractPageTexts, renderPdfPages } from './lease-page-text';
+import { UncheckedPages, extractPageTexts, renderPdfPages, type UncheckedPage } from './lease-page-text';
 
 const PIPELINE = 'lease-extract';
 
@@ -38,6 +38,8 @@ export const Manifest = z.object({
         executed: z.enum(['yes', 'no']),
         /** Set only after looking at every page: the file does not contain a guaranty. */
         noGuarantyInside: z.literal(true).optional(),
+        /** Pages a person compared with the original after a scan asked for it: nothing is missing from the picture. */
+        checkedPages: z.array(z.number().int().positive()).optional(),
       }),
     )
     .min(1),
@@ -55,8 +57,37 @@ export function pilotDbPath(env: string | undefined, cwd = process.cwd()): strin
   return path;
 }
 
+/** Pages the person who wrote the manifest said they compared with the original. */
+function checkedPages(db: WarehouseDb, documentId: string): number[] {
+  const last = auditTrail(db, 'documents', documentId).filter((a) => a.action === 'pages-checked').at(-1);
+  return (last?.after as { pages: number[] } | undefined)?.pages ?? [];
+}
+
+function recordCheckedPages(db: WarehouseDb, documentId: string, pages: number[] = []): void {
+  if (pages.join() === checkedPages(db, documentId).join()) return;
+  appendAudit(db, {
+    at: new Date().toISOString(),
+    actor: 'manifest',
+    action: 'pages-checked',
+    entity: 'documents',
+    entityId: documentId,
+    after: { pages },
+  });
+}
+
+/** Two documents in different folders can share a file name, so the picture carries the document's place in the manifest. */
+export function pictureName(manifest: Manifest, path: string, page: number): string {
+  return `document ${manifest.documents.findIndex((d) => d.path === path) + 1} - ${basename(path)} - page ${page}.png`;
+}
+
 export async function scanManifest(db: WarehouseDb, manifest: Manifest): Promise<string[]> {
+  // Before any file is opened: every approval ends here, and only a scan that finishes records them again. A scan that
+  // stops must not leave an approval the person has taken back.
+  const known = db.prepare('SELECT document_id FROM documents WHERE lease_canonical_id = ?').pluck().all(manifest.leaseCanonicalId);
+  for (const id of known as string[]) recordCheckedPages(db, id, []);
+
   const warnings: string[] = [];
+  const unchecked: UncheckedPage[] = [];
   const read: Array<Manifest['documents'][number] & { sha256: string; pageCount: number }> = [];
   for (const doc of manifest.documents) {
     const name = basename(doc.path);
@@ -76,8 +107,20 @@ export async function scanManifest(db: WarehouseDb, manifest: Manifest): Promise
     if (doc.executed === 'yes' && !isRead) {
       warnings.push(`${name}: typed "${doc.docType}", so its terms are not read; if it changes the lease, call it an amendment`);
     }
+    if (isRead && doc.executed === 'yes' && extname(doc.path).toLowerCase() === '.pdf') {
+      // Drawn here as well as before sending, so the person hears about every page before any paid call.
+      await renderPdfPages(doc.path, pages.map((_, i) => i + 1), doc.checkedPages).catch((e: unknown) => {
+        if (!(e instanceof UncheckedPages)) throw new Error(`${name}: ${e instanceof Error ? e.message : String(e)}`);
+        unchecked.push(...e.pages);
+      });
+    }
+    if (doc.checkedPages?.length) {
+      warnings.push(`${name}: pages ${doc.checkedPages.join(', ')} are taken as compared with the original`);
+    }
     read.push({ ...doc, sha256: sha256File(doc.path), pageCount: pages.length });
   }
+
+  if (unchecked.length > 0) throw new UncheckedPages(unchecked);
 
   const hashes = new Set(read.map((d) => d.sha256));
   if (hashes.size !== read.length) throw new Error('the manifest lists the same file twice');
@@ -89,9 +132,10 @@ export async function scanManifest(db: WarehouseDb, manifest: Manifest): Promise
   }
 
   db.transaction(() => {
-    read.forEach((doc, chainSeq) =>
-      registerDocument(db, { ...doc, leaseCanonicalId: manifest.leaseCanonicalId, chainSeq }),
-    );
+    read.forEach((doc, chainSeq) => {
+      const documentId = registerDocument(db, { ...doc, leaseCanonicalId: manifest.leaseCanonicalId, chainSeq });
+      recordCheckedPages(db, documentId, doc.checkedPages);
+    });
     clearOpenObligations(db, manifest.leaseCanonicalId);
   })();
   return warnings;
@@ -161,6 +205,7 @@ export async function extractLease(
     const name = basename(doc.path);
     if (sha256File(doc.path) !== doc.sha256) throw new Error(`${name} changed since it was scanned: scan again`);
     const text = await extractPageTexts(doc.path);
+    const checked = checkedPages(db, doc.documentId);
     const meta = {
       pipeline: PIPELINE,
       model: `${leaseExtractModel()}+${leaseQuoteModel()}`,
@@ -170,7 +215,7 @@ export async function extractLease(
     await withAgentRun(db, meta, async (runId) => {
       const isPdf = extname(doc.path).toLowerCase() === '.pdf';
       const review = isPdf
-        ? await reviewPages({ ...opts, pages: text, render: (n) => renderPdfPages(doc.path, n) })
+        ? await reviewPages({ ...opts, pages: text, render: (n) => renderPdfPages(doc.path, n, checked) })
         : { ok: true as const, reviews: [], usage: { tokensIn: 0, tokensOut: 0 } };
       if (!review.ok) throw new Error(`${name}: ${review.error}`);
       // A Word file has no page images, so mergeReview marks its only page for a human.

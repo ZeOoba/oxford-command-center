@@ -4,6 +4,8 @@ import { appendFileSync, copyFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import Database from 'better-sqlite3';
+import { auditTrail } from '../../server/warehouse/audit';
+import { UncheckedPages } from '../../server/warehouse/lease-page-text';
 import { runMigrations } from '../../server/warehouse/migrate';
 import { addFact, correctFact, persistFacts, rejectFact, verifyFact } from '../../server/warehouse/lease-facts-persist';
 import { FIELD_IDS } from '../../server/warehouse/lease-fact-fields';
@@ -14,13 +16,14 @@ import {
   extractLease,
   liveFacts,
   operativeFacts,
+  pictureName,
   pilotDbPath,
   scanManifest,
   signOffDocument,
   uncoveredFields,
   writeObligations,
 } from '../../server/warehouse/lease-pilot';
-import { writeFixturePdf } from '../fixtures/leases/make-fixture';
+import { writeDrawnPdf, writeFixturePdf } from '../fixtures/leases/make-fixture';
 
 const dir = mkdtempSync(join(tmpdir(), 'ora-pilot-'));
 let db: Database.Database;
@@ -165,6 +168,80 @@ describe('scanManifest', () => {
     expect(await scanManifest(db, { ...manifest(doc('draft.pdf', { noGuarantyInside: true })), leaseCanonicalId: 'lease-2' })).toEqual([
       expect.stringContaining('its text says draft'),
     ]);
+  });
+
+  describe('when a page needs a person to compare it with the original', () => {
+    const white = { dict: '/Width 16 /Height 16 /ColorSpace /DeviceGray /BitsPerComponent 8', data: Buffer.alloc(256, 0xff) };
+    const scan = { content: 'q 500 0 0 600 50 90 cm /Im0 Do Q', image: white };
+    const checked = (name: string, checkedPages?: number[]) => doc(name, { noGuarantyInside: true, checkedPages });
+
+    it('names the pages of every document at once, and registers nothing', async () => {
+      writeDrawnPdf(join(dir, 'blank-a.pdf'), [scan]);
+      writeDrawnPdf(join(dir, 'blank-b.pdf'), [{ content: ' ' }, scan]);
+      const stopped = await scanManifest(db, manifest(checked('blank-a.pdf'), checked('blank-b.pdf'))).catch((e: unknown) => e);
+      expect(stopped).toBeInstanceOf(UncheckedPages);
+      expect((stopped as UncheckedPages).pages.map((p) => p.page)).toEqual([1, 2]);
+      expect(db.prepare('SELECT COUNT(*) FROM documents').pluck().get()).toBe(0);
+    });
+
+    it('records the pages the person checked, says so, and lets the extraction draw them', async () => {
+      writeDrawnPdf(join(dir, 'blank-a.pdf'), [scan]);
+      const warnings = await scanManifest(db, manifest(checked('blank-a.pdf', [1])));
+      expect(warnings).toEqual([expect.stringMatching(/pages 1 .*compared with the original/)]);
+      const id = db.prepare('SELECT document_id FROM documents').pluck().get() as string;
+      expect(auditTrail(db, 'documents', id)).toMatchObject([{ action: 'pages-checked', after: { pages: [1] } }]);
+      calls = 0;
+      await extractLease(db, 'lease-1', api({ fail: true })).catch(() => undefined);
+      expect(calls).toBeGreaterThan(0);
+    });
+
+    it('stops using an approval once the manifest no longer gives it', async () => {
+      writeDrawnPdf(join(dir, 'blank-a.pdf'), [scan]);
+      await scanManifest(db, manifest(checked('blank-a.pdf', [1])));
+      await expect(scanManifest(db, manifest(checked('blank-a.pdf')))).rejects.toThrow(UncheckedPages);
+      calls = 0;
+      await expect(extractLease(db, 'lease-1', api())).rejects.toThrow(UncheckedPages);
+      expect(calls).toBe(0);
+    });
+
+    it('drops every approval when a scan starts, even if another file cannot be opened', async () => {
+      writeDrawnPdf(join(dir, 'blank-a.pdf'), [scan]);
+      await scanManifest(db, manifest(checked('blank-a.pdf', [1])));
+      await expect(scanManifest(db, manifest(doc('missing.pdf'), checked('blank-a.pdf')))).rejects.toThrow(/ENOENT/);
+      calls = 0;
+      await expect(extractLease(db, 'lease-1', api())).rejects.toThrow(UncheckedPages);
+      expect(calls).toBe(0);
+    });
+
+    it('takes no approval from a scan that stopped', async () => {
+      writeDrawnPdf(join(dir, 'blank-a.pdf'), [scan]);
+      await scanManifest(db, manifest(checked('blank-a.pdf', [1])));
+      await expect(scanManifest(db, manifest(checked('blank-a.pdf'), checked('blank-a.pdf', [1])))).rejects.toThrow();
+      await expect(extractLease(db, 'lease-1', api())).rejects.toThrow(UncheckedPages);
+    });
+
+    it('keeps the pictures of two files with the same name apart', () => {
+      const both = manifest(doc('a/Lease.pdf'), doc('b/Lease.pdf'));
+      const names = both.documents.map((d) => pictureName(both, d.path, 1));
+      expect(names).toEqual(['document 1 - Lease.pdf - page 1.png', 'document 2 - Lease.pdf - page 1.png']);
+      const { message } = new UncheckedPages(both.documents.map((d) => ({ path: d.path, page: 1, png: '' })));
+      for (const d of both.documents) expect(message).toContain(d.path);
+    });
+
+    it('sends nothing for a lease registered before the pages were checked', async () => {
+      writeDrawnPdf(join(dir, 'blank-a.pdf'), [scan]);
+      await scanManifest(db, manifest(checked('blank-a.pdf', [1])));
+      const bare = new Database(':memory:');
+      bare.pragma('foreign_keys = ON');
+      runMigrations(bare);
+      const row = db.prepare('SELECT * FROM documents').get() as Record<string, unknown>;
+      const cols = Object.keys(row);
+      bare.prepare(`INSERT INTO documents (${cols.join()}) VALUES (${cols.map((c) => `@${c}`).join()})`).run(row);
+      calls = 0;
+      await expect(extractLease(bare, 'lease-1', api())).rejects.toThrow(UncheckedPages);
+      expect(calls).toBe(0);
+      bare.close();
+    });
   });
 });
 
