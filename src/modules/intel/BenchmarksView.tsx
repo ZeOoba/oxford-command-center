@@ -33,6 +33,8 @@ import {
 } from './analytics-hooks';
 import {
   availableFyPeriods,
+  grainTag,
+  matrixPeriodLabel,
   metricFormatter,
   mixedBasisNote,
   METRIC_KEYS,
@@ -363,20 +365,25 @@ function QuartileBadge({ quartile }: { quartile: Quartile }) {
 }
 
 // ---------------------------------------------------------------------------
-// NOI-by-property matrix — periods as columns (YTD tagged), em-dash for a missing period.
+// NOI-by-property matrix — periods as columns, em-dash for a missing period. A period is a plain year
+// even when it is year-to-date, so the grain comes from the metrics row behind each figure (the server
+// builds the matrix from those same rows). A year can be full for one property and YTD for another:
+// that column says so and tags each figure.
 // Moved here from the old 'overview' tab so all periods sit in one place.
 // ---------------------------------------------------------------------------
-
-// Tag a YTD column: the NOI matrix carries period strings only (no grain hint), so a
-// 4-digit year is a full year and anything else (e.g. '2026-YTD' / '2026-06') is partial.
-// Module scope: the column memo below calls it during render (review wf B3, 2026-11-24 — a
-// later `const` inside the component threw a TDZ ReferenceError on every non-empty matrix).
-const isYtd = (p: string) => !/^\d{4}$/.test(p);
 
 const NO_METRICS: PeriodMetrics[] = [];
 
 export function NoiMatrixCard({ matrix, metrics = NO_METRICS }: { matrix: NoiMatrixCell[]; metrics?: PeriodMetrics[] }) {
   const { periods, rows } = useMemo(() => groupNoiByProperty(matrix), [matrix]);
+  const grainsByPeriod = useMemo(() => {
+    const out = new Map<string, Map<string, string | null>>();
+    for (const c of matrix) {
+      const grain = metrics.find((m) => m.propertyId === c.propertyId && m.period === c.period)?.grainHint ?? null;
+      out.set(c.period, (out.get(c.period) ?? new Map<string, string | null>()).set(c.propertyId, grain));
+    }
+    return out;
+  }, [matrix, metrics]);
   // Sortable per period on the shared DataTable (review round 2 tier B3, 2026-11-24).
   const noiCols = useMemo((): Column<(typeof rows)[number]>[] => [
     {
@@ -385,19 +392,24 @@ export function NoiMatrixCard({ matrix, metrics = NO_METRICS }: { matrix: NoiMat
       render: (r) => <span className="text-sm" style={{ color: 'var(--text-primary)', fontWeight: 600 }}>{r.propertyName}</span>,
       sortValue: (r) => r.propertyName,
     },
-    ...periods.map((p): Column<(typeof rows)[number]> => ({
-      key: `p-${p}`,
-      header: isYtd(p) ? `${p} YTD` : `FY${p}`,
-      align: 'right',
-      render: (r) => {
-        const v = r.byPeriod[p];
-        const gap = v === undefined ? null : escrowGap(metrics.filter((m) => m.propertyId === r.propertyId && m.period === p));
-        const figure = <span className="num text-xs" style={{ color: v === undefined ? 'var(--text-tertiary)' : 'var(--text-primary)' }}>{v === undefined ? '—' : fmtUsd(v)}</span>;
-        return gap ? <span className="inline-flex flex-col items-end gap-1">{figure}<EscrowGapChip gap={gap} /></span> : figure;
-      },
-      sortValue: (r) => r.byPeriod[p] ?? null,
-    })),
-  ], [periods, metrics]);
+    ...periods.map((p): Column<(typeof rows)[number]> => {
+      const grains = grainsByPeriod.get(p) ?? new Map<string, string | null>();
+      const mixed = new Set(grains.values()).size > 1;
+      return {
+        key: `p-${p}`,
+        header: matrixPeriodLabel(p, [...grains.values()]),
+        align: 'right',
+        render: (r) => {
+          const v = r.byPeriod[p];
+          const gap = v === undefined ? null : escrowGap(metrics.filter((m) => m.propertyId === r.propertyId && m.period === p));
+          const figure = <span className="num text-xs" style={{ color: v === undefined ? 'var(--text-tertiary)' : 'var(--text-primary)' }}>{v === undefined ? '—' : fmtUsd(v)}</span>;
+          const tag = mixed && v !== undefined ? <span className="text-2xs" style={{ color: 'var(--text-tertiary)' }}>{grainTag(grains.get(r.propertyId) ?? null)}</span> : null;
+          return gap || tag ? <span className="inline-flex flex-col items-end gap-1">{figure}{tag}{gap && <EscrowGapChip gap={gap} />}</span> : figure;
+        },
+        sortValue: (r) => r.byPeriod[p] ?? null,
+      };
+    }),
+  ], [periods, metrics, grainsByPeriod]);
 
   return (
     <Card>
