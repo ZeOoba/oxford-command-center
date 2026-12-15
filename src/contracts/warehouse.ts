@@ -267,6 +267,9 @@ export const PeriodMetricsSchema = z.object({
   insurancePerSf: z.number().nullable(),
   repairsPerSf: z.number().nullable(),
   oxfordNoi: z.number(),
+  /** Tax and insurance escrow funding with no matching bill in the books (100%-basis): about how much
+   *  `noi` is overstated. A label only, never applied to any figure. Absent when there is none. */
+  escrowNotInNoi: z.number().optional(),
 });
 export type PeriodMetrics = z.infer<typeof PeriodMetricsSchema>;
 

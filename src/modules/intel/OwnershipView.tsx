@@ -54,6 +54,8 @@ import {
 } from './synthesis';
 import { portfolioTotals, portfolioTotalsForPeriod, attentionCounts, portfolioVerdict } from './ownership-intel';
 import { periodLabel } from './property-intel';
+import { escrowGap, type EscrowGap } from './escrow-gap';
+import { EscrowGapChip } from './EscrowGapChip';
 import { BasisSublabel } from '@/primitives/BasisChip';
 
 // ---------------------------------------------------------------------------
@@ -169,6 +171,11 @@ export function OwnershipView({ onOpenProperty, period, periodLabel: bandLabel, 
 
   // Latest full-year metric per property — feeds the attention matrix NOI/SF + period.
   const latestFyByProperty = useMemo(() => latestFullYear(metricData), [metricData]);
+  // The rows behind the band's NOI, so its escrow warning covers exactly the same population.
+  const bandRows = useMemo(
+    () => (period ? metricData.filter((m) => m.period === period) : [...latestFyByProperty.values()]),
+    [period, metricData, latestFyByProperty],
+  );
   // Property names from scores, for chips / risk lines that only carry an id.
   const nameById = useMemo(() => {
     const m = new Map<string, string>();
@@ -225,7 +232,7 @@ export function OwnershipView({ onOpenProperty, period, periodLabel: bandLabel, 
         onOpenProperty={onOpenProperty}
       />
 
-      <PortfolioBand totals={bandTotals} counts={counts} periodLabel={bandLabel} partial={periodIsYtd} />
+      <PortfolioBand totals={bandTotals} counts={counts} periodLabel={bandLabel} partial={periodIsYtd} gap={escrowGap(bandRows)} oxfordGap={escrowGap(bandRows, { oxfordShare: true })} />
 
       <ActionList actions={actions} onOpenProperty={onOpenProperty} />
 
@@ -387,6 +394,8 @@ function PortfolioBand({
   counts,
   periodLabel,
   partial,
+  gap,
+  oxfordGap,
 }: {
   totals: ReturnType<typeof portfolioTotals>;
   counts: ReturnType<typeof attentionCounts>;
@@ -395,6 +404,9 @@ function PortfolioBand({
   /** A YTD period is a partial-year ledger total; say so beside the level so it is not read against a
    *  full-year figure. */
   partial: boolean;
+  /** Escrow the NOI totals leave out, at 100% and at Oxford share; null when there is none. */
+  gap: EscrowGap | null;
+  oxfordGap: EscrowGap | null;
 }) {
   const levelLabel = periodLabel ?? 'latest full year';
   return (
@@ -411,6 +423,7 @@ function PortfolioBand({
         format={(n) => (n === null ? '—' : fmtUsdCompact(n))}
         accentColor="var(--color-pos)"
         sublabel={<BasisSublabel basis="ledger">{`${levelLabel} · ${partial ? 'partial · ' : ''}entity 100%`}</BasisSublabel>}
+        caveat={gap ? <EscrowGapChip gap={gap} /> : undefined}
       />
       <KpiStat
         label="Oxford-Share NOI"
@@ -418,6 +431,7 @@ function PortfolioBand({
         format={(n) => (n === null ? '—' : fmtUsdCompact(n))}
         accentColor="var(--color-info)"
         sublabel={<BasisSublabel basis="ledger">ownership-weighted</BasisSublabel>}
+        caveat={oxfordGap ? <EscrowGapChip gap={oxfordGap} /> : undefined}
       />
       <KpiStat
         label="Needing Attention"

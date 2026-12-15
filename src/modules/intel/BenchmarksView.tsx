@@ -20,11 +20,14 @@ import { Badge, type BadgeTone } from '@/primitives/Badge';
 import { Skeleton } from '@/primitives/Skeleton';
 import { DataTable, type Column } from '@/primitives/DataTable';
 import { BarList, type BarListItem } from '@/charts/BarList';
+import { escrowGap } from './escrow-gap';
+import { EscrowGapChip } from './EscrowGapChip';
 import { isWarehouseUnavailable, groupNoiByProperty, useNoiMatrix, type NoiMatrixCell } from './hooks';
 import {
   useMetrics,
   useBenchmarks,
   type NumericMetricKey,
+  type PeriodMetrics,
   type PropertyRank,
   type Quartile,
 } from './analytics-hooks';
@@ -137,7 +140,7 @@ export function BenchmarksView({ onOpenProperty, period: effectivePeriod, period
         onOpenProperty={onOpenProperty}
       />
 
-      <NoiMatrixCard matrix={noi.data ?? []} />
+      <NoiMatrixCard matrix={noi.data ?? []} metrics={metrics.data} />
     </div>
   );
 }
@@ -370,7 +373,9 @@ function QuartileBadge({ quartile }: { quartile: Quartile }) {
 // later `const` inside the component threw a TDZ ReferenceError on every non-empty matrix).
 const isYtd = (p: string) => !/^\d{4}$/.test(p);
 
-export function NoiMatrixCard({ matrix }: { matrix: NoiMatrixCell[] }) {
+const NO_METRICS: PeriodMetrics[] = [];
+
+export function NoiMatrixCard({ matrix, metrics = NO_METRICS }: { matrix: NoiMatrixCell[]; metrics?: PeriodMetrics[] }) {
   const { periods, rows } = useMemo(() => groupNoiByProperty(matrix), [matrix]);
   // Sortable per period on the shared DataTable (review round 2 tier B3, 2026-11-24).
   const noiCols = useMemo((): Column<(typeof rows)[number]>[] => [
@@ -386,11 +391,13 @@ export function NoiMatrixCard({ matrix }: { matrix: NoiMatrixCell[] }) {
       align: 'right',
       render: (r) => {
         const v = r.byPeriod[p];
-        return <span className="num text-xs" style={{ color: v === undefined ? 'var(--text-tertiary)' : 'var(--text-primary)' }}>{v === undefined ? '—' : fmtUsd(v)}</span>;
+        const gap = v === undefined ? null : escrowGap(metrics.filter((m) => m.propertyId === r.propertyId && m.period === p));
+        const figure = <span className="num text-xs" style={{ color: v === undefined ? 'var(--text-tertiary)' : 'var(--text-primary)' }}>{v === undefined ? '—' : fmtUsd(v)}</span>;
+        return gap ? <span className="inline-flex flex-col items-end gap-1">{figure}<EscrowGapChip gap={gap} /></span> : figure;
       },
       sortValue: (r) => r.byPeriod[p] ?? null,
     })),
-  ], [periods]);
+  ], [periods, metrics]);
 
   return (
     <Card>

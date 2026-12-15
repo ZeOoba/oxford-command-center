@@ -49,6 +49,8 @@ import {
   rootCauseLine,
 } from './property-intel';
 import { CapexIrrCalc } from './CapexIrrCalc';
+import { escrowGap } from './escrow-gap';
+import { EscrowGapChip } from './EscrowGapChip';
 import { BasisSublabel } from '@/primitives/BasisChip';
 
 // ---------------------------------------------------------------------------
@@ -382,11 +384,13 @@ function KpiRow({
   const expRatioSeries = buildAnnualSeries(metrics, (m) => m.expenseRatio);
 
   const noiSublabel = noiSublabelFor(latestFy);
+  const gap = latestFy ? escrowGap([latestFy]) : null;
   // NOI/SF quartile sublabel — '—' when the property has no SF (null $/SF) or is unranked.
   const quartileSublabel =
     latestFy === null || latestFy.noiPerSf === null || quartile === null ? '—' : `Q${quartile} of portfolio`;
 
   return (
+    <div className="flex flex-col gap-2">
     <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
       <KpiStat
         label={`NOI (${periodLabel ?? 'latest FY'})`}
@@ -425,6 +429,14 @@ function KpiRow({
         accentColor="var(--color-warn)"
         spark={expRatioSeries}
       />
+    </div>
+    {/* Its own line, not the tile's caveat slot: beside a sparkline that slot is too narrow to read. */}
+    {gap && (
+      <div className="flex flex-wrap items-center gap-2 text-2xs" style={{ color: 'var(--text-tertiary)' }}>
+        <span>This NOI is</span>
+        <EscrowGapChip gap={gap} />
+      </div>
+    )}
     </div>
   );
 }
