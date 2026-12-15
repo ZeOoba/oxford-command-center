@@ -35,6 +35,7 @@
 
 import type ExcelJS from 'exceljs';
 import type { ArAgingRow } from './ar-aging';
+import { netCredits } from './net-credits';
 
 /** One physical row's relevant columns, extracted from the worksheet — decoupled from ExcelJS so the
  *  actual parsing/bucketing logic below is pure and unit-testable with plain array fixtures. */
@@ -69,12 +70,6 @@ export interface RentManagerParseResult {
    *  — they are the only source with dates to bucket by), but surfaced so a human can investigate a
    *  parsing gap rather than trust a silently-wrong number. */
   subtotalMismatches: SubtotalMismatch[];
-}
-
-/** A past-due bucket is never negative: a credit/prepayment nets to 0 — mirrors ar-aging.ts's own
- *  `bucket()` helper and coerceNonNegMoney's established philosophy for this entire feature. */
-function nonNeg(n: number): number {
-  return Number.isFinite(n) && n > 0 ? n : 0;
 }
 
 /** Round to the nearest cent. Real defect (2026-09-06 adversarial review, MEDIUM): a plain running
@@ -157,13 +152,15 @@ export function parseRentManagerRows(cells: readonly RmDetailCell[], asOfDate: D
   function flush(reportedTotal: number | null): void {
     if (curTenant === null) return;
     if (reportedTotal !== null) {
-      const computedTotal = acc.d30 + acc.d60 + acc.d90 + acc.d90plus;
+      // Signed: the printed subtotal is net of credits.
+      const computedTotal = toCents(acc.d30 + acc.d60 + acc.d90 + acc.d90plus);
       // Float-safe: real exports carry cents, so compare to the nearest cent.
       if (Math.round((computedTotal - reportedTotal) * 100) !== 0) {
         subtotalMismatches.push({ tenant: curTenant, property: curTenantProperty, computedTotal, reportedTotal });
       }
     }
-    rows.push({ tenant: curTenant, property: curTenantProperty, d30: toCents(acc.d30), d60: toCents(acc.d60), d90: toCents(acc.d90), d90plus: toCents(acc.d90plus) });
+    const [d90plus, d90, d60, d30] = netCredits([acc.d90plus, acc.d90, acc.d60, acc.d30]) as [number, number, number, number];
+    rows.push({ tenant: curTenant, property: curTenantProperty, d30, d60, d90, d90plus });
     curTenant = null;
     resetAcc();
   }
@@ -191,7 +188,8 @@ export function parseRentManagerRows(cells: readonly RmDetailCell[], asOfDate: D
       // Fall through: this row also carries the tenant's FIRST charge (real files combine both).
     }
     if (cell.charge !== null && cell.date !== null) {
-      const amount = nonNeg(cell.rentAmount ?? cell.otherAmount ?? 0);
+      const raw = cell.rentAmount ?? cell.otherAmount ?? 0;
+      const amount = Number.isFinite(raw) ? raw : 0; // one bad cell must not wipe its bucket
       const age = daysBefore(asOfDate, cell.date);
       acc[bucketForAge(age)] += amount;
       continue;
