@@ -98,7 +98,7 @@ interface Props {
   /** Module-level selected period (PFI Phase B.3 item 3) — governs the KPI-row LEVELS only;
    *  the verdict, trends, since-acquisition and ΔNOI bridge stay on the full-year basis. */
   period: string | null;
-  /** Display label for the selected period ('FY2025' / '2026 YTD'); null → "latest FY". */
+  /** Module label for the selected period; used only when this property has no figure to label. */
   periodLabel: string | null;
 }
 
@@ -108,7 +108,7 @@ interface Props {
  * Selects the property to display based on `propertyId` or defaults to the property requiring the most attention. Displays property selector, ownership verdict, KPI tiles with sparklines, since-acquisition growth, annual trends, ΔNOI waterfall analysis, and anomalies.
  *
  * @param period - Controls the period for KPI tile levels only; other cards remain on a full-year basis
- * @param periodLabel - Display label for the selected period (e.g., `'FY2025'`, `'2026 YTD'`), or `null` for latest full year
+ * @param periodLabel - Module label for the selected period, used only when this property has no figure to label
  */
 export function PropertyIntelView({ propertyId, onSelectProperty, period, periodLabel: kpiPeriodLabel }: Props) {
   const scores = useScores();
@@ -204,7 +204,9 @@ export function PropertyIntelView({ propertyId, onSelectProperty, period, period
         metrics={propMetrics}
         latestFy={displayMetrics}
         quartile={score?.noiPerSfQuartile ?? null}
-        periodLabel={kpiPeriodLabel}
+        // This property's own figure, not the module label: the year may be full here and YTD elsewhere,
+        // or missing here (the tiles then show the latest full year).
+        periodLabel={period !== null && displayMetrics ? periodLabel(displayMetrics.period, displayMetrics.grainHint) : kpiPeriodLabel}
       />
 
       <SinceAcquisitionStrip sinceAcq={sinceAcq} />

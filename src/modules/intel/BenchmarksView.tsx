@@ -58,7 +58,7 @@ interface Props {
   /** Module-level selected period (PFI Phase B.3 item 3) — the cohort period for benchmarks.
    *  The period selector is now the module-level control; this view keeps the metric selector. */
   period: string | null;
-  /** Display label for the selected period ('FY2025' / '2026 YTD'). */
+  /** Display label for the selected period ('FY2025' / '2026 YTD' / '2026 (FY + YTD)'). */
   periodLabel: string | null;
 }
 

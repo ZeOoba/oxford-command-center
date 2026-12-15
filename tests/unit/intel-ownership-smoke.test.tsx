@@ -182,6 +182,27 @@ describe('PropertyIntelView — NOI basis label', () => {
     expect(tile).not.toBeNull();
     expect(tile!.querySelector('[data-basis="ledger"]')).not.toBeNull();
   });
+
+  // The module label describes the whole portfolio's year; this tile shows one property's figure.
+  it.each([
+    ['red-branch', 'NOI (FY2026)'],
+    ['club-solar', 'NOI (2026 YTD)'],
+    ['no-2026', 'NOI (FY2025)'], // no 2026 row: the tile falls back to its latest full year and says so
+  ])('labels the NOI tile with the length of the figure shown: %s', (id, label) => {
+    const qc = seededClient();
+    qc.setQueryData(ANALYTICS_KEYS.scores, [score({ propertyId: id, propertyName: id })]);
+    qc.setQueryData(ANALYTICS_KEYS.metrics, [
+      pm({ propertyId: id, period: '2025' }),
+      pm({ propertyId: 'red-branch', period: '2026' }),
+      pm({ propertyId: 'club-solar', period: '2026', grainHint: 'ytd' }),
+    ]);
+    render(
+      <QueryClientProvider client={qc}>
+        <PropertyIntelView propertyId={id} onSelectProperty={() => {}} period="2026" periodLabel="2026 (FY + YTD)" />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByText(/^NOI \(/).textContent).toBe(label);
+  });
 });
 
 // Gabriel 2026-12-15: warn where escrow left out of NOI overstates it; the figure itself is unchanged.
