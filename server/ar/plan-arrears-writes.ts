@@ -94,7 +94,6 @@ export function planArrearsWrites(
   roster: readonly RosterLease[],
   /** Leases already frozen at this date. */
   frozen: ReadonlySet<string> = new Set(),
-  /** For a combined record of this date: what its current account came to (import-memory.ts). */
 ): ArrearsPlan {
   const byLabel = new Map(reports.map((r) => [r.sourceFile, r] as const));
   const reportOf = (row: DatedArrearsWrite): PlanReport | undefined => byLabel.get(labelOf(row.arrears));
@@ -131,11 +130,9 @@ export function planArrearsWrites(
   const separateAccounts = (group: readonly DatedArrearsWrite[]): boolean =>
     group.some((a, i) => group.slice(i + 1).some((b) => total(a.arrears) !== 0 && total(b.arrears) !== 0 && disjoint(a, b)));
 
-  /** A row of the date already on file, from another report, that this row may not replace: a lower or
-   *  differently spread amount (the reports disagree), any amount from a report of part of a series or of
-   *  another series (it may be another of the lease's accounts). A higher amount from a full report of the
-   *  record's series, or from a report that names no properties, replaces it. So does the sum whose current
-   *  half the record is. A $0 record is no balance to protect. */
+  /** A row of the date already on file, from another report, that this row may not replace: any other amount,
+   *  higher or lower. Only the combined sum whose current half the record is replaces it. A $0 record is no
+   *  balance to protect. */
   const contradictsRecord = (row: DatedArrearsWrite, record: TenantArrears | undefined): boolean => {
     if (record === undefined || asOfMs(row.arrears) === -Infinity || asOfMs(row.arrears) !== asOfMs(record)) return false;
     if (labelOf(row.arrears) === labelOf(record) || total(record) === 0 || sameBuckets(row.arrears, record)) return false;

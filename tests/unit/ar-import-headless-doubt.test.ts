@@ -2,7 +2,7 @@
 // is flagged, however the files are split over sweeps. Doubtful evidence never lowers or clears a balance.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, chmodSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { sheetsToWorkbook, type XlsCell } from '../../server/ar/xls-read';
@@ -49,7 +49,7 @@ const setup = (s: Setup): void => {
   writeFileSync(at('overlay.json'), JSON.stringify({ tenantArrears: s.arrears ?? {} }));
   writeFileSync(at('cache.json'), JSON.stringify({ entries: s.cache ?? {}, savedAt: '' }));
 };
-async function run(files: File[]) {
+async function run(files: File[], overlay = at('overlay.json')) {
   for (const [name, rows] of files) {
     const bytes = await sheetsToWorkbook([{ name: 'Sheet1', rows }]).xlsx.writeBuffer();
     writeFileSync(at('ar', 'inbox', name), Buffer.from(bytes));
@@ -57,9 +57,9 @@ async function run(files: File[]) {
   const r = spawnSync(process.execPath, [join(REPO, 'node_modules', 'tsx', 'dist', 'cli.mjs'), 'scripts/ar-import-headless.ts'], {
     cwd: REPO,
     encoding: 'utf8',
-    env: { ...process.env, AR_INBOX: at('ar', 'inbox'), SNAPSHOT_PATH: at('portfolio.json'), OVERLAY_PATH: at('overlay.json'), AR_MAPPING_CACHE: at('cache.json'), AR_ONLY_LEASES: at('none.json') },
+    env: { ...process.env, AR_INBOX: at('ar', 'inbox'), SNAPSHOT_PATH: at('portfolio.json'), OVERLAY_PATH: overlay, AR_MAPPING_CACHE: at('cache.json'), AR_ONLY_LEASES: at('none.json') },
   });
-  const arrears = (JSON.parse(readFileSync(at('overlay.json'), 'utf8')) as { tenantArrears: Record<string, { d30: number; d60: number; d90: number; d90plus: number; asOfDate: string; sourceFile: string }> }).tenantArrears;
+  const arrears = (JSON.parse(readFileSync(overlay, 'utf8')) as { tenantArrears: Record<string, { d30: number; d60: number; d90: number; d90plus: number; asOfDate: string; sourceFile: string }> }).tenantArrears;
   const queue = at('ar', 'review-queue.json');
   return {
     out: r.stdout + r.stderr,
@@ -246,13 +246,20 @@ describe('round 6: an overlay save that fails', LONG, () => {
   it('leaves the import memory as it was', async () => {
     reset();
     setup({ arrears: { beta: owed(700) } });
-    chmodSync(at('overlay.json'), 0o444);
+    // The overlay alone in a read-only folder, read-only itself: Windows refuses the rename over a read-only
+    // file, Linux the temp file in a read-only folder.
+    const overlay = at('locked', 'overlay.json');
+    mkdirSync(at('locked'));
+    renameSync(at('overlay.json'), overlay);
+    chmodSync(overlay, 0o444);
+    chmodSync(at('locked'), 0o555);
     try {
-      const r = await run([cur('10/13', full({ 0: [t(BETA, '2004', 300)] }))]);
+      const r = await run([cur('10/13', full({ 0: [t(BETA, '2004', 300)] }))], overlay);
       expect(r.out).toMatch(/overlay save failed/);
       expect(existsSync(at('ar', 'import-memory.json')), r.out).toBe(false);
     } finally {
-      chmodSync(at('overlay.json'), 0o644);
+      chmodSync(at('locked'), 0o755);
+      chmodSync(overlay, 0o644);
     }
   });
 });

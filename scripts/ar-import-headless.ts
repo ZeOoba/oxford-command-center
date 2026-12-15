@@ -1024,7 +1024,7 @@ async function main(): Promise<void> {
     }
     const onFile = outcome.conflicts.filter((c) => c.onFile === true).map((c) => c.leaseId);
     if (onFile.length > 0) {
-      console.log(`  ⚠ ${onFile.length} lease(s) NOT updated — a report gives a lower or different balance for the same as-of date as the record already imported from another report. The higher of the two, or the balance before that date, is kept until a report with a later as-of date arrives: ${onFile.join(', ')}`);
+      console.log(`  ⚠ ${onFile.length} lease(s) NOT updated — a report gives a different balance for the same as-of date as the record already imported from another report. The record is kept as first imported, which may be the lower amount: check both reports (in the review queue) and enter the balance by hand, or wait for a report with a later as-of date: ${onFile.join(', ')}`);
     }
     for (const { leaseId, kind, rows: contributing, onFile: againstRecord } of outcome.conflicts) {
       const sourceFiles = [...new Set(contributing.map((w) => w.arrears.sourceFile).filter((f): f is string => !!f))];
@@ -1042,7 +1042,7 @@ async function main(): Promise<void> {
         confidence: 'none',
         ambiguous: true,
         reason: againstRecord
-          ? `the record already imported for this as-of date (${files}) and a newer import of the same date disagree (${totals.join(' vs ')}) — the record was not lowered; nothing dated that day will change it, so check both reports and enter the right balance by hand, or wait for a report with a later as-of date`
+          ? `the record already imported for this as-of date (${files}) and a newer import of the same date disagree (${totals.join(' vs ')}) — the record was kept as first imported, which may be the lower amount; nothing dated that day will change it, so check both reports and enter the right balance by hand, or wait for a report with a later as-of date`
           : kind === 'disagree'
             ? `exact as-of tie with conflicting reports (${files}) — totals disagree (${totals.join(' vs ')}); open both PDFs, pick the correct one, and re-import it manually`
             : `listed under more than one property for the same as-of date (${files}; ${totals.join(' and ')}) — these may be separate accounts of one lease or two tenants of one name, so no balance was written; check the lease and correct its mapping, or export the whole series in one file`,

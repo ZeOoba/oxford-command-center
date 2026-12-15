@@ -10,6 +10,9 @@
 //   listings: a lease a report of that date tied a row to but did not write (part of a combined balance, a
 //           conflict). It does not freeze the date, but it says money is owed: the lease is not cleared until a
 //           newer report of that row's own series omits the tenant.
+//   holds:    a report whose rows include one in review (it might be any tenant of its series) or an owing SKIP
+//           row naming leases. It can never prove anyone paid; it only stops a clear of that date, as it would
+//           in one sweep, until a newer whole report of its series arrives.
 //
 // Nothing else is carried between sweeps (Gabriel, 2026-12-14: hold, don't combine). Both only ever keep a
 // balance; neither writes one. An entry lapses once the lease's record is newer than it.
@@ -22,12 +25,14 @@ import type { TenantArrears } from '../../src/contracts/index';
 import { asOfMs } from './resolve-latest';
 
 const Doubt = z.object({ leaseId: z.string(), asOfDate: z.string().datetime(), sourceFile: z.string() });
-const MemorySchema = z.object({ doubts: z.array(Doubt), listings: z.array(Doubt) });
+const Hold = z.object({ sourceFile: z.string(), asOfDate: z.string().datetime(), hadUnresolvedRow: z.boolean(), skippedLeaseIds: z.array(z.string()) });
+const MemorySchema = z.object({ doubts: z.array(Doubt), listings: z.array(Doubt), holds: z.array(Hold) });
 
 export type Doubt = z.infer<typeof Doubt>;
+export type ReportHold = z.infer<typeof Hold>;
 export type ImportMemory = z.infer<typeof MemorySchema>;
 
-export const EMPTY_MEMORY: ImportMemory = { doubts: [], listings: [] };
+export const EMPTY_MEMORY: ImportMemory = { doubts: [], listings: [], holds: [] };
 
 /** Throws on a file that exists but cannot be read: forgetting a doubt could lower a balance that is owed. */
 export function loadMemory(path: string): ImportMemory {
@@ -48,7 +53,8 @@ export function saveMemory(path: string, memory: ImportMemory): void {
   renameSyncWithRetry(tmp, path);
 }
 
-/** Only the entries that can still matter: none older than the lease's record. Deduplicated and sorted. */
+/** Only the doubts and listings that can still matter: none older than the lease's record. Deduplicated and
+ *  sorted. Holds are pruned by the sweep, which knows each series' newest report. */
 export function pruneMemory(memory: ImportMemory, records: Readonly<Record<string, TenantArrears>>): ImportMemory {
   const keep = (list: readonly Doubt[]): Doubt[] => {
     const seen = new Set<string>();
@@ -63,5 +69,5 @@ export function pruneMemory(memory: ImportMemory, records: Readonly<Record<strin
       })
       .sort((a, b) => (a.leaseId + a.asOfDate + a.sourceFile < b.leaseId + b.asOfDate + b.sourceFile ? -1 : 1));
   };
-  return { doubts: keep(memory.doubts), listings: keep(memory.listings) };
+  return { doubts: keep(memory.doubts), listings: keep(memory.listings), holds: memory.holds };
 }

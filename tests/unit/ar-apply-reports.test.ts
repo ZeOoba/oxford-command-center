@@ -89,7 +89,7 @@ describe('applyReports', () => {
     };
     const at11 = (audience: 'all' | 'current'): State => ({ gone: report({ day: 11, audience, amount: 500, id: 'old' }).rows[0]!.arrears });
 
-    it('a remembered current-tenants report still holds an ended lease in a later sweep of another series', () => {
+    it('an ended lease is not cleared by a later sweep that holds no report of its series', () => {
       const s1: Rep = { day: 12, audience: 'current', id: 'c12' };
       const s2: Rep = { day: 14, audience: 'current', id: 'o14', other: true };
       expect(after([s1, s2], at11('current'))?.d30).toBe(500);
@@ -105,6 +105,25 @@ describe('applyReports', () => {
       expect(ends).toEqual([500, 100, 200]);
       const second = sweep([b], { gone: report(a).rows[0]!.arrears });
       expect([second.changed['gone'], second.conflicts.map((c) => [c.leaseId, c.onFile])]).toEqual([undefined, [['gone', true]]]);
+    });
+
+    // Scoped review wf_4046eb9f-5e2: a review row or an owing SKIP row holds across sweeps, as in one sweep.
+    it.each([
+      ['a review row', { review: true }],
+      ['an owing SKIP row naming the lease', { skip: true }],
+    ] as Array<[string, Partial<Rep>]>)('%s on one file holds the lease when a clean file of that date arrives in a later sweep', (_name, mark) => {
+      const start = at11('all');
+      const a: Rep = { day: 20, audience: 'all', id: 'a', ...mark };
+      const c: Rep = { day: 20, audience: 'all', id: 'c' };
+      expect([after([a, c], start)?.d30, chain([[a], [c]], start)?.d30]).toEqual([500, 500]);
+      // A newer whole report of the series settles it.
+      expect(chain([[a], [c], [{ day: 25, audience: 'all', id: 'n' }]], start)?.d30).toBe(0);
+    });
+
+    it('an owing SKIP row of another series holds the lease against a same-date clear in a later sweep', () => {
+      const q: Rep = { day: 14, audience: 'current', id: 'q', other: true, skip: true };
+      const p: Rep = { day: 14, audience: 'all', id: 'p' };
+      expect([after([q, p], at11('all'))?.d30, chain([[q], [p]], at11('all'))?.d30]).toEqual([500, 500]);
     });
 
     it('re-importing the file that raised a same-date doubt does not lower the balance', () => {
@@ -145,9 +164,21 @@ describe('applyReports', () => {
       let clearedAt: number | null = null;
       let beforeClear: TenantArrears | undefined;
       let undone = false;
+      // A date's reports sometimes arrive in two sweeps: first the ones that hold or list the lease, then a clean
+      // report that does neither (wf_4046eb9f-5e2: a hold must outlast its own sweep). The reverse order, a later
+      // same-date file disputing what an earlier sweep wrote or cleared, flags the lease but keeps what was
+      // written: the declared cost of "hold, don't combine".
+      const batches: Rep[][] = [];
       for (const day of [12, 13, 14, 15, 16]) {
         const now = reps.filter((r) => r.day === day);
         if (now.length === 0) continue;
+        const clean = now.filter((n) => n.amount === undefined && !n.review && !n.skip && !n.skipPast && !n.untied && !n.unresolved);
+        const last = clean[clean.length - 1];
+        if (now.length > 1 && last !== undefined && rnd(2) === 0) batches.push(now.filter((n) => n !== last), [last]);
+        else batches.push(now);
+      }
+      for (const now of batches) {
+        const day = now[0]!.day;
         const r = sweep(now, state, evidence, memory);
         const lists = now.some((n) => n.amount !== undefined || n.untied || n.skip || n.skipPast);
         if (clearedAt !== null && lists && !r.written.includes('gone') && !r.cleared.includes('gone')) undone = true;
@@ -170,11 +201,11 @@ describe('applyReports', () => {
         expect(key(once), JSON.stringify(reps)).toBe(key(beforeClear));
       } else {
         // Separate sweeps combine nothing but doubts and listings, so they may hold a balance one sweep settles;
-        // they never end lower.
+        // they never end lower (a different stamp on the same amount included).
         held++;
-        expect(owed(state['gone']), JSON.stringify(reps)).toBeGreaterThan(owed(once));
+        expect(owed(state['gone']), JSON.stringify(reps)).toBeGreaterThanOrEqual(owed(once));
       }
     }
-    expect([same > 5900, kept > 0, held < 20]).toEqual([true, true, true]);
+    expect([same > 5900, kept > 0, held < 40]).toEqual([true, true, true]);
   });
 });

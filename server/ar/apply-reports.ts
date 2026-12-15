@@ -17,7 +17,7 @@
 // before that report arrived.
 
 import { mergeEvidence, type AllTenantsEvidence } from './all-tenants-evidence';
-import { EMPTY_MEMORY, pruneMemory, type ImportMemory } from './import-memory';
+import { EMPTY_MEMORY, pruneMemory, type ImportMemory, type ReportHold } from './import-memory';
 import { applyWritesAndClears, reportSeriesKey, type SweepReportInfo } from './clear-dropped-leases';
 import { cacheKey } from './mapping-cache';
 import { leasesNotProvenPaid, partitionPastTenantRows, type RosterLease, type UnresolvedPastRow } from './past-tenants';
@@ -106,6 +106,18 @@ export function applyReports(
   const doubts = [...priorMemory.doubts];
   // Rows tied to a lease that their date could not write: evidence against clearing it, kept between sweeps.
   const listings = [...priorMemory.listings];
+  // Review-row and SKIP holds of reports from earlier sweeps. They are partial and carry no audience, so they can
+  // never prove a tenant absent; they only stop a clear (computeClearsAndHolds). A file re-read this sweep
+  // replaces its own.
+  const sources = new Set(reports.map((r) => r.sourceFile));
+  const priorHolds = priorMemory.holds.filter((h) => !sources.has(h.sourceFile));
+  const remembered: SweepReportInfo[] = priorHolds.map((h) => ({
+    sourceFile: h.sourceFile,
+    asOfDate: new Date(h.asOfDate),
+    hadUnresolvedRow: h.hadUnresolvedRow,
+    partial: true,
+    skippedLeaseIds: new Set(h.skippedLeaseIds),
+  }));
   const written = new Set<string>();
   const cleared = new Map<string, { at: number; before: TenantArrears }>();
   const held = new Set<string>();
@@ -177,7 +189,7 @@ export function applyReports(
     for (const w of plan.toWrite) before[w.leaseId] = w.arrears;
     const step = applyWritesAndClears(
       state,
-      [...[...earlier, ...now].map((v) => v.info), ...earlierHolds],
+      [...remembered, ...[...earlier, ...now].map((v) => v.info), ...earlierHolds],
       plan.toWrite,
       [...[...earlier, ...now].flatMap((v) => v.listed), ...doubts.map(asListing), ...listings.map(asListing)],
     );
@@ -223,7 +235,7 @@ export function applyReports(
   return {
     changed: Object.fromEntries(Object.entries(state).filter(([id, a]) => a !== persisted[id])),
     evidence,
-    memory: pruneMemory({ doubts, listings }, state),
+    memory: pruneMemory({ doubts, listings, holds: liveHolds([...priorHolds, ...views.flatMap((v) => holdOf(v.info))], views) }, state),
     written: [...written],
     cleared: [...cleared.keys()],
     held: [...held].filter((id) => !skipHeld.has(id)),
@@ -243,6 +255,26 @@ export function applyReports(
     undatedConflict: [...undatedConflict.values()],
     equalDateOverwrite,
   };
+}
+
+/** The hold a report leaves for later sweeps: its review row and owing SKIP rows, if it has any. */
+function holdOf(info: SweepReportInfo): ReportHold[] {
+  const skipped = [...(info.skippedLeaseIds ?? [])].sort();
+  if (info.asOfDate === null || Number.isNaN(info.asOfDate.getTime()) || (!info.hadUnresolvedRow && skipped.length === 0)) return [];
+  return [{ sourceFile: info.sourceFile, asOfDate: info.asOfDate.toISOString(), hadUnresolvedRow: info.hadUnresolvedRow, skippedLeaseIds: skipped }];
+}
+
+/** Holds no newer whole report of their series has answered yet. Deduplicated and sorted. */
+function liveHolds(holds: readonly ReportHold[], views: ReadonlyArray<{ info: SweepReportInfo; ms: number }>): ReportHold[] {
+  const newest = new Map<string, number>();
+  for (const v of views) {
+    if (v.ms === -Infinity || v.info.partial === true) continue;
+    const key = reportSeriesKey(v.info.sourceFile);
+    newest.set(key, Math.max(newest.get(key) ?? -Infinity, v.ms));
+  }
+  const bySource = new Map<string, ReportHold>();
+  for (const h of holds) if (Date.parse(h.asOfDate) >= (newest.get(reportSeriesKey(h.sourceFile)) ?? -Infinity)) bySource.set(h.sourceFile, h);
+  return [...bySource.values()].sort((a, b) => (a.sourceFile < b.sourceFile ? -1 : a.sourceFile > b.sourceFile ? 1 : 0));
 }
 
 /** What a report leaves for later sweeps to remember: all-tenants exports only. */
