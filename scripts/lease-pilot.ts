@@ -2,6 +2,8 @@
  * Track 3 pilot CLI. Lease files are read-only inputs (Invariant 5); WAREHOUSE_DB must be a file in data/lease-pilot/.
  *
  *   npm run leases -- scan        --manifest <file>      register one reviewed lease chain
+ *                                  If it stops on pages that need a person, compare each saved picture with the original. If
+ *                                  nothing is missing, add "checkedPages": [1, 2] to that document and scan again
  *   npm run leases -- extract     --lease <id>           page review + both passes; needs ANTHROPIC_API_KEY
  *   npm run leases -- grade       --gold <file>          score against the hand-read gold set, BEFORE verifying
  *   npm run leases -- queue       --lease <id>           facts waiting for a human
@@ -22,10 +24,12 @@ import { loadEnvFile } from '../server/load-env';
 import { openWarehouse } from '../server/warehouse/db';
 import { addFact, correctFact, rejectFact, verifyFact } from '../server/warehouse/lease-facts-persist';
 import { gradeLease } from '../server/warehouse/lease-grade';
+import { UncheckedPages } from '../server/warehouse/lease-page-text';
 import {
   Manifest,
   documentStates,
   extractLease,
+  pictureName,
   pilotDbPath,
   scanManifest,
   signOffDocument,
@@ -49,7 +53,19 @@ try {
   const command = process.argv[2];
   if (command === 'scan') {
     const manifest = Manifest.parse(readJson(need('manifest')));
-    for (const w of await scanManifest(db, manifest)) console.warn(`CHECK  ${w}`);
+    const warnings = await scanManifest(db, manifest).catch((e: unknown) => {
+      if (e instanceof UncheckedPages) {
+        // A new folder each time, so a picture from an earlier scan is never taken for this one's.
+        const folder = join('data', 'lease-pilot', 'pages-to-check', manifest.leaseCanonicalId, new Date().toISOString().replaceAll(':', '-'));
+        mkdirSync(folder, { recursive: true });
+        for (const { path, page, png } of e.pages) {
+          writeFileSync(join(folder, pictureName(manifest, path, page)), Buffer.from(png, 'base64'));
+        }
+        console.error(`Pictures of the pages to check are in ${folder}`);
+      }
+      throw e;
+    });
+    for (const w of warnings) console.warn(`CHECK  ${w}`);
     console.log(`${manifest.documents.length} document(s) registered for ${manifest.leaseCanonicalId}`);
   } else if (command === 'extract') {
     const lease = need('lease');

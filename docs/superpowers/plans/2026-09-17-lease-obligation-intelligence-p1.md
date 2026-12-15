@@ -4071,6 +4071,8 @@ npm run leases -- scan --manifest data/lease-pilot/example-lease-1.manifest.json
 npm run leases -- extract --lease example-lease-1
 ```
 
+If the scan stops and names pages to check, part of those pages may be missing. It saves a picture of each in `data/lease-pilot/pages-to-check/`. Compare each picture with the original. If nothing is missing, add `"checkedPages": [1, 2]` to that document in the manifest and scan again. Starting a scan drops the lease's earlier approvals; only a scan that finishes records them.
+
 Resolve every `CHECK` line before extracting. If extraction stops with "no signed page was found", look at the document before touching the manifest: either the manifest or the review is wrong, and both matter. Read the reported signature state too: `incomplete` means at least one signature line is blank.
 
 - [ ] **Step 5: Grade before anyone verifies a fact**

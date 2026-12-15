@@ -40,3 +40,51 @@ export function writeFixturePdf(path: string, pages: string[] = FIXTURE_PAGES): 
   pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefAt}\n%%EOF\n`;
   writeFileSync(path, pdf, 'latin1');
 }
+
+/** A 16x16 black JPEG 2000 image: the format many office scanners store pages in. */
+export const BLACK_JPX = Buffer.from(
+  'AAAADGpQICANCocKAAAAFGZ0eXBqcDIgAAAAAGpwMiAAAAAtanAyaAAAABZpaGRyAAAAEAAAABAAAQcHAAAAAAAPY29scgEAAAAAABEAAACUanAyY/9P/1EAKQAAAAAAEAAAABAAAAAAAAAAAAAAABAAAAAQAAAAAAAAAAAAAQcBAf9SAAwAAAABAAQEBAAB/1wAEEBASEhQSEhQSEhQSEhQ/2QAJQABQ3JlYXRlZCBieSBPcGVuSlBFRyB2ZXJzaW9uIDIuNS40/5AACgAAAAAAFgAB/5PfgAgHgICAgP/Z',
+  'base64',
+);
+
+export interface DrawnPage {
+  /** The page's drawing commands. Text can use /F1; `image` is /Im0. */
+  content: string;
+  image?: { dict: string; data: Buffer };
+  /** Draw `content` through a fill pattern, or as the letter "a" of a font, instead of straight onto the page. */
+  through?: 'pattern' | 'font';
+  font?: string;
+}
+
+/** Pages drawn by hand, so a test can make one part of a page impossible to draw. */
+export function writeDrawnPdf(path: string, pages: DrawnPage[]): void {
+  const chunks: Buffer[] = [Buffer.from('%PDF-1.5\n')];
+  const offsets: number[] = [];
+  const size = () => chunks.reduce((n, c) => n + c.length, 0);
+  const add = (head: string, stream?: Buffer) => {
+    offsets.push(size());
+    chunks.push(Buffer.from(`${offsets.length} 0 obj\n${head}\n`));
+    if (stream) chunks.push(Buffer.from('stream\n'), stream, Buffer.from('\nendstream\n'));
+    chunks.push(Buffer.from('endobj\n'));
+  };
+  add('<< /Type /Catalog /Pages 2 0 R >>');
+  add(`<< /Type /Pages /Kids [${pages.map((_, i) => `${4 + i * 4} 0 R`).join(' ')}] /Count ${pages.length} >>`);
+  add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>');
+  pages.forEach(({ content, image, through, font = '3 0 R' }, i) => {
+    const id = 4 + i * 4;
+    const xobject = image ? `/XObject << /Im0 ${id + 2} 0 R >>` : '';
+    const letter = `<< /Type /Font /Subtype /Type3 /FontBBox [0 0 612 792] /FontMatrix [1 0 0 1 0 0] /CharProcs << /a ${id + 3} 0 R >> /Encoding << /Differences [97 /a] >> /FirstChar 97 /LastChar 97 /Widths [612] /Resources << ${xobject} >> >>`;
+    add(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents ${id + 1} 0 R /Resources << /Font << /F1 ${font} /F3 ${letter} >> /Pattern << /P0 ${id + 3} 0 R >> ${xobject} >> >>`);
+    const shown = through === 'pattern' ? '/Pattern cs /P0 scn 0 0 612 792 re f' : through === 'font' ? 'BT /F3 1 Tf (a) Tj ET' : content;
+    add(`<< /Length ${shown.length} >>`, Buffer.from(shown));
+    const data = image?.data ?? Buffer.alloc(0);
+    add(`<< /Type /XObject /Subtype /Image ${image?.dict ?? '/Width 1 /Height 1'} /Length ${data.length} >>`, data);
+    const inside = through === 'font' ? `612 0 d0 ${content}` : content;
+    const tile = `/PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 612 792] /XStep 612 /YStep 792 /Resources << /Font << /F1 3 0 R >> ${xobject} >>`;
+    add(`<< ${through === 'font' ? '' : tile} /Length ${inside.length} >>`, Buffer.from(inside));
+  });
+  const xrefAt = size();
+  const rows = offsets.map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('');
+  chunks.push(Buffer.from(`xref\n0 ${offsets.length + 1}\n0000000000 65535 f \n${rows}trailer\n<< /Size ${offsets.length + 1} /Root 1 0 R >>\nstartxref\n${xrefAt}\n%%EOF\n`));
+  writeFileSync(path, Buffer.concat(chunks));
+}
