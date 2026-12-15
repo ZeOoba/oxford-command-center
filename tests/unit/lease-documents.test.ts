@@ -38,13 +38,16 @@ describe('hasGuarantyTitle', () => {
   it.each(['GUARANTY OF LEASE AGREEMENT', 'UNCONDITIONAL GUARANTY OF PAYMENT AND PERFORMANCE', 'JOINDER BY GUARANTOR', 'GUARANTY.',
     'Guaranty of Lease', 'Personal Guaranty', 'Exhibit C - Guaranty of Payment and Performance',
     'Exhibit 3 - Guaranty of Lease', 'Exhibit C-1 - Guaranty of Lease',
-    'EXHIBIT C-GUARANTY OF LEASE', 'Exhibit C\u2013Guaranty of Lease', 'EXHIBIT "C"-GUARANTY', 'EXHIBIT GUARANTY OF LEASE', 'ADDENDUM GUARANTY', 'Guaranty of Lease dated January 1, 2024', 'Unconditional Guaranty in Favor of Landlord'])(
+    'EXHIBIT C-GUARANTY OF LEASE', 'Exhibit C\u2013Guaranty of Lease', 'EXHIBIT "C"-GUARANTY', 'EXHIBIT GUARANTY OF LEASE', 'ADDENDUM GUARANTY', 'Guaranty of Lease dated January 1, 2024', 'Unconditional Guaranty in Favor of Landlord',
+    'Exhibit No. 2 - Guaranty of Lease', 'Appendix 2 - Guaranty of Lease', 'Rider 2 Guaranty of Lease', 'Exhibit 10(a) Guaranty',
+    'Exhibit C.1.2 Guaranty of Lease', 'Schedule 2.1(a) Guaranty', 'Guaranty Agreement 2024', 'Guaranty, Page 1',
+    'Appendix (b) Guaranty', 'Appendix (b): Guaranty', 'Exhibit No. 2 - Guaranty of lease', 'PARAGRAPH 3 GUARANTY OF LEASE'])(
     'recognizes "%s"',
     (title) => expect(hasGuarantyTitle(`page text\n${title}\nmore`)).toBe(true),
   );
   it.each(['Tenant shall cause the GUARANTY to be signed', 'GUARANTOR: NONE', 'GUARANTOR:', 'GUARANTY: NONE',
     'Guaranty: None', 'Guaranty: N/A', 'GUARANTY: N/A', 'Guaranty: Not Applicable', 'Guaranty: None Required',
-    'Article XXV Guaranty', 'Guaranty.', '25. Guaranty', 'Guaranty of even date herewith', 'The Guaranty shall survive'])('ignores "%s"', (line) =>
+    'Article XXV Guaranty', 'Guaranty.', '25. Guaranty', '25.1 Guaranty', 'Section 25 Guaranty', 'Paragraph 25 Guaranty', 'Clause 25 - Guaranty', 'Guaranty of even date herewith', 'The Guaranty shall survive'])('ignores "%s"', (line) =>
     expect(hasGuarantyTitle(line)).toBe(false),
   );
 });

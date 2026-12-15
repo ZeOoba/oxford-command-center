@@ -39,7 +39,39 @@ const NUMBER = `(?:\\d+|${Object.keys(NUMBER_WORDS).join('|')})`;
 /** "nine to twelve months", "180-270 days". */
 const RANGE_RE = new RegExp(`\\b${NUMBER} ?(?:to|or|and|-) ?${NUMBER}\\b`);
 
+const WORD_VALUES: Record<string, number> = {
+  ...NUMBER_WORDS, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, nineteen: 19,
+  twenty: 20, forty: 40, fifty: 50, seventy: 70, eighty: 80, hundred: 100, half: NaN,
+};
+const ANY_WORD = `(?:${Object.keys(WORD_VALUES).join('|')})`;
+const NUMBER_RUN_RE = new RegExp(`\\b${ANY_WORD}(?:(?: and |[ -])${ANY_WORD})*\\b|\\d+`, 'g');
+
+const MISSPELLED_TENS_RE = /\b(?!(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)\b)[a-z]+ty[ -](?:one|two|three|four|five|six|seven|eight|nine)\b/;
+
+/** "one hundred and eighty" is 180. NaN for words that are not one whole number, such as "six and one-half". */
+function runValue(run: string): number {
+  if (/\d/.test(run)) return Number(run);
+  return run.split(/ and |[ -]/).reduce((total, word) => {
+    const v = WORD_VALUES[word]!;
+    if (word === 'hundred') return total >= 1 && total <= 9 ? total * 100 : NaN;
+    const fits = total % 100 === 0 || (total % 10 === 0 && v < 10);
+    return fits ? total + v : NaN;
+  }, 0);
+}
+
+/** One end of a window, a fraction, or two numbers that differ: the quote does not state one plain period. */
+function isUnclearPeriod(text: string): boolean {
+  if (/(?:sooner|longer|greater) than|more then|within|during|up to|at most|maximum|exceed|in excess/.test(text)) return true;
+  if (/commencing|beginning|earliest|n(?:o|ot|or) (?:before|over|prior to)\b/.test(text)) return true;
+  if (/[.,/]\d|\ban? (?:day|month|year)\b|quarter|third|[\u00bc-\u00be\u2150-\u215e]/.test(text)) return true;
+  // "l80 days" is a misread 180, and "fourty-five (5)" a misspelled 45.
+  if (/[a-z]\d/.test(text) || MISSPELLED_TENS_RE.test(text)) return true;
+  const values = new Set((text.match(NUMBER_RUN_RE) ?? []).map(runValue));
+  return values.size > 1 || values.has(NaN);
+}
+
 function durationsIn(text: string): Set<string> {
+  if (isUnclearPeriod(text)) return new Set();
   // A window has two ends, and a "(6)" with no unit beside it is a period this cannot read. Either way, a person decides.
   if (/more than|earlier than|between|\(\d+\)(?! (?:calendar )?(?:day|month|year))/.test(text) || RANGE_RE.test(text)) return new Set();
   const unit = '(?:calendar )?(day|month|year)s?\\b';

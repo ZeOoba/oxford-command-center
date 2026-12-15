@@ -266,6 +266,7 @@ All commands are `npm run <script>`; [`package.json`](package.json) is the sourc
 | `warehouse:drift` | Compare the live warehouse against a fresh re-ingest |
 | `warehouse:import-loss-runs` | Import insurance loss-run / policy data (replaces placeholder fixtures, see [`docs/placeholder-data.md`](docs/placeholder-data.md)) |
 | `warehouse:import-pca` | Import the property-condition (PCA) register |
+| `leases` | Lease pilot: read signed leases, verify each term by hand, then compute notice and rent dates (separate database in `data/lease-pilot/`) |
 | `lease-market:ingest` / `lease-market:compute` | Ingest lease-market feed data / compute positioning |
 | `calibration:propose` / `calibration:promote` | Propose and promote calibration parameter changes |
 | `xref:seed` | Report unlinked lease-market entities; `-- --write` mirrors config-blessed links |

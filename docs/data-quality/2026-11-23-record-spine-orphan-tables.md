@@ -19,6 +19,10 @@ Evidence: `grep -rnE "(FROM|INTO|UPDATE|JOIN)\s+<table>\b" server scripts src` r
 each of the four outside the migration file. The only references are the migration's own schema
 test and `architecture/system-of-record.md`, which names them as systems of record.
 
+**Update 2026-12-14:** the table and grep above are as of 2026-11-23. The lease pilot (`npm run leases`,
+`server/warehouse/lease-*.ts`) now writes and reads `documents`, `lease_facts` and `obligations`, but only in its own
+database under `data/lease-pilot/`. They are still empty in the live warehouse.
+
 ## Recommendation: keep all four, no migration
 
 1. **`documents`, `lease_facts`, `obligations`: keep. Wire by executing Track 3**

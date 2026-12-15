@@ -14,8 +14,9 @@
  *   npm run leases -- signoff     --lease <id> --document <id> --actor <name> [--confirm yes]
  *   npm run leases -- obligations --lease <id>           dates, once every document is signed off
  */
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { renameSyncWithRetry } from '../server/lib/rename-retry';
 import { loadEnvFile } from '../server/load-env';
 import { openWarehouse } from '../server/warehouse/db';
 import { addFact, correctFact, rejectFact, verifyFact } from '../server/warehouse/lease-facts-persist';
@@ -29,6 +30,7 @@ import {
   signOffDocument,
   uncoveredFields,
   writeObligations,
+  type DocumentReport,
 } from '../server/warehouse/lease-pilot';
 
 function need(name: string): string {
@@ -50,13 +52,19 @@ try {
     console.log(`${manifest.documents.length} document(s) registered for ${manifest.leaseCanonicalId}`);
   } else if (command === 'extract') {
     const lease = need('lease');
-    const reports = await extractLease(db, lease);
-    writeFileSync(join('data', 'lease-pilot', `${lease}.review.json`), JSON.stringify(reports, null, 2));
-    for (const r of reports) {
+    const file = join('data', 'lease-pilot', `${lease}.review.json`);
+    // Read first, so a damaged file stops the run before any paid call. Documents no longer registered are dropped.
+    const registered = new Set(documentStates(db, lease).map((d) => d.path));
+    let reports = existsSync(file) ? (readJson(file) as DocumentReport[]).filter((o) => registered.has(o.path)) : [];
+    await extractLease(db, lease, {}, (r) => {
+      // Keep the other documents' reports: this run may stop before it reaches them.
+      reports = [...reports.filter((o) => o.path !== r.path), r];
+      writeFileSync(`${file}.tmp`, JSON.stringify(reports, null, 2));
+      renameSyncWithRetry(`${file}.tmp`, file);
       const marks = r.reviews.reduce((n, p) => n + p.marks.length, 0);
       console.log(r.path);
       console.log(`  signatures: ${r.signatures}  hand marks: ${marks}  needs a human: ${r.disputed.join(', ') || 'nothing'}`);
-    }
+    });
   } else if (command === 'grade') {
     const gold = readJson(need('gold')) as {
       leases: Array<{ leaseCanonicalId: string; expected: Record<string, unknown> }>;

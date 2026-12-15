@@ -103,9 +103,9 @@ export async function reviewPages(
     if (!res.ok) return res;
     const parsed = z.object({ pages: z.array(PageReview) }).safeParse(res.data);
     if (!parsed.success) return { ok: false, error: 'page review returned an unexpected shape' };
-    const got = parsed.data.pages;
+    const got = parsed.data.pages.sort((a, b) => a.page - b.page);
     // A skipped page is an unreviewed page. Fail instead of treating it as clean.
-    if (got.map((p) => p.page).sort((a, b) => a - b).join() !== numbers.join()) {
+    if (got.map((p) => p.page).join() !== numbers.join()) {
       return { ok: false, error: `page review did not cover pages ${numbers.join(', ')}` };
     }
     const unread = got.filter(
@@ -115,13 +115,28 @@ export async function reviewPages(
       return { ok: false, error: `page review left pages untranscribed: ${unread.map((p) => p.page).join(', ')}` };
     }
     // A scan's words are first known here. Stop before the next images leave.
-    const words = got.flatMap((p) => [p.transcription ?? '', ...p.marks.flatMap((m) => [m.typedText, m.handwrittenText])]);
-    const named = rosterBlock(words.join('\n'), input);
+    // A name can run from one page onto the next, or into a hand mark, so every page so far is read again in four ways.
+    reviews.push(...got);
+    const pages = reviews.map((p) => {
+      const typed = input.pages[p.page - 1] ?? '';
+      const usesText = !isTextless(typed) && (p.textLayerComplete || p.blank);
+      return {
+        blank: p.blank,
+        seen: p.transcription ?? '',
+        printed: usesText ? typed : p.blank ? '' : (p.transcription ?? ''),
+        marks: p.marks.flatMap((m) => [m.typedText, m.handwrittenText]),
+      };
+    });
+    const named = [
+      pages.flatMap((p) => [p.seen, ...p.marks]),
+      pages.map((p) => p.printed),
+      pages.map((p) => (p.blank ? '' : p.printed)), // a page of stamps must not come between the two halves
+      pages.flatMap((p) => [...p.marks, p.printed]),
+    ].reduce<string | null>((hit, texts) => hit ?? rosterBlock(texts.join('\n'), input), null);
     if (named) return { ok: false, error: named };
     // The person said there is no guaranty inside, but on a scan only now can that be checked.
-    const guaranty = got.find((p) => hasGuarantyTitle(p.transcription ?? ''));
+    const guaranty = got.find((p) => [p.transcription ?? '', ...p.marks.map((m) => m.handwrittenText)].some(hasGuarantyTitle));
     if (guaranty) return { ok: false, error: `page ${guaranty.page} looks like a guaranty. Split it out and scan again` };
-    reviews.push(...got);
     usage.tokensIn += res.usage.tokensIn;
     usage.tokensOut += res.usage.tokensOut;
   }

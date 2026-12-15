@@ -150,6 +150,8 @@ export async function extractLease(
   db: WarehouseDb,
   leaseId: string,
   opts: AiCallOptions = {},
+  /** Called as each document finishes, so its signature warning is not lost if a later document fails. */
+  onReport: (report: DocumentReport) => void = () => {},
 ): Promise<DocumentReport[]> {
   const docs = documentStates(db, leaseId);
   if (docs.length === 0) throw new Error(`no executed lease documents registered for ${leaseId}`);
@@ -198,6 +200,7 @@ export async function extractLease(
       });
       reports.push({ path: doc.path, disputed, signatures: merged.signatures, reviews: review.reviews });
     });
+    onReport(reports.at(-1)!);
   }
   return reports;
 }

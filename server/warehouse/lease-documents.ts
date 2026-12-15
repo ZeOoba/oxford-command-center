@@ -44,13 +44,21 @@ const GUARANTY_OF = /^(?:(?:absolute|continuing|unconditional|irrevocable|limite
  *  A lease's own "GUARANTOR: NONE" line is not one, and neither is its "Article XXV Guaranty" heading. */
 export function hasGuarantyTitle(text: string): boolean {
   return text.split('\n').some((full) => {
-    const line = full.trim().replace(/^(?:exhibit|schedule|addendum|attachment)\s+\W*[a-z0-9]{1,3}(?:[-.]\d+)?(?![a-z0-9])\W*/i, '');
+    const whole = full.trim();
+    const line = whole.replace(/^(?:exhibit|schedule|addendum|attachment)\s+\W*[a-z0-9]{1,3}(?:[-.]\d+)?(?![a-z0-9])\W*/i, '');
     if (NO_GUARANTY.test(line) || /^(?:article|section)\b/i.test(line)) return false;
     const words = line.split(/\s+/);
     // "Guaranty of Lease dated January 1, 2024" is a title; "Guaranty of even date herewith" is a wrapped sentence.
     const titled = words.length <= 10 && /^[A-Z]/.test(line) && GUARANTY_OF.test(line) && / of [A-Z]/.test(line);
-    const titleCase =
-      words.length <= 8 && !line.endsWith('.') && words.every((w) => /^(?:\W*[A-Z].*|\W+|of|and|the|for|by|to|in)$/.test(w));
+    // A number is part of a title ("Exhibit No. 2 - Guaranty"), unless it numbers a clause ("25. Guaranty", "Paragraph 25 Guaranty").
+    const clause = /^\W*(?:\d|paragraph\b|clause\b)/i.test(whole);
+    const word = clause
+      ? /^(?:\W*[A-Z].*|\W+|of|and|the|for|by|to|in)$/
+      : /^(?:\W*[A-Z0-9].*|\W+|\([a-z]+\)\W*|of|and|the|for|by|to|in|lease)$/;
+    const titleCase = [whole, line].some((s) => {
+      const parts = s.split(/\s+/);
+      return parts.length <= 8 && !s.endsWith('.') && parts.every((w) => word.test(w));
+    });
     const letters = line.toUpperCase().replace(/[^A-Z]/g, '');
     return titled || ((titleCase || !/[a-z]/.test(line)) && /GUARANT(Y|EE)|BYGUARANTOR/.test(letters));
   });

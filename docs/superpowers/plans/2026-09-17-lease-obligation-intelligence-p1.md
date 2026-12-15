@@ -42,7 +42,7 @@ The original plan (2026-09-17) was checked by running its own code and tests, an
 | Rent bumps dated from the free-text escalation clause | False rent bumps on the calendar for "none" and for bumps that do not fall on the anniversary | Rent bumps come only from verified, dated rent steps |
 | Accuracy scored by exact match on free text | Two correct wordings of "3% a year" score as wrong | Free text is graded by a person; a wrong value the pipeline flagged is scored apart from one it did not |
 
-Every code block below is the code on this branch: typechecked, linted and tested together (225 tests in the nine lease test files), with a stand-in for the API. No real lease has been sent to a model yet.
+Every code block below is the code on this branch: typechecked, linted and tested together (290 tests in the nine lease test files), with a stand-in for the API. No real lease has been sent to a model yet.
 
 ### Second pass: the adversarial review
 
@@ -351,13 +351,16 @@ describe('hasGuarantyTitle', () => {
   it.each(['GUARANTY OF LEASE AGREEMENT', 'UNCONDITIONAL GUARANTY OF PAYMENT AND PERFORMANCE', 'JOINDER BY GUARANTOR', 'GUARANTY.',
     'Guaranty of Lease', 'Personal Guaranty', 'Exhibit C - Guaranty of Payment and Performance',
     'Exhibit 3 - Guaranty of Lease', 'Exhibit C-1 - Guaranty of Lease',
-    'EXHIBIT C-GUARANTY OF LEASE', 'Exhibit C\u2013Guaranty of Lease', 'EXHIBIT "C"-GUARANTY', 'EXHIBIT GUARANTY OF LEASE', 'ADDENDUM GUARANTY', 'Guaranty of Lease dated January 1, 2024', 'Unconditional Guaranty in Favor of Landlord'])(
+    'EXHIBIT C-GUARANTY OF LEASE', 'Exhibit C\u2013Guaranty of Lease', 'EXHIBIT "C"-GUARANTY', 'EXHIBIT GUARANTY OF LEASE', 'ADDENDUM GUARANTY', 'Guaranty of Lease dated January 1, 2024', 'Unconditional Guaranty in Favor of Landlord',
+    'Exhibit No. 2 - Guaranty of Lease', 'Appendix 2 - Guaranty of Lease', 'Rider 2 Guaranty of Lease', 'Exhibit 10(a) Guaranty',
+    'Exhibit C.1.2 Guaranty of Lease', 'Schedule 2.1(a) Guaranty', 'Guaranty Agreement 2024', 'Guaranty, Page 1',
+    'Appendix (b) Guaranty', 'Appendix (b): Guaranty', 'Exhibit No. 2 - Guaranty of lease', 'PARAGRAPH 3 GUARANTY OF LEASE'])(
     'recognizes "%s"',
     (title) => expect(hasGuarantyTitle(`page text\n${title}\nmore`)).toBe(true),
   );
   it.each(['Tenant shall cause the GUARANTY to be signed', 'GUARANTOR: NONE', 'GUARANTOR:', 'GUARANTY: NONE',
     'Guaranty: None', 'Guaranty: N/A', 'GUARANTY: N/A', 'Guaranty: Not Applicable', 'Guaranty: None Required',
-    'Article XXV Guaranty', 'Guaranty.', '25. Guaranty', 'Guaranty of even date herewith', 'The Guaranty shall survive'])('ignores "%s"', (line) =>
+    'Article XXV Guaranty', 'Guaranty.', '25. Guaranty', '25.1 Guaranty', 'Section 25 Guaranty', 'Paragraph 25 Guaranty', 'Clause 25 - Guaranty', 'Guaranty of even date herewith', 'The Guaranty shall survive'])('ignores "%s"', (line) =>
     expect(hasGuarantyTitle(line)).toBe(false),
   );
 });
@@ -464,13 +467,21 @@ const GUARANTY_OF = /^(?:(?:absolute|continuing|unconditional|irrevocable|limite
  *  A lease's own "GUARANTOR: NONE" line is not one, and neither is its "Article XXV Guaranty" heading. */
 export function hasGuarantyTitle(text: string): boolean {
   return text.split('\n').some((full) => {
-    const line = full.trim().replace(/^(?:exhibit|schedule|addendum|attachment)\s+\W*[a-z0-9]{1,3}(?:[-.]\d+)?(?![a-z0-9])\W*/i, '');
+    const whole = full.trim();
+    const line = whole.replace(/^(?:exhibit|schedule|addendum|attachment)\s+\W*[a-z0-9]{1,3}(?:[-.]\d+)?(?![a-z0-9])\W*/i, '');
     if (NO_GUARANTY.test(line) || /^(?:article|section)\b/i.test(line)) return false;
     const words = line.split(/\s+/);
     // "Guaranty of Lease dated January 1, 2024" is a title; "Guaranty of even date herewith" is a wrapped sentence.
     const titled = words.length <= 10 && /^[A-Z]/.test(line) && GUARANTY_OF.test(line) && / of [A-Z]/.test(line);
-    const titleCase =
-      words.length <= 8 && !line.endsWith('.') && words.every((w) => /^(?:\W*[A-Z].*|\W+|of|and|the|for|by|to|in)$/.test(w));
+    // A number is part of a title ("Exhibit No. 2 - Guaranty"), unless it numbers a clause ("25. Guaranty", "Paragraph 25 Guaranty").
+    const clause = /^\W*(?:\d|paragraph\b|clause\b)/i.test(whole);
+    const word = clause
+      ? /^(?:\W*[A-Z].*|\W+|of|and|the|for|by|to|in)$/
+      : /^(?:\W*[A-Z0-9].*|\W+|\([a-z]+\)\W*|of|and|the|for|by|to|in|lease)$/;
+    const titleCase = [whole, line].some((s) => {
+      const parts = s.split(/\s+/);
+      return parts.length <= 8 && !s.endsWith('.') && parts.every((w) => word.test(w));
+    });
     const letters = line.toUpperCase().replace(/[^A-Z]/g, '');
     return titled || ((titleCase || !/[a-z]/.test(line)) && /GUARANT(Y|EE)|BYGUARANTOR/.test(letters));
   });
@@ -1168,6 +1179,41 @@ describe('quoteSupports', () => {
     [{ count: 5, unit: 'days' }, 'forty five days prior', false],
     [{ count: 10, unit: 'days' }, 'ten (10) business days prior', false],
     [{ count: 6, unit: 'months' }, 'not more than 12 months nor less than 6 months', false],
+    [{ count: 12, unit: 'months' }, 'not less than 6, nor over 12 months', false],
+    [{ count: 12, unit: 'months' }, 'minimum of 6 and maximum of 12 months', false],
+    [{ count: 12, unit: 'months' }, '9 through 12 months', false],
+    [{ count: 270, unit: 'days' }, 'not less than 180 nor greater than 270 days', false],
+    [{ count: 6, unit: 'months' }, 'not sooner than six (6) months prior', false],
+    [{ count: 12, unit: 'months' }, 'up to twelve (12) months prior', false],
+    [{ count: 180, unit: 'days' }, 'within 180 days prior to expiration', false],
+    [{ count: 6, unit: 'months' }, 'during the six months before expiration', false],
+    [{ count: 2, unit: 'years' }, '2 1/2 years', false],
+    [{ count: 5, unit: 'years' }, '1.5 years', false],
+    [{ count: 60, unit: 'days' }, 'one hundred, sixty days', false],
+    [{ count: 6, unit: 'months' }, 'a year and six months prior', false],
+    [{ count: 12, unit: 'months' }, 'six (12) months prior', false], // the words and the figure disagree
+    [{ count: 2, unit: 'years' }, 'two and one-half (2) years', false],
+    [{ count: 6, unit: 'months' }, 'six and one-half (6) months', false],
+    [{ count: 5, unit: 'days' }, 'fourty-five days prior', false],
+    [{ count: 5, unit: 'days' }, 'ninty five days prior', false],
+    [{ count: 12, unit: 'months' }, 'nine-twelve (12) months prior', false],
+    [{ count: 120, unit: 'days' }, 'one hundred eighty (120) days prior', false],
+    [{ count: 15, unit: 'days' }, 'forty-five (15) days prior', false],
+    [{ count: 12, unit: 'months' }, 'not before twelve (12) months prior', false],
+    [{ count: 5, unit: 'years' }, '.5 years', false],
+    [{ count: 2, unit: 'years' }, 'two and a quarter (2) years', false],
+    [{ count: 2, unit: 'years' }, 'two and a third (2) years', false],
+    [{ count: 2, unit: 'years' }, 'two and \u00bd (2) years', false],
+    [{ count: 5, unit: 'days' }, 'fourty-five (5) days prior', false],
+    [{ count: 80, unit: 'days' }, 'l80 days prior', false],
+    [{ count: 12, unit: 'months' }, 'beginning 12 months prior', false],
+    [{ count: 12, unit: 'months' }, 'not prior to 12 months before expiration', false],
+    [{ count: 12, unit: 'months' }, 'at the earliest twelve months prior', false],
+    [{ count: 12, unit: 'months' }, 'not more then 12 months prior', false],
+    [{ count: 120, unit: 'days' }, 'one hundred twenty (120) days prior', true],
+    [{ count: 90, unit: 'days' }, 'not later than ninety (90) days prior to the expiration of the Term', true],
+    [{ count: 180, unit: 'days' }, 'one hundred and eighty (180) calendar days prior', true],
+    [{ count: 25, unit: 'days' }, 'twenty-five (25) days prior', true],
   ])('%o against "%s" is %s', (value, quote, expected) => {
     expect(quoteSupports('duration', value, quote)).toBe(expected);
   });
@@ -1255,7 +1301,39 @@ const NUMBER = `(?:\\d+|${Object.keys(NUMBER_WORDS).join('|')})`;
 /** "nine to twelve months", "180-270 days". */
 const RANGE_RE = new RegExp(`\\b${NUMBER} ?(?:to|or|and|-) ?${NUMBER}\\b`);
 
+const WORD_VALUES: Record<string, number> = {
+  ...NUMBER_WORDS, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, nineteen: 19,
+  twenty: 20, forty: 40, fifty: 50, seventy: 70, eighty: 80, hundred: 100, half: NaN,
+};
+const ANY_WORD = `(?:${Object.keys(WORD_VALUES).join('|')})`;
+const NUMBER_RUN_RE = new RegExp(`\\b${ANY_WORD}(?:(?: and |[ -])${ANY_WORD})*\\b|\\d+`, 'g');
+
+const MISSPELLED_TENS_RE = /\b(?!(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)\b)[a-z]+ty[ -](?:one|two|three|four|five|six|seven|eight|nine)\b/;
+
+/** "one hundred and eighty" is 180. NaN for words that are not one whole number, such as "six and one-half". */
+function runValue(run: string): number {
+  if (/\d/.test(run)) return Number(run);
+  return run.split(/ and |[ -]/).reduce((total, word) => {
+    const v = WORD_VALUES[word]!;
+    if (word === 'hundred') return total >= 1 && total <= 9 ? total * 100 : NaN;
+    const fits = total % 100 === 0 || (total % 10 === 0 && v < 10);
+    return fits ? total + v : NaN;
+  }, 0);
+}
+
+/** One end of a window, a fraction, or two numbers that differ: the quote does not state one plain period. */
+function isUnclearPeriod(text: string): boolean {
+  if (/(?:sooner|longer|greater) than|more then|within|during|up to|at most|maximum|exceed|in excess/.test(text)) return true;
+  if (/commencing|beginning|earliest|n(?:o|ot|or) (?:before|over|prior to)\b/.test(text)) return true;
+  if (/[.,/]\d|\ban? (?:day|month|year)\b|quarter|third|[\u00bc-\u00be\u2150-\u215e]/.test(text)) return true;
+  // "l80 days" is a misread 180, and "fourty-five (5)" a misspelled 45.
+  if (/[a-z]\d/.test(text) || MISSPELLED_TENS_RE.test(text)) return true;
+  const values = new Set((text.match(NUMBER_RUN_RE) ?? []).map(runValue));
+  return values.size > 1 || values.has(NaN);
+}
+
 function durationsIn(text: string): Set<string> {
+  if (isUnclearPeriod(text)) return new Set();
   // A window has two ends, and a "(6)" with no unit beside it is a period this cannot read. Either way, a person decides.
   if (/more than|earlier than|between|\(\d+\)(?! (?:calendar )?(?:day|month|year))/.test(text) || RANGE_RE.test(text)) return new Set();
   const unit = '(?:calendar )?(day|month|year)s?\\b';
@@ -1438,6 +1516,80 @@ describe('reviewPages', () => {
     expect(calls).toBe(1);
   });
 
+  it('stops after the batch whose handwriting names a guaranty', async () => {
+    const marks = [{ ...mark('filled_blank'), handwrittenText: 'GUARANTY OF LEASE' }];
+    const first = [1, 2, 3, 4, 5].map((n) => review(n, { transcription: 'text', ...(n === 5 ? { marks } : {}) }));
+    const out = await run(Array<string>(10).fill(''), [first]);
+    expect(out).toMatchObject({ ok: false, error: expect.stringMatching(/page 5 looks like a guaranty/) as unknown });
+    expect(calls).toBe(1);
+  });
+
+  it.each([
+    ['listed out of order', [2, 1, 3, 4, 5], 1, 1],
+    ['with a hand mark between them', [1, 2, 3, 4, 5], 1, 1],
+    ['across two batches', [1, 2, 3, 4, 5], 5, 2],
+  ])('finds a confidential name split over two pages, %s', async (_name, order, split, expectedCalls) => {
+    const page = (n: number) =>
+      review(n, {
+        transcription: n === split ? 'regarding the SECRET' : n === split + 1 ? 'DEAL terms' : 'text',
+        marks: n === split ? [mark('filled_blank')] : [],
+      });
+    const answers = [order.map(page), [6, 7, 8, 9, 10].map(page), [11].map(page)];
+    const out = await run(Array<string>(11).fill(''), answers, (t) => /SECRET\s+DEAL/.test(t));
+    expect(out).toEqual({ ok: false, error: 'blocked: the text names a confidential deal' });
+    expect(calls).toBe(expectedCalls);
+  });
+
+  it('finds a confidential name split between a scanned page and a typed one', async () => {
+    const first = [1, 2, 3, 4, 5].map((n) => review(n, { transcription: n === 1 ? 'regarding the SECRET' : n === 2 ? null : 'text' }));
+    const out = await run(['', `DEAL terms. ${TYPED}`, '', '', '', ''], [first], (t) => /SECRET\s+DEAL/.test(t));
+    expect(out).toEqual({ ok: false, error: 'blocked: the text names a confidential deal' });
+  });
+
+  it.each([
+    ['a page and its own hand mark', { transcription: 'regarding the SECRET', marks: [{ ...mark('filled_blank'), typedText: 'DEAL' }] }, {}, {}],
+    ['a hand mark and the next page', { transcription: 'text', marks: [{ ...mark('filled_blank'), handwrittenText: 'SECRET' }] }, { transcription: 'DEAL terms' }, {}],
+    ['two pages with a blank page between', { transcription: 'regarding the SECRET' }, { blank: true }, { transcription: 'DEAL terms' }],
+  ])('finds a confidential name split between %s', async (_name, one, two, three) => {
+    const overs = [one, two, three];
+    const first = [1, 2, 3, 4, 5].map((n) => review(n, { transcription: 'text', ...overs[n - 1] }));
+    if ('blank' in two) first[1] = review(2, two);
+    const out = await run(['', STAMP, '', '', '', ''], [first], (t) => /SECRET\s+DEAL/.test(t));
+    expect(out).toEqual({ ok: false, error: 'blocked: the text names a confidential deal' });
+    expect(calls).toBe(1);
+  });
+
+  it.each([
+    ['handwriting on page 5 and page 6', { handwrittenText: 'SECRET' }, 'text', [], 'DEAL terms'],
+    ['page 5 and handwriting on page 6', null, 'the SECRET', [{ ...mark('filled_blank'), typedText: 'DEAL' }], 'text'],
+  ])('finds a confidential name split between %s', async (_name, over, fifth, sixthMarks, sixth) => {
+    const first = [1, 2, 3, 4, 5].map((n) =>
+      review(n, n === 5 ? { transcription: fifth, marks: over ? [{ ...mark('filled_blank'), ...over }] : [] } : { transcription: 'text' }));
+    const second = [6, 7, 8, 9, 10].map((n) => review(n, n === 6 ? { transcription: sixth, marks: sixthMarks } : { transcription: 'text' }));
+    const out = await run(Array<string>(11).fill(''), [first, second], (t) => /SECRET\s+DEAL/.test(t));
+    expect(out).toEqual({ ok: false, error: 'blocked: the text names a confidential deal' });
+    expect(calls).toBe(2);
+  });
+
+  it('finds a confidential name split around a blank page covered in stamps', async () => {
+    const first = [1, 2, 3, 4, 5].map((n) =>
+      review(n, n === 2 ? { blank: true } : { transcription: n > 3 ? 'text' : null }));
+    const out = await run([`${TYPED} the SECRET`, STAMP.repeat(6), `DEAL terms. ${TYPED}`, '', '', ''], [first], (t) => /SECRET\s+DEAL/.test(t));
+    expect(out).toEqual({ ok: false, error: 'blocked: the text names a confidential deal' });
+  });
+
+  it('reads a typed page the review wrongly calls blank', async () => {
+    const first = [1, 2, 3, 4, 5].map((n) => review(n, n === 1 ? { blank: true } : { transcription: n === 2 ? 'DEAL terms' : 'text' }));
+    const out = await run([`${TYPED} the SECRET`, '', '', '', '', ''], [first], (t) => /SECRET\s+DEAL/.test(t));
+    expect(out).toEqual({ ok: false, error: 'blocked: the text names a confidential deal' });
+  });
+
+  it('reads a typed page itself when its transcription comes back empty', async () => {
+    const first = [1, 2, 3, 4, 5].map((n) => review(n, { transcription: n === 1 ? '' : n === 2 ? 'DEAL terms' : 'text' }));
+    const out = await run([`${TYPED} the SECRET`, '', '', '', '', ''], [first], (t) => /SECRET\s+DEAL/.test(t));
+    expect(out).toEqual({ ok: false, error: 'blocked: the text names a confidential deal' });
+  });
+
   it('fails when the model skips a page', async () => {
     expect(await run([TYPED, TYPED], [[review(1)]])).toEqual({ ok: false, error: 'page review did not cover pages 1, 2' });
   });
@@ -1613,9 +1765,9 @@ export async function reviewPages(
     if (!res.ok) return res;
     const parsed = z.object({ pages: z.array(PageReview) }).safeParse(res.data);
     if (!parsed.success) return { ok: false, error: 'page review returned an unexpected shape' };
-    const got = parsed.data.pages;
+    const got = parsed.data.pages.sort((a, b) => a.page - b.page);
     // A skipped page is an unreviewed page. Fail instead of treating it as clean.
-    if (got.map((p) => p.page).sort((a, b) => a - b).join() !== numbers.join()) {
+    if (got.map((p) => p.page).join() !== numbers.join()) {
       return { ok: false, error: `page review did not cover pages ${numbers.join(', ')}` };
     }
     const unread = got.filter(
@@ -1625,13 +1777,28 @@ export async function reviewPages(
       return { ok: false, error: `page review left pages untranscribed: ${unread.map((p) => p.page).join(', ')}` };
     }
     // A scan's words are first known here. Stop before the next images leave.
-    const words = got.flatMap((p) => [p.transcription ?? '', ...p.marks.flatMap((m) => [m.typedText, m.handwrittenText])]);
-    const named = rosterBlock(words.join('\n'), input);
+    // A name can run from one page onto the next, or into a hand mark, so every page so far is read again in four ways.
+    reviews.push(...got);
+    const pages = reviews.map((p) => {
+      const typed = input.pages[p.page - 1] ?? '';
+      const usesText = !isTextless(typed) && (p.textLayerComplete || p.blank);
+      return {
+        blank: p.blank,
+        seen: p.transcription ?? '',
+        printed: usesText ? typed : p.blank ? '' : (p.transcription ?? ''),
+        marks: p.marks.flatMap((m) => [m.typedText, m.handwrittenText]),
+      };
+    });
+    const named = [
+      pages.flatMap((p) => [p.seen, ...p.marks]),
+      pages.map((p) => p.printed),
+      pages.map((p) => (p.blank ? '' : p.printed)), // a page of stamps must not come between the two halves
+      pages.flatMap((p) => [...p.marks, p.printed]),
+    ].reduce<string | null>((hit, texts) => hit ?? rosterBlock(texts.join('\n'), input), null);
     if (named) return { ok: false, error: named };
     // The person said there is no guaranty inside, but on a scan only now can that be checked.
-    const guaranty = got.find((p) => hasGuarantyTitle(p.transcription ?? ''));
+    const guaranty = got.find((p) => [p.transcription ?? '', ...p.marks.map((m) => m.handwrittenText)].some(hasGuarantyTitle));
     if (guaranty) return { ok: false, error: `page ${guaranty.page} looks like a guaranty. Split it out and scan again` };
-    reviews.push(...got);
     usage.tokensIn += res.usage.tokensIn;
     usage.tokensOut += res.usage.tokensOut;
   }
@@ -2647,6 +2814,16 @@ describe('extractLease', () => {
     expect(liveFacts(db, 'lease-1')).toEqual([]);
   });
 
+  it('reports a finished document even when a later one fails', async () => {
+    await scanManifest(db, manifest(LEASE, doc('other.pdf', { docType: 'amendment' })));
+    const [first, second] = [api({ signature: 'partial' }), api({ signature: 'none' })];
+    let sent = 0;
+    const fetchImpl: typeof fetch = (...args) => (++sent <= 3 ? first : second).fetchImpl(...args);
+    const seen: string[] = [];
+    await expect(extractLease(db, 'lease-1', { ...first, fetchImpl }, (r) => seen.push(r.signatures))).rejects.toThrow(/no signed page/);
+    expect(seen).toEqual(['incomplete']);
+  });
+
   it('stops before extraction when a scanned page turns out to be a guaranty', async () => {
     await scanManifest(db, manifest(LEASE));
     calls = 0;
@@ -3184,6 +3361,8 @@ export async function extractLease(
   db: WarehouseDb,
   leaseId: string,
   opts: AiCallOptions = {},
+  /** Called as each document finishes, so its signature warning is not lost if a later document fails. */
+  onReport: (report: DocumentReport) => void = () => {},
 ): Promise<DocumentReport[]> {
   const docs = documentStates(db, leaseId);
   if (docs.length === 0) throw new Error(`no executed lease documents registered for ${leaseId}`);
@@ -3232,6 +3411,7 @@ export async function extractLease(
       });
       reports.push({ path: doc.path, disputed, signatures: merged.signatures, reviews: review.reviews });
     });
+    onReport(reports.at(-1)!);
   }
   return reports;
 }
@@ -3582,8 +3762,9 @@ Create `scripts/lease-pilot.ts`:
  *   npm run leases -- signoff     --lease <id> --document <id> --actor <name> [--confirm yes]
  *   npm run leases -- obligations --lease <id>           dates, once every document is signed off
  */
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { renameSyncWithRetry } from '../server/lib/rename-retry';
 import { loadEnvFile } from '../server/load-env';
 import { openWarehouse } from '../server/warehouse/db';
 import { addFact, correctFact, rejectFact, verifyFact } from '../server/warehouse/lease-facts-persist';
@@ -3597,6 +3778,7 @@ import {
   signOffDocument,
   uncoveredFields,
   writeObligations,
+  type DocumentReport,
 } from '../server/warehouse/lease-pilot';
 
 function need(name: string): string {
@@ -3618,13 +3800,19 @@ try {
     console.log(`${manifest.documents.length} document(s) registered for ${manifest.leaseCanonicalId}`);
   } else if (command === 'extract') {
     const lease = need('lease');
-    const reports = await extractLease(db, lease);
-    writeFileSync(join('data', 'lease-pilot', `${lease}.review.json`), JSON.stringify(reports, null, 2));
-    for (const r of reports) {
+    const file = join('data', 'lease-pilot', `${lease}.review.json`);
+    // Read first, so a damaged file stops the run before any paid call. Documents no longer registered are dropped.
+    const registered = new Set(documentStates(db, lease).map((d) => d.path));
+    let reports = existsSync(file) ? (readJson(file) as DocumentReport[]).filter((o) => registered.has(o.path)) : [];
+    await extractLease(db, lease, {}, (r) => {
+      // Keep the other documents' reports: this run may stop before it reaches them.
+      reports = [...reports.filter((o) => o.path !== r.path), r];
+      writeFileSync(`${file}.tmp`, JSON.stringify(reports, null, 2));
+      renameSyncWithRetry(`${file}.tmp`, file);
       const marks = r.reviews.reduce((n, p) => n + p.marks.length, 0);
       console.log(r.path);
       console.log(`  signatures: ${r.signatures}  hand marks: ${marks}  needs a human: ${r.disputed.join(', ') || 'nothing'}`);
-    }
+    });
   } else if (command === 'grade') {
     const gold = readJson(need('gold')) as {
       leases: Array<{ leaseCanonicalId: string; expected: Record<string, unknown> }>;
@@ -3800,7 +3988,7 @@ npm run leases -- signoff --lease example-lease-1 --document <document-id> --act
 npm run leases -- obligations --lease example-lease-1
 ```
 
-Use `correct` for a wrong value, `reject` for a fact that should not exist, and `add` for a term the pipeline missed. If a document changes a term in a form that cannot be entered, such as a notice due on a fixed date, use `correct` or `add` with `--value null`. If an amendment only repeats an older term, verify it: rejecting it holds that term's dates back. `signoff` lists the fields with nothing recorded from that document. Check the document for each one, then repeat with `--confirm yes`. `obligations` writes nothing until every signed document is signed off, and prints a `HELD BACK` line for each date it could not support: work those out by hand. If a later document changes the option but the notice period still stands, `add` the period to that document. Three things the code cannot judge, so check them by hand for every lease:
+Use `correct` for a wrong value, `reject` for a fact that should not exist, and `add` for a term the pipeline missed. If a document changes a term in a form that cannot be entered, such as a notice due on a fixed date, use `correct` or `add` with `--value null`. If an amendment only repeats a term, check that the term is still the current one. If it is, verify it, because rejecting it holds that term's dates back. If another document changed the term in between, `correct` it to the current value: the last document controls, so verifying the old value would bring it back with no warning. `signoff` lists the fields with nothing recorded from that document. Check the document for each one, then repeat with `--confirm yes`. `obligations` writes nothing until every signed document is signed off, and prints a `HELD BACK` line for each date it could not support: work those out by hand. If a later document changes the option but the notice period still stands, `add` the period to that document. Three things the code cannot judge, so check them by hand for every lease:
 
 - each notice deadline against the lease, including that the renewal option still exists after any extension, and that it does not fall on a holiday (only weekends are adjusted)
 - each rent bump against the wording of the escalation clause, including bumps that are not listed. When an amendment touches the rent, the escalation or the term, the tool writes no bumps at all: work out every one by hand

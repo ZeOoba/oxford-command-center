@@ -186,6 +186,16 @@ describe('extractLease', () => {
     expect(liveFacts(db, 'lease-1')).toEqual([]);
   });
 
+  it('reports a finished document even when a later one fails', async () => {
+    await scanManifest(db, manifest(LEASE, doc('other.pdf', { docType: 'amendment' })));
+    const [first, second] = [api({ signature: 'partial' }), api({ signature: 'none' })];
+    let sent = 0;
+    const fetchImpl: typeof fetch = (...args) => (++sent <= 3 ? first : second).fetchImpl(...args);
+    const seen: string[] = [];
+    await expect(extractLease(db, 'lease-1', { ...first, fetchImpl }, (r) => seen.push(r.signatures))).rejects.toThrow(/no signed page/);
+    expect(seen).toEqual(['incomplete']);
+  });
+
   it('stops before extraction when a scanned page turns out to be a guaranty', async () => {
     await scanManifest(db, manifest(LEASE));
     calls = 0;

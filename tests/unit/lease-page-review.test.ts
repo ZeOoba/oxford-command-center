@@ -81,6 +81,80 @@ describe('reviewPages', () => {
     expect(calls).toBe(1);
   });
 
+  it('stops after the batch whose handwriting names a guaranty', async () => {
+    const marks = [{ ...mark('filled_blank'), handwrittenText: 'GUARANTY OF LEASE' }];
+    const first = [1, 2, 3, 4, 5].map((n) => review(n, { transcription: 'text', ...(n === 5 ? { marks } : {}) }));
+    const out = await run(Array<string>(10).fill(''), [first]);
+    expect(out).toMatchObject({ ok: false, error: expect.stringMatching(/page 5 looks like a guaranty/) as unknown });
+    expect(calls).toBe(1);
+  });
+
+  it.each([
+    ['listed out of order', [2, 1, 3, 4, 5], 1, 1],
+    ['with a hand mark between them', [1, 2, 3, 4, 5], 1, 1],
+    ['across two batches', [1, 2, 3, 4, 5], 5, 2],
+  ])('finds a confidential name split over two pages, %s', async (_name, order, split, expectedCalls) => {
+    const page = (n: number) =>
+      review(n, {
+        transcription: n === split ? 'regarding the SECRET' : n === split + 1 ? 'DEAL terms' : 'text',
+        marks: n === split ? [mark('filled_blank')] : [],
+      });
+    const answers = [order.map(page), [6, 7, 8, 9, 10].map(page), [11].map(page)];
+    const out = await run(Array<string>(11).fill(''), answers, (t) => /SECRET\s+DEAL/.test(t));
+    expect(out).toEqual({ ok: false, error: 'blocked: the text names a confidential deal' });
+    expect(calls).toBe(expectedCalls);
+  });
+
+  it('finds a confidential name split between a scanned page and a typed one', async () => {
+    const first = [1, 2, 3, 4, 5].map((n) => review(n, { transcription: n === 1 ? 'regarding the SECRET' : n === 2 ? null : 'text' }));
+    const out = await run(['', `DEAL terms. ${TYPED}`, '', '', '', ''], [first], (t) => /SECRET\s+DEAL/.test(t));
+    expect(out).toEqual({ ok: false, error: 'blocked: the text names a confidential deal' });
+  });
+
+  it.each([
+    ['a page and its own hand mark', { transcription: 'regarding the SECRET', marks: [{ ...mark('filled_blank'), typedText: 'DEAL' }] }, {}, {}],
+    ['a hand mark and the next page', { transcription: 'text', marks: [{ ...mark('filled_blank'), handwrittenText: 'SECRET' }] }, { transcription: 'DEAL terms' }, {}],
+    ['two pages with a blank page between', { transcription: 'regarding the SECRET' }, { blank: true }, { transcription: 'DEAL terms' }],
+  ])('finds a confidential name split between %s', async (_name, one, two, three) => {
+    const overs = [one, two, three];
+    const first = [1, 2, 3, 4, 5].map((n) => review(n, { transcription: 'text', ...overs[n - 1] }));
+    if ('blank' in two) first[1] = review(2, two);
+    const out = await run(['', STAMP, '', '', '', ''], [first], (t) => /SECRET\s+DEAL/.test(t));
+    expect(out).toEqual({ ok: false, error: 'blocked: the text names a confidential deal' });
+    expect(calls).toBe(1);
+  });
+
+  it.each([
+    ['handwriting on page 5 and page 6', { handwrittenText: 'SECRET' }, 'text', [], 'DEAL terms'],
+    ['page 5 and handwriting on page 6', null, 'the SECRET', [{ ...mark('filled_blank'), typedText: 'DEAL' }], 'text'],
+  ])('finds a confidential name split between %s', async (_name, over, fifth, sixthMarks, sixth) => {
+    const first = [1, 2, 3, 4, 5].map((n) =>
+      review(n, n === 5 ? { transcription: fifth, marks: over ? [{ ...mark('filled_blank'), ...over }] : [] } : { transcription: 'text' }));
+    const second = [6, 7, 8, 9, 10].map((n) => review(n, n === 6 ? { transcription: sixth, marks: sixthMarks } : { transcription: 'text' }));
+    const out = await run(Array<string>(11).fill(''), [first, second], (t) => /SECRET\s+DEAL/.test(t));
+    expect(out).toEqual({ ok: false, error: 'blocked: the text names a confidential deal' });
+    expect(calls).toBe(2);
+  });
+
+  it('finds a confidential name split around a blank page covered in stamps', async () => {
+    const first = [1, 2, 3, 4, 5].map((n) =>
+      review(n, n === 2 ? { blank: true } : { transcription: n > 3 ? 'text' : null }));
+    const out = await run([`${TYPED} the SECRET`, STAMP.repeat(6), `DEAL terms. ${TYPED}`, '', '', ''], [first], (t) => /SECRET\s+DEAL/.test(t));
+    expect(out).toEqual({ ok: false, error: 'blocked: the text names a confidential deal' });
+  });
+
+  it('reads a typed page the review wrongly calls blank', async () => {
+    const first = [1, 2, 3, 4, 5].map((n) => review(n, n === 1 ? { blank: true } : { transcription: n === 2 ? 'DEAL terms' : 'text' }));
+    const out = await run([`${TYPED} the SECRET`, '', '', '', '', ''], [first], (t) => /SECRET\s+DEAL/.test(t));
+    expect(out).toEqual({ ok: false, error: 'blocked: the text names a confidential deal' });
+  });
+
+  it('reads a typed page itself when its transcription comes back empty', async () => {
+    const first = [1, 2, 3, 4, 5].map((n) => review(n, { transcription: n === 1 ? '' : n === 2 ? 'DEAL terms' : 'text' }));
+    const out = await run([`${TYPED} the SECRET`, '', '', '', '', ''], [first], (t) => /SECRET\s+DEAL/.test(t));
+    expect(out).toEqual({ ok: false, error: 'blocked: the text names a confidential deal' });
+  });
+
   it('fails when the model skips a page', async () => {
     expect(await run([TYPED, TYPED], [[review(1)]])).toEqual({ ok: false, error: 'page review did not cover pages 1, 2' });
   });
