@@ -5,7 +5,12 @@
  * scripts/ar-import.ts. Built for a scheduled task: no prompts, no running server required.
  *
  * Per-run pipeline:
- *   scan AR_INBOX/*.pdf + *.xlsx — TWO parse branches, then a shared attribute/write path
+ *   scan AR_INBOX/*.pdf + *.xlsx + *.xls — TWO parse branches, then a shared attribute/write path
+ *     → Rent Manager "Delinquency (Detail)" workbooks are read up front (scanRentManagerReports): .xls
+ *       via python-calamine (server/ar/xls-read), stamped with a provenance label taken from inside the
+ *       file (server/ar/rm-report-series), and duplicate exports are archived unimported.
+ *       An .xls in any other format is quarantined. Any other file type is named in a warning and left
+ *       in the inbox.
  *     → xlsx: ExcelJS → ordered detect (each detector's row-1 check is disjoint, so the order is
  *             chosen for readability/frequency, not correctness):
  *               · rent-manager-delinquency  ("Delinquency (Detail)")
@@ -71,20 +76,29 @@
  */
 
 import { existsSync, readFileSync, writeFileSync, mkdirSync, readdirSync, statSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { join, basename, dirname } from 'node:path';
 import ExcelJS from 'exceljs';
 import { extractPdfText } from '../server/ar/pdf-extract';
 import { parseArAging, isGarbageExtraction, extractAsOfDateFromFilename, type ArAgingRow } from '../server/ar/ar-aging';
-import { detectRentManagerDelinquencyDetail, parseRentManagerWorksheet, type SubtotalMismatch } from '../server/ar/rent-manager-delinquency';
+import { detectRentManagerDelinquencyDetail, parseRentManagerWorksheet, type RentManagerParseResult, type RentManagerRow, type ReportAudience, type SubtotalMismatch } from '../server/ar/rent-manager-delinquency';
+import { readXlsWorkbook } from '../server/ar/xls-read';
+import { coversOnlyPartOfSeries, nameMismatch, planRentManagerReports, provenanceLabel, splitBySeries, type RmReport } from '../server/ar/rm-report-series';
+import { hasReportDate, withPastAccountTag } from '../server/ar/report-label';
+import { loadMemory, saveMemory } from '../server/ar/import-memory';
+import { applyReports, reviewsSuperseded, type ParsedReport } from '../server/ar/apply-reports';
+import { partitionPastTenantRows, type RosterLease } from '../server/ar/past-tenants';
+import type { UnwrittenRow } from '../server/ar/plan-arrears-writes';
+import { loadEvidence, saveEvidence } from '../server/ar/all-tenants-evidence';
+import { rowTotal, type SkippedRow } from '../server/ar/skipped-rows';
+import { mergeByLease } from '../server/ar/merge-buckets';
 import { detectDelinquencyTransactional, parseDelinquencyTransactional } from '../server/ar/delinquency-transactional';
 import { detectDelinquencyBucketed, parseDelinquencyBucketed, type BucketedUnitRow } from '../server/ar/delinquency-bucketed';
 import { resolveByUnit, unitCandidates, expandUnitTokens, type UnitLease, type UnitResolution } from '../server/ar/resolve-by-unit';
 import { isDeadLease } from '../server/ar/lease-liveness';
 import { partitionArRows, type ArReviewRow } from '../server/ar/partition-confidence';
-import { resolveLatestArrears, filterAgainstPersisted } from '../server/ar/resolve-latest';
-import { applyWritesAndClears, type SweepReportInfo } from '../server/ar/clear-dropped-leases';
-import { loadCache, saveCache, cacheKey } from '../server/ar/mapping-cache';
-import { arOnlyUnitLeases, loadArOnlyLeases } from '../server/ar/ar-only-leases';
+import { loadCache, saveCache, cacheKey, pastCacheKey } from '../server/ar/mapping-cache';
+import { arOnlyOutsideRoster, arOnlyUnitLeases, loadArOnlyLeases } from '../server/ar/ar-only-leases';
 import { loadOverlay, saveOverlay, overlayPath, evaluateOverlayPrecondition } from '../server/overlay';
 import { deriveArBalances } from '../server/ar/derive-ar-balances';
 import { renameSyncWithRetry } from '../server/lib/rename-retry';
@@ -98,6 +112,8 @@ const AR_ROOT = dirname(INBOX);
 const PROCESSED = join(AR_ROOT, 'processed');
 const FAILED = join(AR_ROOT, 'failed');
 const REVIEW_QUEUE = join(AR_ROOT, 'review-queue.json');
+const EVIDENCE = join(AR_ROOT, 'all-tenants-evidence.json');
+const MEMORY = join(AR_ROOT, 'import-memory.json');
 
 export interface QueuedReview extends ArReviewRow {
   sourceFile: string;
@@ -209,6 +225,103 @@ export function loadUnitLeasesFromSnapshot(): UnitLease[] {
   // AR-only leases join as Expired siblings: a unit-only row on a suite re-let after the former tenant
   // left becomes ambiguous (review) instead of auto-writing that tenant's debt onto the new lease.
   return [...roster, ...arOnlyUnitLeases(loadArOnlyLeases(), roster.map((l) => l.id))];
+}
+
+/** Every lease a past-tenant row could belong to, with its liveness: the whole roster, ended leases
+ *  included, plus the AR-only former tenants (never live). */
+export function loadRosterFromSnapshot(): RosterLease[] {
+  const snap = JSON.parse(readFileSync(SNAPSHOT_PATH, 'utf8')) as {
+    leases?: Array<{ id: string; tenantName: string; company: string | null; unit: string | null; status?: string | null; annualRent?: number | null; monthlyRent?: number | null }>;
+  };
+  const roster = (snap.leases ?? []).map((l) => ({ id: l.id, tenantName: l.tenantName, company: l.company ?? null, unit: l.unit ?? null, live: !isDeadLease(l) }));
+  const formerTenants = arOnlyOutsideRoster(loadArOnlyLeases(), roster.map((l) => l.id)).active;
+  return [...roster, ...formerTenants.map((l) => ({ id: l.id, tenantName: l.tenantName, company: l.company, unit: l.unit, live: false }))];
+}
+
+type RmScanEntry =
+  | { kind: 'report'; parsed: RentManagerParseResult; label: string; audience: ReportAudience; partial: boolean; fileCurrentTenants: readonly string[] }
+  | { kind: 'redundant'; reason: string }
+  | { kind: 'unusable'; reason: string };
+
+/** Read every Rent Manager "Delinquency (Detail)" workbook in the inbox before any row is attributed, so
+ *  that duplicate exports can be dropped as a set. A file absent from the result is not
+ *  one of these reports (a PDF, or an .xlsx in another format) and takes the caller's other branches. An
+ *  export spanning several series yields one entry per series (splitBySeries). */
+export async function scanRentManagerReports(files: readonly string[]): Promise<Map<string, RmScanEntry[]>> {
+  const entries = new Map<string, RmScanEntry[]>();
+  const place = new Map<string, { file: string; index: number }>(); // report id → its entry
+  const reports: RmReport[] = [];
+  const read: Array<{ file: string; parsed: RentManagerParseResult; sha256: string; refused: string | null }> = [];
+  for (const file of files) {
+    const isXls = /\.xls$/i.test(file);
+    if (!isXls && !/\.xlsx$/i.test(file)) continue;
+    try {
+      let workbook = new ExcelJS.Workbook();
+      if (isXls) workbook = readXlsWorkbook(file);
+      else await workbook.xlsx.readFile(file);
+      const ws = workbook.worksheets.find((w) => detectRentManagerDelinquencyDetail(w));
+      if (ws === undefined) {
+        if (isXls) entries.set(file, [{ kind: 'unusable', reason: 'xls format not recognized as Rent Manager "Delinquency (Detail)" — the only .xls report this feed reads' }]);
+        continue;
+      }
+      const parsed = parseRentManagerWorksheet(ws);
+      if (parsed.unsupportedReason || parsed.asOfDate === null || parsed.audience === null) {
+        entries.set(file, [{ kind: 'unusable', reason: `rent-manager-delinquency: ${parsed.unsupportedReason ?? 'no as-of line'}` }]);
+        continue;
+      }
+      const sha256 = createHash('sha256').update(readFileSync(file)).digest('hex');
+      read.push({ file, parsed, sha256, refused: nameMismatch(basename(file), parsed.properties) });
+    } catch (e) {
+      entries.set(file, [{ kind: 'unusable', reason: e instanceof Error ? e.message : String(e) }]);
+    }
+  }
+  // Byte-identical files are one report, whatever their names would make of them: keep a copy that can be
+  // read, named for its series if there is one.
+  const rank = (r: (typeof read)[number]): string => `${r.refused === null ? 0 : 1}${hasReportDate(basename(r.file)) ? 0 : 1}${r.file}`;
+  const keptBySha = new Map<string, string>();
+  for (const r of [...read].sort((a, b) => (rank(a) < rank(b) ? -1 : rank(a) > rank(b) ? 1 : 0))) {
+    const first = keptBySha.get(r.sha256);
+    if (first !== undefined) {
+      entries.set(r.file, [{ kind: 'redundant', reason: `identical to ${basename(first)}` }]);
+      continue;
+    }
+    keptBySha.set(r.sha256, r.file);
+    if (r.refused !== null) {
+      entries.set(r.file, [{ kind: 'unusable', reason: `rent-manager-delinquency: ${r.refused}` }]);
+      continue;
+    }
+    const { file, parsed, sha256 } = r;
+    const parts = splitBySeries(basename(file), parsed);
+    if (parts === null) {
+      entries.set(file, [{ kind: 'unusable', reason: 'rent-manager-delinquency: covers several properties, but some rows name none' }]);
+      continue;
+    }
+    const own: RmScanEntry[] = [];
+    const fileCurrentTenants = parsed.rows.filter((x) => !x.pastTenant).map((x) => x.tenant);
+    for (const [index, part] of parts.entries()) {
+      const label = provenanceLabel(basename(file), { audience: parsed.audience!, asOfDate: parsed.asOfDate!, properties: part.properties });
+      const partial = coversOnlyPartOfSeries(basename(file), part.properties);
+      const suffix = parts.length === 1 ? '' : `#${index}`;
+      own.push({ kind: 'report', parsed: part, label, audience: parsed.audience!, partial, fileCurrentTenants });
+      place.set(file + suffix, { file, index });
+      reports.push({
+        file,
+        id: file + suffix,
+        sha256: sha256 + suffix,
+        label,
+        audience: parsed.audience!,
+        asOfDate: parsed.asOfDate!,
+        rows: part.rows,
+        suspect: partial || part.propertyTotalMismatches.length > 0 || part.rows.some((x) => x.untied),
+      });
+    }
+    entries.set(file, own);
+  }
+  for (const [id, reason] of planRentManagerReports(reports)) {
+    const { file, index } = place.get(id)!;
+    entries.get(file)![index] = { kind: 'redundant', reason };
+  }
+  return entries;
 }
 
 // Format B's group-header text -> portfolio.json property id. EXPLICIT table, not a fuzzy/substring
@@ -338,9 +451,10 @@ export function buildBucketedReviewRow(args: {
   // 'constructor' must read undefined, not an inherited Object.prototype member.
   const rulings = candidates.flatMap((c) => {
     if (!c.tenantName) return [];
-    const key = cacheKey(c.tenantName);
-    const ruling = Object.hasOwn(cacheEntries, key) ? cacheEntries[key] : undefined;
-    return ruling === undefined ? [] : [`${key} → ${ruling}`];
+    return [cacheKey(c.tenantName), pastCacheKey(c.tenantName)].flatMap((key) => {
+      const ruling = Object.hasOwn(cacheEntries, key) ? cacheEntries[key] : undefined;
+      return ruling === undefined ? [] : [`${key} → ${ruling}`];
+    });
   });
   return {
     tenant: `${row.property ?? 'unknown property'} / ${row.unit}`,
@@ -477,6 +591,9 @@ function quarantine(pdf: string, reason: string): void {
   console.error(`  ✗ ${basename(pdf)} → failed/: ${reason}`);
 }
 
+const dollars = (r: Parameters<typeof rowTotal>[0]): string => `$${rowTotal(r).toFixed(2)}`;
+const listRows = (rows: readonly SkippedRow[]): string => [...new Set(rows.map((r) => `${r.tenant} at ${dollars(r)}`))].join(', ');
+
 async function main(): Promise<void> {
   // Writes manifest files (real firm data) in place: never on synthetic stand-ins outside CI / tests, or
   // it would mix real records into a seeded file (refute 2026-11-11, F13).
@@ -489,13 +606,9 @@ async function main(): Promise<void> {
     console.log('  Inbox created (was absent). No files to process.');
     return;
   }
-  // Sorted by mtime ASCENDING (oldest first): resolveLatestArrears's exact-as-of TIE-break keeps
-  // whichever row appears LATER in its input array — this only matches "the more recent drop" (the
-  // documented intent) if processing order actually tracks recency. readdirSync's own order is
-  // filesystem/name-dependent, NOT chronological (refute 2026-07-22/determinism: a corrected
-  // re-export saved as "AR_2026-07-15 (1).pdf" sorts BEFORE the original on NTFS name order and
-  // would otherwise lose a tie it should win). mtime is a real, if imperfect, proxy for "dropped more
-  // recently" — the closest thing available without parsing an as-of date from the report body text.
+  // Sorted by mtime, oldest first, so the log and the queue read in drop order. Nothing financial depends on
+  // it: reports are applied in report-date order (apply-reports.ts), and two that agree on one date are
+  // settled by preferredSource, never by which file arrived last.
   //
   // Stat ONCE per file into a plain array before sorting (refute round 2/determinism): statSync
   // INSIDE the comparator was called O(n log n) times, so (a) a file vanishing mid-sort — a real risk
@@ -504,8 +617,15 @@ async function main(): Promise<void> {
   // inbox had its mtime change BETWEEN comparator calls, violating the total-order contract sort()
   // requires and making the tie-break's outcome unspecified. A file that vanishes between the
   // readdirSync and the stat here is simply skipped (not fatal) — it will be picked up next sweep.
-  const files = readdirSync(INBOX)
-    .filter((f) => { const lower = f.toLowerCase(); return lower.endsWith('.pdf') || lower.endsWith('.xlsx'); })
+  const entries = readdirSync(INBOX, { withFileTypes: true });
+  const readable = (name: string): boolean => /\.(?:pdf|xlsx|xls)$/i.test(name);
+  for (const e of entries) {
+    if (e.isDirectory() || e.name.startsWith('.') || readable(e.name)) continue;
+    console.log(`  ⚠ ${e.name} — NOT READ: only .pdf, .xlsx and .xls reports are imported. Nothing in it reached the arrears data. Re-export it as .xlsx; it stays in the inbox.`);
+  }
+  const files = entries
+    .map((e) => e.name)
+    .filter(readable)
     .map((f) => join(INBOX, f))
     .flatMap((p) => {
       try {
@@ -517,7 +637,7 @@ async function main(): Promise<void> {
     .sort((a, b) => a.m - b.m)
     .map(({ p }) => p);
   if (files.length === 0) {
-    console.log('  No PDF/xlsx files in inbox — nothing to do.');
+    console.log('  No PDF/xlsx/xls files in inbox — nothing to do.');
     return;
   }
 
@@ -532,8 +652,12 @@ async function main(): Promise<void> {
     // that LOOKS like it ran (a per-file '✓' log line) but writes nothing useful.
     throw new Error(`Snapshot at ${SNAPSHOT_PATH} has zero leases — refusing to run against a degraded/partial snapshot. Wait for a full Brain refresh.`);
   }
+  const priorEvidence = loadEvidence(EVIDENCE);
+  const priorMemory = loadMemory(MEMORY);
   const cache = loadCache();
   const unitLeases = loadUnitLeasesFromSnapshot();
+  const roster = loadRosterFromSnapshot();
+  const rmScan = await scanRentManagerReports(files);
   console.log(`  ${files.length} file(s) · ${leases.length} lease(s) loaded`);
 
   // Accumulate across ALL files, then resolve once: AR aging is a point-in-time balance, so a lease
@@ -541,17 +665,33 @@ async function main(): Promise<void> {
   // — NEVER summed, or the same unpaid balance appearing on two consecutive agings would double-count.
   const allWrites: Array<{ leaseId: string; arrears: TenantArrears; tenant: string }> = [];
   let allReviews: QueuedReview[] = [];
-  const processed: string[] = [];
+  const processed = new Set<string>();
   const pdfBySourceFile = new Map<string, string>(); // basename -> full path, for the ambiguousTies handling below
-  // Every report successfully parsed this sweep (source file + as-of date), regardless of how many
-  // rows it produced — the input to computeDroppedLeaseClears below, which needs to know which
-  // report SERIES actually ran this sweep so it can retract a persisted balance for a tenant who
-  // dropped off a newer report of the same series.
-  const sweepReportInfos: SweepReportInfo[] = [];
+  // Every report parsed this sweep, with or without rows: apply-reports.ts works from this list alone, so no
+  // step can overlook a row another step knows about.
+  const reports: ParsedReport[] = [];
+  const fileOf = new Map<ParsedReport, string>();
   let totalSkipped = 0;
 
-  for (const file of files) {
-    const sourceFile = basename(file);
+  // In report-date order, so names learned from one report reach the next as they would over separate sweeps.
+  const reportDate = (file: string, rm: RmScanEntry | undefined): number =>
+    (rm?.kind === 'report' ? rm.parsed.asOfDate : extractAsOfDateFromFilename(file))?.getTime() ?? -Infinity;
+  const work = files
+    .flatMap((file) => (rmScan.get(file) ?? [undefined]).map((rm) => ({ file, rm, at: reportDate(file, rm) })))
+    .sort((a, b) => (a.at === b.at ? 0 : a.at - b.at));
+  for (const { file, rm } of work) {
+    if (rm?.kind === 'unusable') {
+      quarantine(file, rm.reason);
+      continue;
+    }
+    if (rm?.kind === 'redundant') {
+      console.log(`  ↷ ${basename(file)} — not imported: ${rm.reason}`);
+      processed.add(file);
+      continue;
+    }
+    const sourceFile = rm?.label ?? basename(file);
+    let pastRows: RentManagerRow[] = [];
+    let totalsTie = true;
     const isXlsx = file.toLowerCase().endsWith('.xlsx');
 
     let rows: ArAgingRow[];
@@ -562,7 +702,33 @@ async function main(): Promise<void> {
     // below exactly as before.
     let xlsxAsOfDate: Date | null = null;
 
-    if (isXlsx) {
+    if (rm !== undefined) {
+      const { parsed } = rm;
+      if (sourceFile !== basename(file)) console.log(`  ℹ ${basename(file)} recorded as '${sourceFile}'`);
+      if (rm.partial) {
+        console.log(`  ⚠ ${sourceFile}: covers only part of its series (${parsed.properties.join(', ')}), so its balances are imported but its silence clears nobody. Export every property of the series to clear paid-off tenants.`);
+      }
+      if (parsed.subtotalMismatches.length > 0) {
+        const detail: SubtotalMismatch[] = parsed.subtotalMismatches;
+        console.log(
+          `  ⚠ ${sourceFile}: ${detail.length} tenant subtotal mismatch(es) — computed buckets used anyway (see rent-manager-delinquency.ts docs): ${detail
+            .map((m) => `${m.tenant} (computed ${m.computedTotal} vs reported ${m.reportedTotal})`)
+            .join('; ')}`,
+        );
+      }
+      if (parsed.propertyTotalMismatches.length > 0) {
+        totalsTie = false;
+        console.log(
+          `  ⚠ ${sourceFile}: rows do not add up to the printed property total, so nothing in this series is cleared this sweep: ${parsed.propertyTotalMismatches
+            .map((m) => `${m.property ?? 'unknown property'} (computed ${m.computedTotal} vs printed ${m.reportedTotal ?? 'none'})`)
+            .join('; ')}`,
+        );
+      }
+      rows = parsed.rows.filter((r) => !r.pastTenant);
+      pastRows = parsed.rows.filter((r) => r.pastTenant);
+      format = `rent-manager-delinquency, ${rm.audience} tenants`;
+      xlsxAsOfDate = parsed.asOfDate;
+    } else if (isXlsx) {
       let workbook: ExcelJS.Workbook;
       try {
         workbook = new ExcelJS.Workbook();
@@ -571,17 +737,17 @@ async function main(): Promise<void> {
         quarantine(file, e instanceof Error ? e.message : String(e));
         continue;
       }
-      // Ordered detection: A (Rent Manager "Delinquency (Detail)", 5/8 real files) → C (Yardi "DB
-      // Caption" transactional, 2/8) → B (two-bucket unit-only "Delinquency", 1/8). Order is chosen
+      // Ordered detection: C (Yardi "DB Caption" transactional) → B (two-bucket unit-only
+      // "Delinquency"); A (Rent Manager "Delinquency (Detail)") was already taken by
+      // scanRentManagerReports above. Order is chosen
       // for readability/frequency, not correctness: each detector's own row-1 check is already
       // disjoint from the others (B requires an EXACT 'delinquency' match, which 'delinquency
-      // (detail)' fails; C requires a 'db caption:' prefix neither A nor B can produce), so no two
+      // (detail)' fails; C requires a 'db caption:' row, first or under an 'Aging Detail' title), so no two
       // can collide regardless of try-order.
-      const worksheet = workbook.worksheets.find((ws) => detectRentManagerDelinquencyDetail(ws));
-      const transactionalWs = worksheet ? undefined : workbook.worksheets.find((ws) => detectDelinquencyTransactional(ws));
-      const bucketedWs = worksheet || transactionalWs ? undefined : workbook.worksheets.find((ws) => detectDelinquencyBucketed(ws));
+      const transactionalWs = workbook.worksheets.find((ws) => detectDelinquencyTransactional(ws));
+      const bucketedWs = transactionalWs ? undefined : workbook.worksheets.find((ws) => detectDelinquencyBucketed(ws));
 
-      if (worksheet === undefined && transactionalWs === undefined && bucketedWs === undefined) {
+      if (transactionalWs === undefined && bucketedWs === undefined) {
         quarantine(
           file,
           'xlsx format not recognized as Rent Manager "Delinquency (Detail)", Yardi "DB Caption" transactional, or two-bucket "Delinquency" (Northwood-style)',
@@ -622,49 +788,36 @@ async function main(): Promise<void> {
             reviewCount++;
           }
         }
-        processed.push(file);
+        processed.add(file);
         pdfBySourceFile.set(sourceFile, file);
-        sweepReportInfos.push({ sourceFile, asOfDate, hadUnresolvedRow: reviewCount > 0 });
+        reports.push({
+          sourceFile,
+          asOfDate,
+          hadUnresolvedRow: reviewCount > 0,
+          rows: allWrites.filter((w) => w.arrears.sourceFile === sourceFile),
+          unwritten: [],
+          unresolvedPast: [],
+          halfOnly: new Set(),
+          currentHalves: new Map(),
+          skipped: [],
+          skippedPast: [],
+          full: false,
+          currentTenants: [],
+        });
         console.log(`  ✓ ${sourceFile} [delinquency-bucketed] — ${autoCount} auto · ${reviewCount} review · 0 skip`);
         continue;
       }
 
-      if (transactionalWs !== undefined) {
-        // Format C has no in-file as-of line, so aging is relative to the filename date; without one,
-        // every charge would silently age against "now" and report stale balances as current.
-        const asOfDate = extractAsOfDateFromFilename(file);
-        if (asOfDate === null) {
-          quarantine(file, 'DB Caption export carries no in-file as-of date and none could be derived from the filename — refusing to age charges against an assumed date');
-          continue;
-        }
-        rows = parseDelinquencyTransactional(transactionalWs, asOfDate);
-        format = 'delinquency-transactional';
-        xlsxAsOfDate = asOfDate;
-      } else {
-        // By elimination, not by re-checking `worksheet !== undefined`: the top-of-block guard
-        // already `continue`d when all three detectors miss, and the `bucketedWs` branch already
-        // `continue`d when THAT one hits — so reaching here with `transactionalWs` also undefined
-        // means `worksheet` is the only detector that could have matched. Written as a plain `else`
-        // (not `else if (worksheet !== undefined)`) so TypeScript can prove `rows`/`format` are
-        // definitely assigned by the end of this block without relying on that external reasoning —
-        // an `else if` here left a path where neither branch fires and both stay unassigned.
-        const parsed = parseRentManagerWorksheet(worksheet!);
-        if (parsed.unsupportedReason) {
-          quarantine(file, `rent-manager-delinquency: ${parsed.unsupportedReason}`);
-          continue;
-        }
-        if (parsed.subtotalMismatches.length > 0) {
-          const detail: SubtotalMismatch[] = parsed.subtotalMismatches;
-          console.log(
-            `  ⚠ ${sourceFile}: ${detail.length} tenant subtotal mismatch(es) — computed buckets used anyway (see rent-manager-delinquency.ts docs): ${detail
-              .map((m) => `${m.tenant} (computed ${m.computedTotal} vs reported ${m.reportedTotal})`)
-              .join('; ')}`,
-          );
-        }
-        rows = parsed.rows;
-        format = 'rent-manager-delinquency';
-        xlsxAsOfDate = parsed.asOfDate;
+      // Format C has no in-file as-of line, so aging is relative to the filename date; without one,
+      // every charge would silently age against "now" and report stale balances as current.
+      const asOfDate = extractAsOfDateFromFilename(file);
+      if (asOfDate === null) {
+        quarantine(file, 'DB Caption export carries no in-file as-of date and none could be derived from the filename — refusing to age charges against an assumed date');
+        continue;
       }
+      rows = parseDelinquencyTransactional(transactionalWs!, asOfDate);
+      format = 'delinquency-transactional';
+      xlsxAsOfDate = asOfDate;
     } else {
       let text: string;
       try {
@@ -686,8 +839,50 @@ async function main(): Promise<void> {
       format = parsed.format;
     }
 
-    const part = partitionArRows(rows, leases, cache.entries, allLeaseIds);
-    const asOfDate = isXlsx ? xlsxAsOfDate : extractAsOfDateFromFilename(file);
+    const isUntied = (r: RentManagerRow): boolean => r.untied === true;
+    const current = partitionArRows(rows.filter((r) => !isUntied(r)), leases, cache.entries, allLeaseIds);
+    // A tenant whose charges miss the printed subtotal lost some in reading: its balance would be written
+    // too low, or as zero. It goes to review, and its lease keeps the old record.
+    const untied = partitionArRows(rows.filter(isUntied), leases, cache.entries, allLeaseIds);
+    const untiedReview: ArReviewRow[] = untied.write.map((w) => ({
+      tenant: w.tenant,
+      property: rows.find((r) => isUntied(r) && w.tenant.startsWith(r.tenant))?.property ?? null,
+      d30: w.arrears.d30,
+      d60: w.arrears.d60,
+      d90: w.arrears.d90,
+      d90plus: w.arrears.d90plus,
+      proposedLeaseId: w.leaseId,
+      proposedCandidate: null,
+      confidence: 'none',
+      ambiguous: false,
+      reason: 'the charges read do not add up to the printed subtotal, so this balance was not written — open the report and check this tenant',
+    }));
+    const fileCurrentTenants = rm?.fileCurrentTenants ?? rows.map((r) => r.tenant);
+    const past = partitionPastTenantRows(pastRows, cache.entries, roster, fileCurrentTenants);
+    const unread = new Set([...untied.write.map((w) => w.leaseId), ...past.unresolved.filter((r) => r.untied).map((r) => r.ruledLeaseId)]);
+    const pastWrite = past.write.filter((w) => !unread.has(w.leaseId));
+    const pastLeaseIds = new Set(pastWrite.map((w) => w.leaseId));
+    const pastNames = new Set(past.unresolved.map((r) => cacheKey(r.tenant)));
+    const namesakes = rows.filter((r) => pastNames.has(cacheKey(r.tenant)));
+    const halfOnly = new Set([
+      ...partitionArRows(namesakes, leases, cache.entries, allLeaseIds).write.map((w) => w.leaseId),
+      ...past.unresolved.flatMap((r) => (r.ruledLeaseId === undefined ? [] : [r.ruledLeaseId])),
+    ]);
+    const currentWrite = current.write.filter((w) => !unread.has(w.leaseId));
+    const unwritten: UnwrittenRow[] = [
+      ...rows
+        .filter(isUntied)
+        .flatMap((r) => partitionArRows([r], leases, cache.entries, allLeaseIds).write.map((w) => ({ leaseId: w.leaseId, property: r.property, past: false, untied: true }))),
+      ...past.unresolved.flatMap((r) => (r.ruledLeaseId === undefined ? [] : [{ leaseId: r.ruledLeaseId, property: r.property, past: true, untied: r.untied === true }])),
+    ];
+    // One report: a lease reached from both a current and a past account owes the sum, never a "tie".
+    const part = {
+      write: pastWrite.length === 0 ? currentWrite : mergeByLease([...currentWrite, ...pastWrite]),
+      review: [...current.review, ...untied.review, ...untiedReview, ...past.review],
+      skipped: current.skipped + untied.skipped + past.skipped,
+      learned: current.learned,
+    };
+    const asOfDate = isXlsx || rm !== undefined ? xlsxAsOfDate : extractAsOfDateFromFilename(file);
     if (asOfDate === null && part.write.length > 0) {
       // Refute round 2/edges: a null-stamped record SURVIVES overlay reload (fix #2 in this same
       // remediation made asOfDate round-trip) and conditions.ts's staleness gate treats a null asOf
@@ -699,21 +894,53 @@ async function main(): Promise<void> {
         : 'rename the export with its as-of date';
       console.log(`  ⚠ ${sourceFile} has no recoverable as-of date — ${part.write.length} row(s) will be written UNDATED (asOfDate=null), which suppresses portfolio-wide AR staleness alerting until a dated report follows. Please ${howToFix} to avoid this.`);
     }
-    for (const w of part.write) {
-      allWrites.push({ leaseId: w.leaseId, arrears: { ...w.arrears, asOfDate, sourceFile }, tenant: w.tenant });
-    }
+    const writes = part.write.map((w) => {
+      const label = pastLeaseIds.has(w.leaseId) ? withPastAccountTag(sourceFile) : sourceFile;
+      return { leaseId: w.leaseId, arrears: { ...w.arrears, asOfDate, sourceFile: label }, tenant: w.tenant };
+    });
+    allWrites.push(...writes);
     for (const r of part.review) allReviews.push({ ...r, sourceFile, queuedAt: nowIso });
     Object.assign(cache.entries, part.learned);
     totalSkipped += part.skipped;
-    processed.push(file);
+    processed.add(file);
     pdfBySourceFile.set(sourceFile, file);
     // Real defect fix (2026-09-06 round-3 self-review, MEDIUM): a cached SKIP is a durable,
     // already-resolved human decision ("never attribute this name"), not an ambiguous row — do
     // NOT fold `part.skipped` into hadUnresolvedRow, or a standing SKIP for a perpetually
     // reappearing non-tenant name (real example: "(Past) Example Movers, Inc.") would
     // exempt its whole series from clearing forever. Only a genuine review row counts.
-    sweepReportInfos.push({ sourceFile, asOfDate, hadUnresolvedRow: part.review.length > 0 });
+    // The leases a SKIP row names are held individually instead (skipped-rows.ts).
+    // An unmapped PAST row is not folded in either: it holds back only the leases it could be
+    // (past-tenants.ts). A report that does not tie to its own printed totals may have lost rows, so it
+    // proves nobody paid.
+    pdfBySourceFile.set(withPastAccountTag(sourceFile), file); // a conflict may name the tagged label
+    reports.push({
+      sourceFile,
+      asOfDate,
+      hadUnresolvedRow: current.review.length + untied.review.length + untiedReview.length > 0 || !totalsTie,
+      ...(rm === undefined ? {} : { audience: rm.audience, partial: rm.partial, properties: rm.parsed.properties }),
+      rows: writes,
+      unwritten,
+      unresolvedPast: past.unresolved,
+      halfOnly,
+      currentHalves: new Map(mergeByLease(currentWrite).filter((w) => pastLeaseIds.has(w.leaseId)).map((w) => [w.leaseId, w.arrears] as const)),
+      skipped: [...current.skippedRows, ...untied.skippedRows],
+      skippedPast: past.skippedRows,
+      full: rm !== undefined && !rm.partial && totalsTie,
+      currentTenants: fileCurrentTenants,
+    });
+    fileOf.set(reports[reports.length - 1]!, file);
     console.log(`  ✓ ${sourceFile} [${format}] — ${part.write.length} auto · ${part.review.length} review · ${part.skipped} skip`);
+  }
+
+  // Doubt about one part of a file is doubt about all of it: a row the importer could not place, or a printed
+  // total it could not reach, may belong to any part, so no part of that file proves anyone paid.
+  const doubtfulFiles = new Set(reports.filter((r) => r.hadUnresolvedRow).map((r) => fileOf.get(r)));
+  for (const r of reports) {
+    if (r.hadUnresolvedRow || !doubtfulFiles.has(fileOf.get(r))) continue;
+    r.hadUnresolvedRow = true;
+    r.full = false;
+    console.log(`  ⚠ ${r.sourceFile}: clears nobody this sweep — another part of the same file has a row in review or misses a printed total`);
   }
 
   // 2026-09-14 sweep, Fix B: a Format B review row that is the SAME source row (file · as-of · unit
@@ -730,58 +957,23 @@ async function main(): Promise<void> {
     allReviews = attributedDedup.kept;
   }
 
-  // Multi-unit rows within ONE report were already summed upstream (partition → mergeByLease). Across
-  // reports IN THIS SWEEP, the LATEST as-of supersedes for a given lease (resolveLatestArrears).
-  const { resolved, superseded, ambiguousTies } = resolveLatestArrears(allWrites);
-  if (superseded.length > 0) {
-    console.log(`  ℹ ${superseded.length} lease(s) appeared in multiple reports this sweep — kept the latest as-of, not summed: ${superseded.join(', ')}`);
-  }
-  // Refute round 3 (all 3 lenses): an ambiguous tie must never just vanish. Round 2's fix correctly
-  // refused to silently pick a side, but then let the outcome disappear entirely — not queued for
-  // review, contributing PDFs archived, exit 0. Two durable surfaces now, not a console line alone:
-  // (1) a review-queue row naming both totals and both source files, so a human sees it via the
-  // designed remediation surface without needing to read a scheduled task's console log; (2) the
-  // contributing PDFs are excluded from archival — left in the inbox — so the conflict keeps
-  // resurfacing every sweep (never silently resolved by moving the evidence out of reach) until a
-  // human resolves it or a decisively later report arrives.
-  const conflictPdfPaths = new Set<string>();
-  if (ambiguousTies.length > 0) {
-    console.log(`  ⚠ ${ambiguousTies.length} lease(s) SKIPPED — two reports this sweep share an as-of date but report DIFFERENT bucket totals (not auto-resolved, needs a human look): ${ambiguousTies.join(', ')}`);
-    for (const leaseId of ambiguousTies) {
-      const contributing = allWrites.filter((w) => w.leaseId === leaseId);
-      const sourceFiles = [...new Set(contributing.map((w) => w.arrears.sourceFile).filter((f): f is string => !!f))];
-      const totals = contributing.map((w) => w.arrears.d30 + w.arrears.d60 + w.arrears.d90 + w.arrears.d90plus);
-      allReviews.push({
-        tenant: contributing[0]?.tenant ?? leaseId,
-        property: null,
-        d30: 0,
-        d60: 0,
-        d90: 0,
-        d90plus: 0,
-        proposedLeaseId: leaseId,
-        proposedCandidate: null,
-        confidence: 'none',
-        ambiguous: true,
-        reason: `exact as-of tie with conflicting reports (${sourceFiles.join(' vs ') || 'unknown files'}) — totals disagree (${totals.join(' vs ')}); open both PDFs, pick the correct one, and re-import it manually`,
-        sourceFile: sourceFiles.join(' + ') || 'unknown',
-        queuedAt: nowIso,
-      });
-      for (const f of sourceFiles) {
-        const p = pdfBySourceFile.get(f);
-        if (p) conflictPdfPaths.add(p);
-      }
-    }
+  const superseded = reviewsSuperseded(reports);
+  const outdated = allReviews.filter((r) => superseded.has(r.sourceFile));
+  if (outdated.length > 0) {
+    console.log(`  ℹ ${outdated.length} review row(s) not queued — a newer full "All tenants" export of the same series is in this sweep and lists everyone who still owes: ${outdated.map((r) => r.tenant).join('; ')}`);
+    allReviews = allReviews.filter((r) => !superseded.has(r.sourceFile));
   }
 
+  const conflictPdfPaths = new Set<string>(); // inbox files that stay put: see the conflicts below
   let overlayWriteFailed = false;
   let writtenCount = 0;
   // Real defect fix (2026-09-06 adversarial review, MEDIUM): gating the whole overlay-load/clear
   // block on `resolved.length > 0` skipped the clear step entirely on a sweep whose only report(s)
   // parsed successfully but produced zero write-eligible rows (an all-paid-off single-property
   // drop) — exactly the case most likely to hold a stale ghost, and a realistic one given AR
-  // exports are pulled by hand, often one property at a time. Also gate on any report having been
+  // exports are pulled by hand, often one property at a time. Gate on any report having been
   // successfully parsed this sweep, regardless of row count.
-  if (resolved.length > 0 || sweepReportInfos.length > 0) {
+  if (reports.length > 0) {
     // Refute round 3/edges: loadOverlay() silently returns a clean/empty overlay on unparseable JSON
     // — a defensible default for a UI-driven mutation (a human would immediately notice an empty
     // app), but this feed is an UNATTENDED scheduled writer: loadOverlay-reset → merge this sweep's
@@ -809,10 +1001,75 @@ async function main(): Promise<void> {
       throw new Error(overlayCheck.reason);
     }
     const overlay = loadOverlay();
-    // resolveLatestArrears only sees rows collected THIS sweep. A stale report processed alone in a
-    // LATER sweep has no in-sweep competitor to lose to — filterAgainstPersisted closes that gap by
-    // comparing against what's already on disk for each lease (refute 2026-07-22, all 3 lenses).
-    const { toWrite, rejectedStale, undatedConflict, equalDateOverwrite } = filterAgainstPersisted(resolved, overlay.tenantArrears);
+    // Multi-unit rows within ONE report were already summed upstream (partition → mergeByLease). Across
+    // reports, and against what is on file, everything is worked through in report-date order
+    // (apply-reports.ts): the latest as-of supersedes, and a report older than the record never does
+    // (refute 2026-07-22, all 3 lenses).
+    const outcome = applyReports(overlay.tenantArrears, priorEvidence, reports, roster, cache.entries, priorMemory);
+    const { rejectedStale, undatedConflict, equalDateOverwrite } = outcome;
+    if (outcome.superseded.length > 0) {
+      console.log(`  ℹ ${outcome.superseded.length} lease(s) appeared in multiple reports this sweep — kept the latest as-of, not summed: ${outcome.superseded.join(', ')}`);
+    }
+    // Refute round 3 (all 3 lenses): a conflict must never just vanish. Two durable surfaces, not a console
+    // line alone: (1) a review-queue row naming the totals and source files; (2) the contributing files are
+    // excluded from archival — left in the inbox — so the conflict keeps resurfacing every sweep until a
+    // human resolves it or a decisively later report arrives.
+    const ties = outcome.conflicts.filter((c) => c.kind === 'disagree').map((c) => c.leaseId);
+    const separate = outcome.conflicts.filter((c) => c.kind === 'separate-accounts').map((c) => c.leaseId);
+    if (ties.length > 0) {
+      console.log(`  ⚠ ${ties.length} lease(s) SKIPPED — two reports this sweep share an as-of date but report DIFFERENT bucket totals (not auto-resolved, needs a human look): ${ties.join(', ')}`);
+    }
+    if (separate.length > 0) {
+      console.log(`  ⚠ ${separate.length} lease(s) SKIPPED — listed under different properties for one as-of date, so each amount may be only part of the debt (needs a human look): ${separate.join(', ')}`);
+    }
+    const onFile = outcome.conflicts.filter((c) => c.onFile === true).map((c) => c.leaseId);
+    if (onFile.length > 0) {
+      console.log(`  ⚠ ${onFile.length} lease(s) NOT updated — a report gives a different balance for the same as-of date as the record already imported from another report. The record is kept as first imported, which may be the lower amount: check both reports (in the review queue) and enter the balance by hand, or wait for a report with a later as-of date: ${onFile.join(', ')}`);
+    }
+    for (const { leaseId, kind, rows: contributing, onFile: againstRecord } of outcome.conflicts) {
+      const sourceFiles = [...new Set(contributing.map((w) => w.arrears.sourceFile).filter((f): f is string => !!f))];
+      const totals = contributing.map((w) => w.arrears.d30 + w.arrears.d60 + w.arrears.d90 + w.arrears.d90plus);
+      const files = sourceFiles.join(' vs ') || 'unknown files';
+      allReviews.push({
+        tenant: contributing[0]?.tenant ?? leaseId,
+        property: null,
+        d30: 0,
+        d60: 0,
+        d90: 0,
+        d90plus: 0,
+        proposedLeaseId: leaseId,
+        proposedCandidate: null,
+        confidence: 'none',
+        ambiguous: true,
+        reason: againstRecord
+          ? `the record already imported for this as-of date (${files}) and a newer import of the same date disagree (${totals.join(' vs ')}) — the record was kept as first imported, which may be the lower amount; nothing dated that day will change it, so check both reports and enter the right balance by hand, or wait for a report with a later as-of date`
+          : kind === 'disagree'
+            ? `exact as-of tie with conflicting reports (${files}) — totals disagree (${totals.join(' vs ')}); open both PDFs, pick the correct one, and re-import it manually`
+            : `listed under more than one property for the same as-of date (${files}; ${totals.join(' and ')}) — these may be separate accounts of one lease or two tenants of one name, so no balance was written; check the lease and correct its mapping, or export the whole series in one file`,
+        sourceFile: sourceFiles.join(' + ') || 'unknown',
+        queuedAt: nowIso,
+      });
+      // A conflict with the record on file is remembered (import-memory.ts), so its file need not stay.
+      for (const f of againstRecord ? [] : sourceFiles) {
+        const p = pdfBySourceFile.get(f);
+        if (p) conflictPdfPaths.add(p);
+      }
+    }
+    // An undated report's review row or owing SKIP row cannot be remembered by date, so its file stays in the
+    // inbox and holds again next sweep, as it held this one (wf_22abe9a0-fd5).
+    for (const f of outcome.undatedHolds) {
+      const p = pdfBySourceFile.get(f);
+      if (p) conflictPdfPaths.add(p);
+    }
+    if (outcome.undatedHolds.length > 0) {
+      console.log(`  ⚠ ${outcome.undatedHolds.length} undated file(s) LEFT IN THE INBOX — a row in review or an owing SKIP row stops clears of its series, and with no as-of date that hold can only be kept by reading the file again. Export it with an as-of date, or resolve the row, then remove it: ${outcome.undatedHolds.join(', ')}`);
+    }
+    if (outcome.keptCombined.length > 0) {
+      console.log(`  ⚠ ${outcome.keptCombined.length} lease(s) NOT updated — the record includes a past-account balance that this sweep's reports leave out or do not settle. An "All tenants" export of the whole series, with its past tenants ruled on and no SKIP on an account of theirs, updates them: ${outcome.keptCombined.join(', ')}`);
+    }
+    if (outcome.incomplete.length > 0) {
+      console.log(`  ⚠ ${outcome.incomplete.length} lease(s) NOT updated — one of their accounts on a report of that date does not add up to its printed subtotal, or that date's reports already disagreed about them. Nothing dated that day changes them; a report with a later as-of date does. Check the review row: ${outcome.incomplete.join(', ')}`);
+    }
     if (rejectedStale.length > 0) {
       console.log(`  ⚠ ${rejectedStale.length} lease(s) SKIPPED — a PERSISTED arrears record is already newer than this sweep's report (stale re-import blocked): ${rejectedStale.map((r) => r.leaseId).join(', ')}`);
     }
@@ -836,19 +1093,35 @@ async function main(): Promise<void> {
     // suppresses EVERY per-lease collections alert, not just that lease's own), a handful of
     // paid-off ghosts silently disabled collections alerting portfolio-wide. Zero-stamp them
     // instead — the read model already treats an all-zero record as "checked, current"
-    // (server/ar/derive-ar-balances.ts). `applyWritesAndClears` (not a manual merge here) computes
-    // the clear against the POST-write state and applies it last — round 3 found that computing
-    // clears against the pre-write map and merging `toWrite` in afterward let a same-sweep write
-    // sourced from an OLDER report of a series silently override a correct clear.
-    // Tied leases got no write above, so their rows are passed separately: a tie at the series' newest
-    // date must not read as "absent from the report" (OI-239).
-    const heldWrites = allWrites.filter((w) => ambiguousTies.includes(w.leaseId));
-    const { newArrears, clearedLeaseIds } = applyWritesAndClears(overlay.tenantArrears, sweepReportInfos, toWrite, heldWrites);
-    if (clearedLeaseIds.length > 0) {
-      console.log(`  ℹ ${clearedLeaseIds.length} lease(s) cleared — no fresh write this sweep from a newer report of the same, fully-attributed series: ${clearedLeaseIds.join(', ')}`);
+    // (server/ar/derive-ar-balances.ts). applyReports works out each date's clears after its writes.
+    // Saved before the balances: if this fails nothing is written and the files stay in the inbox.
+    if (reports.some((r) => r.audience === 'all' && r.asOfDate !== null)) saveEvidence(EVIDENCE, outcome.evidence);
+    const afterSweep = { ...overlay.tenantArrears, ...outcome.changed };
+    const held = outcome.held.filter((id) => Math.round(rowTotal(afterSweep[id]!) * 100) !== 0).map((id) => `${id} (${dollars(afterSweep[id]!)})`);
+    if (held.length > 0) {
+      console.log(
+        `  ⚠ ${held.length} lease(s) HELD, not cleared — absent from the newest report, but it cannot prove they paid. An "All tenants" export, a mapping or ruling for the past tenants on the last one, or a newer report of every series that lists them settles it. A SKIP keeps a lease whose own name it is held while that row still owes: ${held.join(', ')}`,
+      );
     }
-    if (toWrite.length > 0 || clearedLeaseIds.length > 0) {
-      overlay.tenantArrears = { ...overlay.tenantArrears, ...newArrears };
+    if (outcome.skipHeld.size > 0) {
+      // A $0 record is listed too: the report says that tenant owes.
+      const skipHeld = [...outcome.skipHeld].map(([id, rows]) => `${id} (${dollars(afterSweep[id]!)}; the report lists ${listRows(rows)})`);
+      console.log(
+        `  ⚠ ${skipHeld.length} lease(s) HELD, not cleared — a SKIP ruling keeps the tenant's row from being written, and that row still owes. Each shows the last balance imported. If the row is that lease, map its name to the lease in the AR mapping cache to update it: ${skipHeld.join(', ')}`,
+      );
+    }
+    if (outcome.cleared.length > 0) {
+      console.log(`  ℹ ${outcome.cleared.length} lease(s) cleared — no fresh write this sweep from a newer report of the same, fully-attributed series: ${outcome.cleared.join(', ')}`);
+    }
+    if (outcome.clearedDespiteSkip.size > 0) {
+      const named = [...outcome.clearedDespiteSkip].map(([id, rows]) => `${id} (${listRows(rows)})`);
+      console.log(`  ⚠ ${named.length} lease(s) cleared although an older report of another series has an owing SKIP row naming them. If that row is the lease, its balance is wrong; map the name to it: ${named.join(', ')}`);
+    }
+    if (outcome.unmatchedSkips.length > 0) {
+      console.log(`  ⚠ ${outcome.unmatchedSkips.length} owing SKIP row(s) matched no lease. If one is a lease cleared above, that balance is wrong; map the name to it: ${outcome.unmatchedSkips.map((r) => `${r.tenant} (${dollars(r)})`).join(', ')}`);
+    }
+    if (Object.keys(outcome.changed).length > 0) {
+      overlay.tenantArrears = afterSweep;
       const saved = await saveOverlay(overlay);
       if (!saved) {
         // Refute 2026-07-22/edges: saveOverlay deliberately returns false (never throws) on a write
@@ -859,10 +1132,13 @@ async function main(): Promise<void> {
         overlayWriteFailed = true;
         console.error('  ✗ FATAL: overlay save failed (disk/permissions) — the canonical write did NOT happen.');
       } else {
-        patchSnapshot(newArrears);
-        writtenCount = toWrite.length;
+        patchSnapshot(outcome.changed);
+        writtenCount = outcome.written.length;
       }
     }
+    // The memory describes the overlay just written, so it is saved only once that write succeeded: a retry
+    // after a failed save must still see the balances as they were before it (round 6).
+    if (!overlayWriteFailed) saveMemory(MEMORY, outcome.memory);
   }
   await saveCache(cache); // tenant-name→lease mappings learned this sweep — independent of the arrears write outcome above
 
@@ -885,7 +1161,7 @@ async function main(): Promise<void> {
   }
 
   console.log(
-    `\n${overlayWriteFailed ? '✗' : '✓'} Done — ${writtenCount} lease(s) written · ${allReviews.length} queued for review · ${totalSkipped} skipped · ${archivedCount}/${files.length} archived${conflictPdfPaths.size > 0 ? ` · ${conflictPdfPaths.size} left in inbox (ambiguous tie)` : ''}`,
+    `\n${overlayWriteFailed ? '✗' : '✓'} Done — ${writtenCount} lease(s) written · ${allReviews.length} queued for review · ${totalSkipped} skipped · ${archivedCount}/${files.length} archived${conflictPdfPaths.size > 0 ? ` · ${conflictPdfPaths.size} left in inbox (ambiguous tie or undated hold)` : ''}`,
   );
   if (allReviews.length > 0) {
     console.log(`  ⚠ ${allReviews.length} row(s) need a human map — see ${REVIEW_QUEUE}.`);

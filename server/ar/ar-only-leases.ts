@@ -36,7 +36,8 @@
 // NOI, WALT and vacancy figures are untouched. When the roster carries the same id again, the roster
 // lease wins everywhere and the registry entry is reported as a collision (stale, safe to remove).
 // RETIRING an entry (balance settled or written off): remove it from the registry AND flip the tenant's
-// mapping in data/ar-mapping-cache.json to "SKIP" (or delete it) in the same sitting. Removing only the
+// mapping in data/ar-mapping-cache.json to "SKIP" (or delete it) in the same sitting, under both its plain
+// key and its "past::" key when it has one. Removing only the
 // registry entry leaves the cache mapping dangling, and reconcile fails exactly as it did before.
 // FORMAT B NOTE: on a Format B (unit-only) property, an entry acts as an Expired sibling on its suite. A
 // unit-only row there goes to review, and that unresolved row exempts the whole report series from

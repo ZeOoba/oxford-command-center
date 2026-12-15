@@ -16,6 +16,7 @@
 // entrance skips the check.
 
 import type { TenantArrears } from '../../src/contracts/index';
+import { hasReportDate, labelAudience } from './report-label';
 
 export interface DatedArrearsWrite {
   leaseId: string;
@@ -60,8 +61,18 @@ function sameCents(x: number, y: number): boolean {
  *  (src/analytics/conditions.ts fires CRITICAL only on d90+d90plus, WARNING on d30+d60), so that
  *  "harmless" tie was silently flipping an alert tier on a scan-order coin-flip. Only a full
  *  bucket-vector match (to the cent) is a genuine, safe-to-resolve agreement. */
-function sameBuckets(a: TenantArrears, b: TenantArrears): boolean {
+export function sameBuckets(a: TenantArrears, b: TenantArrears): boolean {
   return sameCents(a.d30, b.d30) && sameCents(a.d60, b.d60) && sameCents(a.d90, b.d90) && sameCents(a.d90plus, b.d90plus);
+}
+
+/** Which of two agreeing same-date reports a record is attributed to: an all-tenants one first (the
+ *  stronger proof in clear-dropped-leases.ts), then one whose name carries a report date (so its series is
+ *  recognizable), then the smaller name. Never scan or arrival order: the kept sourceFile is the record's
+ *  report series, which decides what can clear it later. */
+export function preferredSource(a: string | null | undefined, b: string | null | undefined): boolean {
+  const key = (x: string | null | undefined): string =>
+    `${labelAudience(x ?? '') === 'all' ? 0 : 1}${hasReportDate(x ?? '') ? 0 : 1}${x ?? '\uffff'}`;
+  return key(a) < key(b);
 }
 
 /**
@@ -96,7 +107,7 @@ export function resolveLatestArrears(
       ambiguousTies.delete(row.leaseId); // a decisively later row resolves any prior ambiguity
     } else if (curMs === prevMs) {
       if (sameBuckets(row.arrears, prev.arrears)) {
-        best.set(row.leaseId, row); // harmless tie — both reports agree on EVERY bucket, not just the sum
+        if (preferredSource(row.arrears.sourceFile, prev.arrears.sourceFile)) best.set(row.leaseId, row); // harmless tie — both reports agree on EVERY bucket, not just the sum
       } else {
         ambiguousTies.add(row.leaseId); // same as-of, DIFFERENT bucket vector — refuse to silently pick a side
       }
@@ -189,7 +200,10 @@ export function filterAgainstPersisted(
       if (incomingMs === existingMs && !sameBuckets(row.arrears, existing)) {
         equalDateOverwrite.push({ leaseId: row.leaseId, asOf: row.arrears.asOfDate });
       }
-      toWrite.push(row);
+      // Same date, same buckets: the same tie rule as within one sweep, so splitting two files across
+      // sweeps cannot change which report the record is attributed to.
+      const keepSource = incomingMs === existingMs && sameBuckets(row.arrears, existing) && preferredSource(existing.sourceFile, row.arrears.sourceFile);
+      toWrite.push(keepSource ? { ...row, arrears: { ...row.arrears, sourceFile: existing.sourceFile } } : row);
     } else {
       rejectedStale.push({ leaseId: row.leaseId, incomingAsOf: row.arrears.asOfDate, persistedAsOf: existing.asOfDate });
     }

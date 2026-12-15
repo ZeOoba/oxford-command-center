@@ -41,6 +41,8 @@ export interface ArPartition {
   review: ArReviewRow[];
   /** Count of rows skipped via a cached 'SKIP' decision. */
   skipped: number;
+  /** Those rows: the tenant is still on the report, which skipped-rows.ts needs to know. */
+  skippedRows: ArAgingRow[];
   /** New cacheKey→leaseId entries learned from auto-accepts, for the caller to persist. */
   learned: Record<string, string>;
 }
@@ -70,7 +72,7 @@ export function partitionArRows(
   const writePre: Array<{ leaseId: string; arrears: { d30: number; d60: number; d90: number; d90plus: number }; tenant: string }> = [];
   const review: ArReviewRow[] = [];
   const learned: Record<string, string> = {};
-  let skipped = 0;
+  const skippedRows: ArAgingRow[] = [];
   // Refute 2026-07-22: a cached mapping was trusted with NO check that the leaseId still exists —
   // the fresh-match path validates implicitly via matchTenantToLease, but the cache path did not.
   // A vacated tenant's lease drops out of `leases` on the next workbook refresh while the AR export
@@ -104,7 +106,7 @@ export function partitionArRows(
     // downstream check.
     const cached = Object.hasOwn(cacheEntries, key) ? cacheEntries[key] : undefined;
     if (cached === 'SKIP') {
-      skipped++;
+      skippedRows.push(row);
       continue;
     }
     if (cached !== undefined) {
@@ -166,5 +168,5 @@ export function partitionArRows(
     });
   }
 
-  return { write: mergeByLease(writePre), review, skipped, learned };
+  return { write: mergeByLease(writePre), review, skipped: skippedRows.length, skippedRows, learned };
 }

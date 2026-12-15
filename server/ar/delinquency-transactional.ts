@@ -41,8 +41,17 @@ function asDate(v: ExcelJS.CellValue): Date | null {
   return null;
 }
 
+/** Row holding the "DB Caption:" line, or null when the sheet is not this export. Older exports open with
+ *  it; newer ones print an "Aging Detail" title above it, which moves every later row down one and changes
+ *  no column. The title is required in full: "DB Caption:" under any other first row is an unknown report. */
+function captionRow(ws: ExcelJS.Worksheet): number | null {
+  const isCaption = (row: number): boolean => text(ws, row, 1).toLowerCase().startsWith('db caption:');
+  if (isCaption(1)) return 1;
+  return text(ws, 1, 1).toLowerCase() === 'aging detail' && isCaption(2) ? 2 : null;
+}
+
 export function detectDelinquencyTransactional(ws: ExcelJS.Worksheet): boolean {
-  return text(ws, 1, 1).toLowerCase().startsWith('db caption:');
+  return captionRow(ws) !== null;
 }
 
 /** Bucket a charge by age in days. An UNDATED charge is treated as oldest — an unknown age must
@@ -59,7 +68,7 @@ function bucketOf(charge: Date | null, asOf: Date): 'd30' | 'd60' | 'd90' | 'd90
 export function parseDelinquencyTransactional(ws: ExcelJS.Worksheet, asOf: Date): ArAgingRow[] {
   const byTenant = new Map<string, ArAgingRow>();
 
-  for (let r = 2; r <= ws.rowCount; r++) {
+  for (let r = (captionRow(ws) ?? 1) + 1; r <= ws.rowCount; r++) {
     const property = text(ws, r, COL.property);
     const lease = text(ws, r, COL.lease);
     // Detail rows carry BOTH. A blank property with a lease is a per-tenant subtotal.
