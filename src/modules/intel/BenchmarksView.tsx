@@ -1,12 +1,13 @@
 // src/modules/intel/BenchmarksView.tsx
 //
-// Portfolio benchmarks (PFI Phase B.2). Pick a FULL-YEAR period + a metric and see the
+// Portfolio benchmarks (PFI Phase B.2). For the module's period and a chosen metric, see the
 // cohort summary (avg / median / p25 / p75 / n), each property's rank + quartile, a
 // proportional BarList of the ranking, and the NOI-by-property matrix (moved here from the
 // old 'overview' tab so every period is visible in one place).
 //
-// Selectors are local useState. They offer ONLY full-year periods present in metrics
-// (latest first → default latest FY, never a 2026-YTD) and ONLY the 12 metric enum keys,
+// The period is the module-level control; a year can be full for one property and year-to-date
+// for another, and the server ranks them together, so the strip warns and each ranked figure is
+// tagged FY / YTD. The metric selector is local useState and offers ONLY the 12 metric enum keys,
 // so the `/benchmarks?period=&metric=` route never 400s (pre-mortem #5/#7). Values format
 // per metric ($ / $/SF as USD, ratios as %) and null never reaches `.toFixed` (pre-mortem
 // #2). Quartile badges: 1 green / 2 blue / 3 amber / 4 red / null neutral "n/a"; a singleton
@@ -33,10 +34,12 @@ import {
 } from './analytics-hooks';
 import {
   availableFyPeriods,
+  cohortGrains,
   grainTag,
   matrixPeriodLabel,
   metricFormatter,
   mixedBasisNote,
+  mixedGrainNote,
   METRIC_KEYS,
   METRIC_LABELS,
 } from './benchmarks-intel';
@@ -80,6 +83,11 @@ export function BenchmarksView({ onOpenProperty, period: effectivePeriod, period
     for (const row of metrics.data ?? []) m.set(row.propertyId, row.propertyName ?? row.propertyId);
     return m;
   }, [metrics.data]);
+
+  const grainById = useMemo(
+    () => cohortGrains(benchmarks.data?.rankings ?? [], metrics.data ?? [], effectivePeriod),
+    [benchmarks.data, metrics.data, effectivePeriod],
+  );
 
   const loading = metrics.isLoading || noi.isLoading;
   if (loading) {
@@ -125,16 +133,26 @@ export function BenchmarksView({ onOpenProperty, period: effectivePeriod, period
   const summary = benchmarks.data?.byMetric ?? null;
   // Quartiles need a cohort of peers; a singleton (or empty) cohort cannot quartile.
   const singletonCohort = (summary?.n ?? rankings.length) < 2;
+  // The module's label covers every property with a row; this strip names only the years it averages.
+  const grains = [...grainById.values()];
+  const cohortLabel = effectivePeriod !== null && grains.length > 0 ? matrixPeriodLabel(effectivePeriod, grains) : periodLabel;
 
   return (
     <div className="flex flex-col gap-4">
       <Selectors metric={metric} onMetric={setMetric} />
 
-      <SummaryStrip metric={metric} periodLabel={periodLabel} summary={summary} loading={benchmarks.isLoading} />
+      <SummaryStrip
+        metric={metric}
+        periodLabel={cohortLabel}
+        summary={summary}
+        grainWarning={mixedGrainNote(grains)}
+        loading={benchmarks.isLoading}
+      />
 
       <RankingsCard
         rankings={rankings}
         nameById={nameById}
+        grainById={grainById}
         fmt={fmt}
         metric={metric}
         singletonCohort={singletonCohort}
@@ -192,17 +210,21 @@ function SummaryStrip({
   metric,
   periodLabel,
   summary,
+  grainWarning,
   loading,
 }: {
   metric: NumericMetricKey;
   periodLabel: string | null;
   summary: { avg: number | null; median: number | null; p25: number | null; p75: number | null; n: number; mixedBasis?: boolean; bases?: string[] } | null;
+  /** Set when the cohort's figures do not all cover the same length of time. */
+  grainWarning: string | null;
   loading: boolean;
 }) {
   const fmt = metricFormatter(metric);
   // Cross-basis warning (PFI Phase 1a): a cohort that mixes cash/accrual/tax (or unknown) basis is
   // not a like-for-like comparison — surface it instead of presenting a clean "portfolio cohort".
   const basisWarning = mixedBasisNote(summary);
+  const warnings = [grainWarning, basisWarning].filter((w) => w !== null);
   const items: Array<{ label: string; value: string }> = [
     { label: 'Average', value: fmt(summary?.avg ?? null) },
     { label: 'Median', value: fmt(summary?.median ?? null) },
@@ -214,7 +236,15 @@ function SummaryStrip({
     <Card>
       <CardHeader
         title={`${METRIC_LABELS[metric]} · ${periodLabel ?? '—'}`}
-        trailing={basisWarning ? <Badge tone="red">{basisWarning}</Badge> : <Badge tone="gold">portfolio cohort</Badge>}
+        trailing={
+          warnings.length > 0 ? (
+            <div className="flex flex-wrap justify-end gap-1.5">
+              {warnings.map((w) => <Badge key={w} tone="red">{w}</Badge>)}
+            </div>
+          ) : (
+            <Badge tone="gold">portfolio cohort</Badge>
+          )
+        }
       />
       {loading ? (
         <div className="p-4">
@@ -244,11 +274,14 @@ function SummaryStrip({
 
 interface RankRow extends PropertyRank {
   propertyName: string;
+  /** 'FY' / 'YTD' / 'length unknown' when the cohort's figures differ in length; null when they agree. */
+  tag: string | null;
 }
 
 function RankingsCard({
   rankings,
   nameById,
+  grainById,
   fmt,
   metric,
   singletonCohort,
@@ -257,6 +290,7 @@ function RankingsCard({
 }: {
   rankings: PropertyRank[];
   nameById: Map<string, string>;
+  grainById: Map<string, string | null>;
   fmt: (n: number | null) => string;
   metric: NumericMetricKey;
   singletonCohort: boolean;
@@ -264,8 +298,15 @@ function RankingsCard({
   onOpenProperty: (id: string) => void;
 }) {
   const rows: RankRow[] = useMemo(
-    () => rankings.map((r) => ({ ...r, propertyName: nameById.get(r.propertyId) ?? r.propertyId })),
-    [rankings, nameById],
+    () => {
+      const mixed = new Set(grainById.values()).size > 1;
+      return rankings.map((r) => ({
+        ...r,
+        propertyName: nameById.get(r.propertyId) ?? r.propertyId,
+        tag: mixed ? grainTag(grainById.get(r.propertyId) ?? null) : null,
+      }));
+    },
+    [rankings, nameById, grainById],
   );
 
   const barItems: BarListItem[] = useMemo(
@@ -275,7 +316,7 @@ function RankingsCard({
         // BarList sizes bars by a non-negative magnitude; rank values can be negative (a
         // loss-making property), so use the absolute value for the bar width.
         value: Math.abs(r.value),
-        display: fmt(r.value),
+        display: r.tag ? `${fmt(r.value)} ${r.tag}` : fmt(r.value),
         href: () => onOpenProperty(r.propertyId),
       })),
     [rows, fmt, onOpenProperty],
@@ -302,7 +343,10 @@ function RankingsCard({
       header: METRIC_LABELS[metric],
       align: 'right',
       sortValue: (r) => r.value,
-      render: (r) => <span style={{ color: 'var(--text-primary)' }}>{fmt(r.value)}</span>,
+      render: (r) => {
+        const figure = <span style={{ color: 'var(--text-primary)' }}>{fmt(r.value)}</span>;
+        return r.tag ? <span className="inline-flex flex-col items-end gap-1">{figure}<span className="text-2xs" style={{ color: 'var(--text-tertiary)' }}>{r.tag}</span></span> : figure;
+      },
     },
     {
       key: 'quartile',

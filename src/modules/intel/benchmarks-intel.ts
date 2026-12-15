@@ -3,9 +3,9 @@
 // Pure, deterministic helpers backing BenchmarksView — the period selector's options and
 // the per-metric value formatter. No I/O, no React, no clock; inputs are never mutated.
 //
-// The benchmark cohort is a FULL-YEAR cohort (the engine scores/ranks on full years), so
-// the period selector offers only 'year'-grain periods and defaults to the LATEST one —
-// never a 2026-YTD (pre-mortem #5/#7). The selector also offers only the 12 metric enum
+// The cohort period comes from the module-level period control; the server ranks every row for
+// that year, whether full-year or year-to-date, so cohortGrains / mixedGrainNote / grainTag say
+// which is which. The metric selector offers only the 12 metric enum
 // keys, so the route's `?period=&metric=` never 400s (pre-mortem #7). Each metric formats
 // per its unit: dollar levels + $/SF as USD (cents on $/SF), ratios as percentages, null
 // as an em-dash (never `.toFixed(null)` — pre-mortem #2).
@@ -82,6 +82,34 @@ export function matrixPeriodLabel(period: string, grains: ReadonlyArray<string |
 /** Per-figure tag, shown where the figures in one column do not all share a grain. */
 export function grainTag(grain: string | null): string {
   return grain === 'year' ? 'FY' : grain === 'ytd' ? 'YTD' : 'length unknown';
+}
+
+/** The grain behind each ranked figure, keyed by property. Built from the server's rankings, so an
+ *  entity the server leaves out of the cohort (no rentable SF, no value for the metric) has no say. */
+export function cohortGrains(
+  rankings: ReadonlyArray<{ propertyId: string }>,
+  metrics: PeriodMetrics[],
+  period: string | null,
+): Map<string, string | null> {
+  return new Map(
+    rankings.map((r) => [
+      r.propertyId,
+      metrics.find((m) => m.propertyId === r.propertyId && m.period === period)?.grainHint ?? null,
+    ]),
+  );
+}
+
+/** Warning for a cohort whose figures are not known to cover the same length of time; null when every
+ *  figure is a full year, every figure is year-to-date, or the cohort is empty. Two year-to-date
+ *  figures can still differ in length: grainHint does not say how many months each covers. */
+export function mixedGrainNote(grains: ReadonlyArray<string | null>): string | null {
+  const distinct = new Set(grains);
+  const unknown = [...distinct].some((g) => g !== 'year' && g !== 'ytd');
+  if (distinct.has('year') && distinct.has('ytd')) {
+    return unknown ? 'Mixes full and partial years, some of unknown length' : 'Mixes full and partial years';
+  }
+  if (!unknown) return null;
+  return distinct.size > 1 ? 'Period length unknown for some properties' : 'Period length unknown';
 }
 
 /** The value formatter for a metric: ratios → fmtPct, $/SF → fmtUsd with cents, other dollar
