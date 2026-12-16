@@ -7,7 +7,7 @@
 // deal-kind subjectIds (`parcel:<state>:<county>:<apn>`, `pipeline:<candidateId>`). Every value
 // below is SYNTHETIC — no real deal, address or parcel number.
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
-import { mkdtempSync, rmSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openWarehouse, type WarehouseDb } from '../../server/warehouse/db';
@@ -221,22 +221,22 @@ describe('warehouse bake — acquisition redaction in redacted mode (F1)', () =>
 });
 
 // The orchestrator, end to end: what actually lands in public/warehouse.json on the unattended
-// checkpoint-read path with MIRROR_INCLUDE_CONFIDENTIAL unset. Same cwd/restore discipline as
-// lease-market-api-bake.test.ts's orchestrator suite.
+// checkpoint-read path with MIRROR_INCLUDE_CONFIDENTIAL unset. The bake runs in a temp working
+// directory, so it writes <temp>/public/warehouse.json and never the checkout's own. Test files run
+// in parallel processes, and this suite and lease-market-api-bake.test.ts's orchestrator suite used
+// to overwrite the checkout's one file under each other, which failed the JSON.parse below now and
+// then (same isolation as bake-mirror-main-wiring.test.ts).
 describe('bakeWarehouseJson — redacted public/warehouse.json carries no acquisition identifiers (F1)', () => {
   const ORIGINAL_WAREHOUSE_DB = process.env.WAREHOUSE_DB;
   const ORIGINAL_BAKE_SOURCE_URL = process.env.BRAIN_BAKE_SOURCE_URL;
-  const warehouseJsonPath = join(process.cwd(), 'public', 'warehouse.json');
-  const hadWarehouseJson = existsSync(warehouseJsonPath);
-  const originalWarehouseJson = hadWarehouseJson ? readFileSync(warehouseJsonPath, 'utf8') : null;
+  const ORIGINAL_CWD = process.cwd();
 
   afterEach(() => {
+    process.chdir(ORIGINAL_CWD); // before the file-level afterEach removes the temp folders
     if (ORIGINAL_WAREHOUSE_DB === undefined) delete process.env.WAREHOUSE_DB;
     else process.env.WAREHOUSE_DB = ORIGINAL_WAREHOUSE_DB;
     if (ORIGINAL_BAKE_SOURCE_URL === undefined) delete process.env.BRAIN_BAKE_SOURCE_URL;
     else process.env.BRAIN_BAKE_SOURCE_URL = ORIGINAL_BAKE_SOURCE_URL;
-    if (hadWarehouseJson) writeFileSync(warehouseJsonPath, originalWarehouseJson!);
-    else rmSync(warehouseJsonPath, { force: true });
   });
 
   it('default (redacted) bake: no dealname-as-address, APN or pipeline subjectId in the written file', async () => {
@@ -244,7 +244,12 @@ describe('bakeWarehouseJson — redacted public/warehouse.json carries no acquis
     db.close();
     process.env.WAREHOUSE_DB = dbPath;
     process.env.BRAIN_BAKE_SOURCE_URL = 'http://127.0.0.1:1';
+    const bakeCwd = mkdtempSync(join(tmpdir(), 'acq-redact-cwd-'));
+    openDirs.push(bakeCwd);
+    process.chdir(bakeCwd);
     const result = await bakeWarehouseJson({ now: NOW });
+    // The deploy's own path, relative to where the bake runs (process.cwd() resolves 8.3 names).
+    expect(result.path).toBe(join(process.cwd(), 'public', 'warehouse.json'));
     expect(result.warehouseSource).toBe('checkpoint-read');
     const raw = readFileSync(result.path, 'utf8');
     const written = JSON.parse(raw) as { endpoints: Record<string, unknown> };
