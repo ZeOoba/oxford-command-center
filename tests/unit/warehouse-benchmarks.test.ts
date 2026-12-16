@@ -164,6 +164,38 @@ describe('benchmarks', () => {
     expect(ranked.map((r) => r.rank)).toEqual([1, 2]); // ranks drawn from the operating cohort only
   });
 
+  describe('period length (grain) of the cohort', () => {
+    // A year can be full for one property and year-to-date for another: same period string, only
+    // grainHint differs. The engine still pools them; it must say so.
+    const G = (propertyId: string, grainHint: string | null, noi: number, rentableSf: number | null = 10000): PeriodMetrics =>
+      ({ propertyId, period: '2026', grainHint, basis: 'cash', noi, noiPerSf: rentableSf ? noi / rentableSf : null, rentableSf } as unknown as PeriodMetrics);
+    const bothOrders = (rows: PeriodMetrics[]) => [rows, [...rows].reverse()];
+
+    it('benchmarkMetric is unchanged by the grains in its cohort', () => {
+      for (const rows of bothOrders([G('a', 'year', 60000), G('b', 'ytd', 30000), G('c', 'year', 50000)])) {
+        expect(benchmarkMetric(rows, '2026', 'noi')).toEqual({
+          period: '2026', metric: 'noi', avg: 140000 / 3, median: 50000, p25: 40000, p75: 55000, n: 3, bases: ['cash'], mixedBasis: false,
+        });
+      }
+    });
+
+    it('leaves a row the cohort excludes out of the ranking, whatever its grain', () => {
+      for (const rows of bothOrders([G('a', 'year', 60000), G('c', 'year', 50000), G('solar', 'ytd', 9000, null)])) {
+        expect(rankProperties(rows, '2026', 'noi').map((r) => [r.propertyId, r.grainHint])).toEqual([['a', 'year'], ['c', 'year']]);
+      }
+    });
+
+    it('rankProperties carries each ranked row\'s grain and changes no rank or quartile', () => {
+      for (const rows of bothOrders([G('a', 'year', 60000), G('b', 'ytd', 30000), G('c', null, 50000)])) {
+        expect(rankProperties(rows, '2026', 'noi')).toEqual([
+          { propertyId: 'a', value: 60000, rank: 1, quartile: 1, grainHint: 'year' },
+          { propertyId: 'c', value: 50000, rank: 2, quartile: 2, grainHint: null },
+          { propertyId: 'b', value: 30000, rank: 3, quartile: 4, grainHint: 'ytd' },
+        ]);
+      }
+    });
+  });
+
   it('pmScorecards groups by manager with property counts + small-n flag', async () => {
     const { db } = await buildWarehouse();
     const metrics = propertyPeriodMetrics(db);

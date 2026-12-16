@@ -177,6 +177,10 @@ export function scoreProperties(db: WarehouseDb, metrics: PeriodMetrics[]): Prop
     const myRank = ranking.find((r) => r.propertyId === propertyId);
     const quartile = myRank ? myRank.quartile : null;
     const benchmarkPosition = quartile === null ? 50 : { 1: 100, 2: 75, 3: 50, 4: 25 }[quartile];
+    // Period lengths of the rows just ranked. A peer's row for `period` can be year-to-date while this
+    // property's is a full year; the cohort still pools them (ruling 2026-12-15: disclose only), so
+    // this field says so. It enters no score.
+    const benchmarkGrains = [...new Set(ranking.map((r) => (r.grainHint === 'year' || r.grainHint === 'ytd' ? r.grainHint : 'unknown')))].sort();
 
     const subScores: Record<string, number> = {
       revenueGrowth: growthScore(revenueGrowth),
@@ -259,6 +263,7 @@ export function scoreProperties(db: WarehouseDb, metrics: PeriodMetrics[]): Prop
       // basis), which is exactly what produced `quartile`. Used downstream for the n<3 confidence
       // cap (spec §2.3); does not affect any score value.
       benchmarkCohortSize: ranking.length,
+      benchmarkGrains,
       reasons: buildReasons({
         healthBand, attentionBand, capitalAction, health,
         noiGrowth, quartile, flags, critical, high, moderate,

@@ -7,6 +7,7 @@
 // React, no clock — re-running on the same inputs deep-equals the prior result, so the
 // "so what" is verifiable (pre-mortem #10) rather than vibes. Inputs are never mutated.
 import type { AnomalyFlag, CapitalAction, PmScorecard, PropertyScore, SinceAcquisition } from './analytics-hooks';
+import { cohortGrainCaveat } from './property-intel';
 
 // ---------------------------------------------------------------------------
 // Orderings — worst-first, so a stable sort surfaces what ownership acts on next.
@@ -157,8 +158,15 @@ const PRIORITY_RANK: Record<ActionPriority, number> = { high: 0, medium: 1, low:
 
 const pct = (n: number | null): string => (n === null ? 'n/a' : `${(n * 100).toFixed(0)}%`);
 
-const quartileLabel = (q: number | null): string =>
-  q === 4 ? 'bottom-quartile NOI/SF' : q === 1 ? 'top-quartile NOI/SF' : q === null ? 'NOI/SF unranked' : `Q${q} NOI/SF`;
+/** The score's NOI/SF quartile in words, with the cohort caveat when its peers' figures are not all
+ *  of one known period length (a full year ranked against year-to-date peers). */
+const quartileLabel = (s: PropertyScore): string => {
+  const q = s.noiPerSfQuartile;
+  if (q === null) return 'NOI/SF unranked';
+  const label = q === 4 ? 'bottom-quartile NOI/SF' : q === 1 ? 'top-quartile NOI/SF' : `Q${q} NOI/SF`;
+  const caveat = cohortGrainCaveat(s.benchmarkGrains);
+  return caveat ? `${label}, ${caveat}` : label;
+};
 
 /** Turn scores + anomalies + PM scorecards into a prioritized, deduped, human action list.
  *
@@ -195,7 +203,7 @@ export function buildActionList(input: ActionListInput): Action[] {
     if (s.capitalAction !== 'disposition-candidate') continue;
     const flag = worstAnomalyByProperty.get(s.propertyId);
     const tail = flag ? `, ${flag.detail}` : '';
-    push('high', `Review ${name(s)} — disposition candidate (${quartileLabel(s.noiPerSfQuartile)}${tail})`, s.propertyId);
+    push('high', `Review ${name(s)} — disposition candidate (${quartileLabel(s)}${tail})`, s.propertyId);
   }
 
   // 2) HIGH — any property with a critical/high anomaly not already surfaced above.
@@ -226,7 +234,7 @@ export function buildActionList(input: ActionListInput): Action[] {
   // 5) LOW — invest opportunities.
   for (const s of scores) {
     if (s.capitalAction !== 'invest') continue;
-    push('low', `Consider ${name(s)} for capital — invest opportunity (${quartileLabel(s.noiPerSfQuartile)})`, s.propertyId);
+    push('low', `Consider ${name(s)} for capital — invest opportunity (${quartileLabel(s)})`, s.propertyId);
   }
 
   // 6) LOW — yellow watch-list (keep an eye, no action yet).

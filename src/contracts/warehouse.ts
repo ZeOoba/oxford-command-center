@@ -285,6 +285,10 @@ export const PropertyScoreSchema = z.object({
   subScores: z.record(z.string(), z.number()),
   noiPerSfQuartile: Quartile,
   benchmarkCohortSize: z.number(),
+  /** Period lengths ('year' / 'ytd' / 'unknown', sorted, distinct) of the rows in the cohort behind
+   *  `noiPerSfQuartile`. Anything but a single 'year' or a single 'ytd' means the quartile was not
+   *  drawn like-for-like. A label only: it enters no score. Absent from older payloads. */
+  benchmarkGrains: z.array(z.string()).optional(),
   reasons: z.array(z.string()),
 });
 export type PropertyScore = z.infer<typeof PropertyScoreSchema>;
@@ -371,6 +375,8 @@ export const PropertyRankSchema = z.object({
   value: z.number(),
   rank: z.number(),
   quartile: Quartile,
+  /** Period length of the ranked figure ('year' / 'ytd'), null when unknown. Absent from older payloads. */
+  grainHint: z.string().nullable().optional(),
 });
 export type PropertyRank = z.infer<typeof PropertyRankSchema>;
 

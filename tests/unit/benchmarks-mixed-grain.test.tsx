@@ -7,11 +7,16 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { benchmarkMetric, rankProperties } from '../../server/warehouse/benchmarks';
 import type { NumericMetricKey, PeriodMetrics } from '../../src/modules/intel/analytics-hooks';
 
-const state = { metrics: [] as PeriodMetrics[] };
+/** `server` is what the benchmarks response was built from, when it differs from the cached metrics rows. */
+const state = { metrics: [] as PeriodMetrics[], server: null as PeriodMetrics[] | null, oldServer: false };
 vi.mock('../../src/modules/intel/analytics-hooks', () => ({
   useMetrics: () => ({ data: state.metrics, isLoading: false, error: null }),
   useBenchmarks: (period: string, metric: NumericMetricKey) => ({
-    data: { byMetric: benchmarkMetric(state.metrics, period, metric), rankings: rankProperties(state.metrics, period, metric) },
+    data: {
+      byMetric: benchmarkMetric(state.server ?? state.metrics, period, metric),
+      // An older server (or a mirror file baked by one) sends ranked rows with no grainHint at all.
+      rankings: rankProperties(state.server ?? state.metrics, period, metric).map(({ grainHint, ...r }) => (state.oldServer ? r : { ...r, grainHint })),
+    },
     isLoading: false,
   }),
 }));
@@ -47,7 +52,7 @@ const valueCell = (name: string) =>
 const bar = (name: string) => screen.getByRole('button', { name: new RegExp(`^${name}`) }).textContent;
 const strip = () => screen.getByRole('heading', { name: / · /, level: 3 }).parentElement!.textContent;
 
-beforeEach(() => { state.metrics = []; });
+beforeEach(() => { state.metrics = []; state.server = null; state.oldServer = false; });
 afterEach(cleanup);
 
 describe('Benchmarks — a year that is full for some properties and year-to-date for others', () => {
@@ -111,6 +116,35 @@ describe('Benchmarks — a year that is full for some properties and year-to-dat
       expect(strip()).toContain('Period length unknown for some properties');
       expect(strip()).not.toContain('portfolio cohort');
     }, '2026');
+  });
+
+  it('takes each tag from the ranked row itself, not from separately cached metrics rows', () => {
+    // An import landed outside the app: the rankings are fresh (Bravo is now a full year, the cohort
+    // is uniform) while the cached metrics rows still say year-to-date.
+    state.server = [...HISTORY, ALPHA, { ...BRAVO, grainHint: 'year' }, CHARLIE];
+    inBothOrders([...HISTORY, ALPHA, BRAVO, CHARLIE], () => {
+      expect(valueCell('Bravo Flex')).toBe('$3.00');
+      expect(strip()).toContain('FY2026');
+      expect(strip()).toContain('portfolio cohort');
+    });
+    state.server = [...HISTORY, ALPHA, BRAVO, CHARLIE];
+    inBothOrders([...HISTORY, ALPHA, { ...BRAVO, grainHint: 'year' }, CHARLIE], () => {
+      expect(valueCell('Bravo Flex')).toBe('$3.00YTD');
+      expect(strip()).toContain('Mixes full and partial years');
+    });
+  });
+
+  it('falls back to the metrics rows when the response predates per-row grains', () => {
+    state.oldServer = true;
+    inBothOrders(HISTORY, () => {
+      expect(strip()).toContain('FY2025');
+      expect(strip()).toContain('portfolio cohort');
+      expect(strip()).not.toContain('unknown');
+    }, 'FY2025', '2025');
+    inBothOrders([...HISTORY, ALPHA, BRAVO, CHARLIE], () => {
+      expect(valueCell('Bravo Flex')).toBe('$3.00YTD');
+      expect(strip()).toContain('Mixes full and partial years');
+    });
   });
 
   it('warns when no figure in the cohort has a known length', () => {

@@ -84,17 +84,22 @@ export function grainTag(grain: string | null): string {
   return grain === 'year' ? 'FY' : grain === 'ytd' ? 'YTD' : 'length unknown';
 }
 
-/** The grain behind each ranked figure, keyed by property. Built from the server's rankings, so an
- *  entity the server leaves out of the cohort (no rentable SF, no value for the metric) has no say. */
+/** The grain behind each ranked figure, keyed by property. Read from the ranked rows themselves, so
+ *  the tag and the figure come from one response, and an entity the server leaves out of the cohort
+ *  (no rentable SF, no value for the metric) has no say. A response that predates per-row grains (an
+ *  older server, or a mirror file baked by one) has no grainHint at all: only then is the grain looked
+ *  up in the metrics rows. An explicit null is unknown. */
 export function cohortGrains(
-  rankings: ReadonlyArray<{ propertyId: string }>,
+  rankings: ReadonlyArray<{ propertyId: string; grainHint?: string | null }>,
   metrics: PeriodMetrics[],
   period: string | null,
 ): Map<string, string | null> {
   return new Map(
     rankings.map((r) => [
       r.propertyId,
-      metrics.find((m) => m.propertyId === r.propertyId && m.period === period)?.grainHint ?? null,
+      r.grainHint !== undefined
+        ? r.grainHint
+        : (metrics.find((m) => m.propertyId === r.propertyId && m.period === period)?.grainHint ?? null),
     ]),
   );
 }
