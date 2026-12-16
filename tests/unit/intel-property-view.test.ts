@@ -11,6 +11,7 @@ import {
   periodLabel,
   pickDriverPeriods,
   pickPeriodMetrics,
+  quartileSublabel,
   recommendedAction,
   rootCauseLine,
 } from '../../src/modules/intel/property-intel';
@@ -228,5 +229,27 @@ describe('pickPeriodMetrics', () => {
   it('is empty/no-full-year safe', () => {
     expect(pickPeriodMetrics([], '2024')).toBeNull();
     expect(pickPeriodMetrics([pm('2026', 'ytd', { noi: 30 })], '2099')).toBeNull();
+  });
+});
+
+describe('quartileSublabel — the portfolio quartile under the NOI/SF tile', () => {
+  it('names the quartile, or an em-dash when the property is unranked or has no $/SF', () => {
+    expect(quartileSublabel(6, 1, ['year'])).toBe('Q1 of portfolio');
+    expect(quartileSublabel(6, 3, undefined)).toBe('Q3 of portfolio');
+    expect(quartileSublabel(null, 1, ['year'])).toBe('—');
+    expect(quartileSublabel(6, null, ['year', 'ytd'])).toBe('—');
+  });
+
+  it('says when the quartile was drawn against peers of a different period length, in any order', () => {
+    expect(quartileSublabel(6, 1, ['year', 'ytd'])).toBe('Q1 of portfolio · mixed FY + YTD peers');
+    expect(quartileSublabel(6, 1, ['ytd', 'year'])).toBe('Q1 of portfolio · mixed FY + YTD peers');
+    expect(quartileSublabel(6, 1, ['unknown', 'year', 'ytd'])).toBe('Q1 of portfolio · mixed FY + YTD peers, some of unknown length');
+    expect(quartileSublabel(6, 1, ['month', 'year'])).toBe('Q1 of portfolio · peer period length unknown');
+  });
+
+  it('never passes an unknown peer length off as comparable', () => {
+    expect(quartileSublabel(6, 2, ['unknown', 'year'])).toBe('Q2 of portfolio · peer period length unknown');
+    expect(quartileSublabel(6, 2, ['unknown'])).toBe('Q2 of portfolio · peer period length unknown');
+    expect(quartileSublabel(6, 2, ['ytd'])).toBe('Q2 of portfolio');
   });
 });

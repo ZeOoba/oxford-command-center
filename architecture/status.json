@@ -27,6 +27,15 @@
     "review_detail": "Architect-owned server/index.ts edit: the /api/health brief-health read block replaced by a readBriefHealth() call plus its import; same null/error semantics and warn-once. No other index.ts change. Acknowledged: Gabriel (architect) approved in-turn 2026-12-02 (AskUserQuestion: \"Approve (Recommended)\"); Gabriel approved the merge in-turn (\"Merge and ship\").",
     "last_updated": "2026-12-02T15:10:00Z"
   },
+  "benchmark-cohort-grain-disclosure-d6dd6b": {
+    "agent_role": "Engineering (Claude Code) - side session of the 2026-12-15 Financials mixed FY/YTD work, Gabriel-directed",
+    "phase": "Benchmark cohorts that mix full-year and year-to-date figures are disclosed from the engine (Gabriel ruling 2026-12-15: disclose only first; no rank, quartile or score value changes). Optional grainHint on PropertyRank and benchmarkGrains on PropertyScore; Benchmarks tab, Property tab quartile and attention lines show the caveat. Plan: docs/superpowers/plans/2026-12-15-benchmark-cohort-grain-disclosure.md on branch docs/benchmark-cohort-grain-plan. Branch feat/benchmark-cohort-grain-disclosure, stacked on fix/benchmarks-mixed-grain-tags. Briefing surfaces not included (src/contracts/briefing.ts not approved yet).",
+    "status": "in_progress",
+    "blocked_by": null,
+    "review_needed": false,
+    "review_detail": "Architect-owned edit: src/contracts/warehouse.ts (two additive optional fields, no existing field changed). Acknowledged: Gabriel (architect) approved in-turn 2026-12-15 (\"Approve and build\"). Not pushed or merged.",
+    "last_updated": "2026-12-15T23:30:00Z"
+  },
   "feed-freshness-market-lease-e1476f": {
     "agent_role": "Engineering (Claude Code) - side session of the 2026-11-23 command-center review (Tier 1 #2), Gabriel-directed",
     "phase": "Feed freshness rows for market_series (census-acs newest as_of, 400d = market-intel STALE_DAYS) and lease_events (last importer run = MAX(created_at) over [DERIVED: rows, 14d; per importer-owner session 2026-11-23) on /api/health. Merged as PR #616 (5d11c163, replaced #592); pairs with importers #597 (market_series) and #603 (lease_events).",

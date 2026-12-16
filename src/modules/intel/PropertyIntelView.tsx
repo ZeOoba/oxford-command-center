@@ -45,6 +45,7 @@ import {
   periodLabel,
   pickDriverPeriods,
   pickPeriodMetrics,
+  quartileSublabel,
   recommendedAction,
   rootCauseLine,
 } from './property-intel';
@@ -204,6 +205,7 @@ export function PropertyIntelView({ propertyId, onSelectProperty, period, period
         metrics={propMetrics}
         latestFy={displayMetrics}
         quartile={score?.noiPerSfQuartile ?? null}
+        cohortGrains={score?.benchmarkGrains}
         // This property's own figure, not the module label: the year may be full here and YTD elsewhere,
         // or missing here (the tiles then show the latest full year).
         periodLabel={period !== null && displayMetrics ? periodLabel(displayMetrics.period, displayMetrics.grainHint) : kpiPeriodLabel}
@@ -370,12 +372,15 @@ function KpiRow({
   metrics,
   latestFy,
   quartile,
+  cohortGrains,
   periodLabel,
 }: {
   metrics: PeriodMetrics[];
   latestFy: PeriodMetrics | null;
   /** Portfolio NOI/SF quartile from the property's score (1=best … 4=worst), null if unranked. */
   quartile: number | null;
+  /** Period lengths of the cohort that quartile was drawn from (the score's benchmarkGrains). */
+  cohortGrains: ReadonlyArray<string> | undefined;
   /** Label of the displayed period ('FY2025' / '2026 YTD'); null → "latest FY". */
   periodLabel: string | null;
 }) {
@@ -388,8 +393,7 @@ function KpiRow({
   const noiSublabel = noiSublabelFor(latestFy);
   const gap = latestFy ? escrowGap([latestFy]) : null;
   // NOI/SF quartile sublabel — '—' when the property has no SF (null $/SF) or is unranked.
-  const quartileSublabel =
-    latestFy === null || latestFy.noiPerSf === null || quartile === null ? '—' : `Q${quartile} of portfolio`;
+  const noiPerSfSublabel = quartileSublabel(latestFy?.noiPerSf ?? null, quartile, cohortGrains);
 
   return (
     <div className="flex flex-col gap-2">
@@ -415,7 +419,7 @@ function KpiRow({
         format={(n) => (n === null ? '—' : fmtUsd(n, true))}
         accentColor="var(--color-info)"
         spark={noiPerSfSeries}
-        sublabel={quartileSublabel}
+        sublabel={noiPerSfSublabel}
       />
       <KpiStat
         label="Revenue / SF"

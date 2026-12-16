@@ -31,6 +31,7 @@ const score = (
   capitalAction: CapitalAction,
   health: number,
   q: 1 | 2 | 3 | 4 | null,
+  benchmarkGrains?: string[],
 ): PropertyScore => ({
   propertyId: id,
   propertyName: id,
@@ -42,6 +43,7 @@ const score = (
   subScores: {},
   noiPerSfQuartile: q,
   benchmarkCohortSize: 1,
+  ...(benchmarkGrains ? { benchmarkGrains } : {}),
   reasons: [`r-${id}`],
 });
 
@@ -68,6 +70,23 @@ const sa = (propertyId: string, noiGrowth: number | null, comparable: boolean): 
 });
 
 describe('synthesis', () => {
+  describe('a quartile drawn from a cohort that mixes period lengths', () => {
+    const lines = (s: PropertyScore) => buildActionList({ scores: [s], anomalies: [], pm: [] }).map((a) => a.text);
+
+    it('says so on disposition and invest lines', () => {
+      expect(lines(score('a', 'red', 'disposition-candidate', 30, 4, ['year', 'ytd']))[0]).toContain('(bottom-quartile NOI/SF, mixed FY + YTD peers)');
+      expect(lines(score('a', 'green', 'invest', 80, 1, ['ytd', 'year']))[0]).toContain('(top-quartile NOI/SF, mixed FY + YTD peers)');
+      expect(lines(score('a', 'green', 'invest', 80, 2, ['unknown', 'year']))[0]).toContain('(Q2 NOI/SF, peer period length unknown)');
+    });
+
+    it('adds nothing for a uniform cohort, an older payload, or an unranked property', () => {
+      expect(lines(score('a', 'green', 'invest', 80, 1, ['year']))[0]).toContain('(top-quartile NOI/SF)');
+      expect(lines(score('a', 'green', 'invest', 80, 1, ['ytd']))[0]).toContain('(top-quartile NOI/SF)');
+      expect(lines(score('a', 'green', 'invest', 80, 1))[0]).toContain('(top-quartile NOI/SF)');
+      expect(lines(score('a', 'green', 'invest', 80, null, ['year', 'ytd']))[0]).toContain('(NOI/SF unranked)');
+    });
+  });
+
   it('exposes the canonical attention order', () => {
     expect(ATTENTION_ORDER).toEqual(['red', 'orange', 'yellow', 'green']);
   });

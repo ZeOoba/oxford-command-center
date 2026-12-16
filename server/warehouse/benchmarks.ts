@@ -80,9 +80,11 @@ export function benchmarkMetric(metrics: PeriodMetrics[], period: string, key: N
   };
 }
 
-/** Properties ranked descending by a metric for a period; quartile 1 = top performer. */
+/** Properties ranked descending by a metric for a period; quartile 1 = top performer. Each row carries
+ *  the period length of its own figure (grainHint): a year can be full for one property and year-to-date
+ *  for another, and they are ranked together, so the row says which it is. A label only. */
 export function rankProperties(metrics: PeriodMetrics[], period: string, key: NumericMetricKey): PropertyRank[] {
-  const rows: Array<{ propertyId: string; value: number }> = [];
+  const rows: Array<{ propertyId: string; value: number; grainHint: string | null }> = [];
   for (const m of metrics) {
     if (m.period !== period) continue;
     // Mirror metricValues/cohortBases: a SF-less non-operating entity (e.g. a solar PPA royalty) is
@@ -91,7 +93,7 @@ export function rankProperties(metrics: PeriodMetrics[], period: string, key: Nu
     // real property's rank (audit H7). Per-SF keys already self-exclude via a null value.
     if (!isOperatingRealEstate(m)) continue;
     const v = m[key];
-    if (typeof v === 'number' && Number.isFinite(v)) rows.push({ propertyId: m.propertyId, value: v });
+    if (typeof v === 'number' && Number.isFinite(v)) rows.push({ propertyId: m.propertyId, value: v, grainHint: m.grainHint ?? null });
   }
   // Descending by value; ties keep input order (stable) and tie-break on propertyId for determinism.
   rows.sort((a, b) => b.value - a.value || a.propertyId.localeCompare(b.propertyId));
@@ -108,6 +110,7 @@ export function rankProperties(metrics: PeriodMetrics[], period: string, key: Nu
     value: r.value,
     rank: i + 1,
     quartile: lowConfidence ? null : quartileFor(r.value, p75, median, p25),
+    grainHint: r.grainHint,
   }));
 }
 
