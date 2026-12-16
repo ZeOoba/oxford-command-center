@@ -65,6 +65,57 @@ describe('scores — period length of the benchmark cohort', () => {
     const allYear = scoreProperties(db(), MIXED.map((m) => (m.period === '2026' ? { ...m, grainHint: 'year' } : m))).find((s) => s.propertyId === A)!;
     expect(allYear.benchmarkGrains).toEqual(['year']);
     expect(mixedA.benchmarkGrains).toEqual(['year', 'ytd']);
-    expect(strip(mixedA)).toEqual(strip(allYear));
+    // The reasons differ only by the one disclosure line (asserted below).
+    const noNote = (s: { reasons: string[] }) => ({ ...strip(s), reasons: s.reasons.filter((r) => !r.startsWith(NOTE)) });
+    expect(noNote(mixedA)).toEqual(noNote(allYear));
+    expect(allYear.reasons).toEqual(noNote(allYear).reasons);
+  });
+});
+
+const NOTE = 'NOI/SF quartile drawn from a cohort';
+
+describe('scores — the reasons text says when the quartile cohort mixes period lengths', () => {
+  const reasonsOf = (rows: PeriodMetrics[], id: string) => scoreProperties(db(), rows).find((s) => s.propertyId === id)!.reasons;
+
+  it('adds one line right after the quartile line, whatever the row order', () => {
+    for (const rows of [MIXED, [...MIXED].reverse()]) {
+      const reasons = reasonsOf(rows, A);
+      const at = reasons.findIndex((r) => r.startsWith('NOI/SF ranks '));
+      expect(at).toBeGreaterThan(0); // the health line stays first
+      expect(reasons[0]).toMatch(/^Health /);
+      expect(reasons[at + 1]).toBe('NOI/SF quartile drawn from a cohort of mixed period length (full-year and year-to-date).');
+      expect(reasons.filter((r) => r.startsWith(NOTE))).toHaveLength(1);
+    }
+  });
+
+  it('adds no line for a cohort that is all full-year', () => {
+    expect(reasonsOf(MIXED, B).some((r) => r.startsWith(NOTE))).toBe(false);
+  });
+
+  it('says so when a peer has no known period length, and never calls it a full year', () => {
+    for (const odd of [null, 'month']) {
+      const reasons = reasonsOf([...HISTORY, pm(A, '2026', 'year', 6), pm(B, '2026', odd, 4)], A);
+      expect(reasons).toContain('NOI/SF quartile drawn from a cohort whose period lengths are not all known.');
+    }
+  });
+
+  it('names both when the cohort mixes full-year, year-to-date and unknown', () => {
+    const reasons = reasonsOf([...HISTORY, pm(A, '2026', 'year', 6), pm(B, '2026', 'ytd', 4), pm(C, '2026', null, 4.1)], A);
+    expect(reasons).toContain('NOI/SF quartile drawn from a cohort of mixed period length (full-year and year-to-date, some of unknown length).');
+  });
+
+  it('adds no line when the property has no quartile', () => {
+    const reasons = reasonsOf([...HISTORY.filter((m) => m.propertyId === A), pm(A, '2026', 'year', 6)], A);
+    expect(reasons.some((r) => r.startsWith('NOI/SF ranks '))).toBe(false);
+    expect(reasons.some((r) => r.startsWith(NOTE))).toBe(false);
+  });
+
+  it('adds no line for an unranked property even when its peers mix period lengths', () => {
+    const unranked = { ...pm(A, '2026', 'year', 6), noiPerSf: null } as unknown as PeriodMetrics;
+    const a = scoreProperties(db(), [...HISTORY, unranked, pm(B, '2026', 'year', 4), pm(C, '2026', 'ytd', 4.1)]).find((s) => s.propertyId === A)!;
+    expect(a.period).toBe('2026');
+    expect(a.noiPerSfQuartile).toBeNull();
+    expect(a.benchmarkGrains).toEqual(['year', 'ytd']);
+    expect(a.reasons.some((r) => r.startsWith('NOI/SF ranks ') || r.startsWith(NOTE))).toBe(false);
   });
 });

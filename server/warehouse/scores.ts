@@ -268,7 +268,7 @@ export function scoreProperties(db: WarehouseDb, metrics: PeriodMetrics[]): Prop
         healthBand, attentionBand, capitalAction, health,
         noiGrowth, quartile, flags, critical, high, moderate,
         latest: levelRow, basisIsolated, basis: myBasis,
-        sameBasisPeerCount, periodPeerCount,
+        sameBasisPeerCount, periodPeerCount, benchmarkGrains,
       }),
     });
   }
@@ -293,6 +293,19 @@ interface ReasonCtx {
   basis: string;
   sameBasisPeerCount: number;
   periodPeerCount: number;
+  /** Period lengths ('year' / 'ytd' / 'unknown') of the cohort behind `quartile`. */
+  benchmarkGrains: string[];
+}
+
+/** One sentence saying the NOI/SF quartile was not drawn like-for-like on period length, or null when
+ *  every ranked row is a full year (or every one year-to-date). Text only: it enters no score. Kept
+ *  out of reasons[0], which several surfaces show alone. */
+function cohortGrainReason(grains: string[]): string | null {
+  const unknown = grains.includes('unknown');
+  if (grains.includes('year') && grains.includes('ytd')) {
+    return `NOI/SF quartile drawn from a cohort of mixed period length (full-year and year-to-date${unknown ? ', some of unknown length' : ''}).`;
+  }
+  return unknown ? 'NOI/SF quartile drawn from a cohort whose period lengths are not all known.' : null;
 }
 
 /** Human-readable rationale strings, deterministic in the inputs. */
@@ -310,6 +323,8 @@ function buildReasons(ctx: ReasonCtx): string[] {
   if (ctx.quartile !== null) {
     const label = ctx.quartile === 1 ? 'top quartile' : ctx.quartile === 4 ? 'bottom quartile' : `quartile ${ctx.quartile}`;
     reasons.push(`NOI/SF ranks ${label} vs the portfolio.`);
+    const grainReason = cohortGrainReason(ctx.benchmarkGrains);
+    if (grainReason !== null) reasons.push(grainReason);
   }
 
   if (ctx.basisIsolated) {
