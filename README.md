@@ -147,6 +147,7 @@ chunk registered in [`src/shell/modules.tsx`](src/shell/modules.tsx). Routing is
 | [`functions/`](functions/) | Cloudflare Pages Functions: `api/ai.ts`, `api/whoami.ts`, `api/warehouse/acquisition/score.ts`, shared Access JWT verification in `_shared/` |
 | [`scripts/`](scripts/) | Extraction, reconciliation, warehouse backfill/verify/drift/backup, importers, mirror bake and deploy, governance and drift gates, git-hook installers, Windows scheduled-task registration and their PowerShell smoke tests |
 | [`architecture/`](architecture/) | Architecture-lock docs plus `ownership.json` / `status.json`, enforced by `scripts/governance-check.ts` |
+| [`contracts/`](contracts/) | The ORA shared cross-repo contract (owner: ora-skills; byte-identical copies here and in ora-pm), its schema, stamp and a synthetic crosswalk example. Checked by `npm run check:shared-contract`; real ids live only under `~/.ora-private/`, never here |
 | [`config/`](config/) | Ratified, versioned rule files (acquisition ruleset, liquidity policy, lease-market). The replacement-cost table (`replacement-cost.v3.json`) is local-only and gitignored, pinned by keyed HMAC: [docs/ops/rct-runtime-config.md](docs/ops/rct-runtime-config.md) |
 | [`tests/`](tests/) | `unit/` (580+ Vitest test files), `e2e/` (Playwright smoke + axe a11y), `py/`, `fixtures/`, `support/` |
 | [`docs/`](docs/) | `adr/`, `constitution/`, `diagrams/`, `ops/` runbooks, `roadmap/`, `scheduled-tasks/`, `superpowers/` specs and plans, design notes |
@@ -235,6 +236,7 @@ All commands are `npm run <script>`; [`package.json`](package.json) is the sourc
 | `check:dev-css` | Runs the dev-mode CSS pipeline to catch parse errors production minification masks |
 | `check:css-tokens` | Every `var(--name)` under `src/` must be defined under `src/` |
 | `check:schema-drift` | Cross-checks migration columns, Zod write schemas and bound INSERT/UPDATE arguments |
+| `check:shared-contract` | The ORA shared cross-repo contract (`contracts/`, owner ora-skills): schema + stamp, governor mirrors equal `RATIFIED_GOVERNORS` (read-only), and `entity_xref` types, methods and systems agree across `entity-xref.ts`, the table the migrations produce (applied in memory) and the contract |
 | `check:bundle` | Bundle budget: entry < 250 kB gzip, lazy chunks < 60 kB gzip |
 | `check:refute` | Financial-decision commits must carry a `Refute-Reviewed:` / `Refute-Skip:` trailer (`--strict` in CI) |
 | `check:rct-pin` | The local replacement-cost table is the pinned ratified table (needs `RCT_PIN_KEY`); `-- --print` prints the pin for re-ratification |
@@ -299,6 +301,7 @@ All commands are `npm run <script>`; [`package.json`](package.json) is the sourc
 | `check:dev-css` | yes | yes |
 | `check:css-tokens` | yes | yes |
 | `check:schema-drift` | yes | yes |
+| `check:shared-contract` | yes | yes |
 | `test` | yes | yes |
 | `reconcile:snapshot` | yes | yes |
 | `reconcile` | yes | — |
