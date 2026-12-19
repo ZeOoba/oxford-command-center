@@ -59,7 +59,7 @@ const STRONG_RAW: Record<string, unknown> = {
   // Ruleset 2.0.0 moved Basis full credit 0.90 -> 0.76, which lifts the Basis points of a fixed discount. 4,472,480 is the
   // basis whose Basis points under 0.76 equal 3,600,000's under 0.90 (11.39 of 25), so every composite this file pins
   // (80.6 / 74.6 / 63.6 ...) and the BUY-gate boundaries they exercise are unchanged: only the ramp anchor moved.
-  allInBasis: 4_472_480, stabilizedYoc: 0.12, leveredIrr: 0.18, unleveredIrr10yr: 0.12, exitCapPct: 0.075, ust10yr: 0.043, ustAsOf: '2026-11-10', underwriteHorizonYrs: 5,
+  allInBasis: 4_472_480, stabilizedYoc: 0.12, leveredIrr: 0.18, unleveredIrr10yr: 0.12, singleTenant: false, environmentalHeavyUse: false, exitCapPct: 0.075, ust10yr: 0.043, ustAsOf: '2026-11-10', underwriteHorizonYrs: 5,
   clusterTier: 'owned-submarket', sellerMotivationScore: 0.8,
   isVacant: false, inPlaceRentPsf: 4.5, marketRentPsf: 6.0, waltYears: 1.5, valueAddScore: 0.5,
   ddKnown: { flood: true, zoning: true, roof: true, 'deferred-maintenance-capex': true },

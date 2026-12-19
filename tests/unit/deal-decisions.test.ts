@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { main } from '../../scripts/record-deal-decision';
+import { loadRatifiedRuleset } from '../../server/warehouse/acquisition';
 import { auditTrail } from '../../server/warehouse/audit';
 import {
   DEAL_DECISIONS,
@@ -173,11 +174,13 @@ describe('recordDealDecision', () => {
 });
 
 describe('record-deal-decision script', () => {
+  // The first day the current scorecard is in force: an earlier date must name its --ruleset.
+  const IN_FORCE = loadRatifiedRuleset().ratifiedDate!;
   let dir: string;
   let path: string;
   const args = [
     '--deal', 'deal:a', '--stage', 'screen', '--decision', 'pass', '--reasons', 'price-basis, MARKET',
-    '--price', 'unpriced', '--note', 'n', '--by', 'Tester', '--date', '2026-12-01',
+    '--price', 'unpriced', '--note', 'n', '--by', 'Tester', '--date', IN_FORCE,
   ];
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'deal-decisions-'));
@@ -217,7 +220,7 @@ describe('record-deal-decision script', () => {
   });
 
   it('asks for the scorecard version when the decision predates the current one', () => {
-    const old = args.map((a) => (a === '2026-12-01' ? '2026-01-05' : a));
+    const old = args.map((a) => (a === IN_FORCE ? '2026-01-05' : a));
     expect(() => run(...old, '--write')).toThrow(/--ruleset is required/);
     expect(run(...old, '--ruleset', '1.0.0', '--write')).toMatch(/^recorded/);
     expect(run('--list')).toContain('scorecard 1.0.0');
