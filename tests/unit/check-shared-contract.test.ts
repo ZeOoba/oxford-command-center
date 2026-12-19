@@ -23,6 +23,7 @@ import {
   checkGovernorMirrors,
   checkParity,
   checkSelf,
+  clusterGapNote,
   checkCrosswalkLists,
   checkGovernorNumerals,
   checkList,
@@ -544,5 +545,42 @@ describe('validate (schema subset)', () => {
     expect(validate({ a: 1, c: 1 }, s).length).toBe(1);
     expect(validate({ a: 1, b: ['x', 'x'] }, s).length).toBe(1);
     expect(validate({ a: 1, b: ['z'] }, s).length).toBe(1);
+  });
+});
+
+describe('cluster roster known-gap note (informational, never a failure)', () => {
+  const real = (rel: string): unknown => JSON.parse(readFileSync(join(REPO, rel), 'utf-8'));
+  const note = (): string[] => clusterGapNote(readContract(REPO) as never, real('config/acquisition-ruleset.v1.json'), real('config/lease-market.json'));
+
+  it('lists the real differences with both config files', () => {
+    const text = note().join('\n');
+    expect(text).toContain('config/acquisition-ruleset.v1.json');
+    expect(text).toContain('config/lease-market.json');
+    expect(text).toMatch(/Louisville/);
+    expect(text).toMatch(/Chicago/);
+  });
+
+  it('says nothing when the rosters agree', () => {
+    const c = readContract(REPO) as unknown as { clusters: Array<{ market: string }> };
+    const same = { gates: { establishedClusters: c.clusters.map((m) => m.market), entryClusters: [] } };
+    const lm = { markets: c.clusters.map((m) => ({ label: m.market })) };
+    expect(clusterGapNote(c as never, same, lm)).toEqual([]);
+  });
+
+  it('an unreadable or malformed roster is reported, not thrown', () => {
+    const out = clusterGapNote(readContract(REPO) as never, undefined, { markets: 'x' });
+    expect(out).toHaveLength(2);
+    expect(out.join(' ')).toContain('no comparison was made');
+  });
+
+  it('never changes the verdict: main stays 0 with the real configs, and with no config files at all', () => {
+    expect(main([], REPO)).toBe(0);
+    expect(main([], dir)).toBe(0); // a seeded copy has no config/ directory
+  });
+
+  it('the note is printed on the real repo', () => {
+    expect(main([], REPO)).toBe(0);
+    const log = vi.mocked(console.log);
+    expect(log.mock.calls.map((c) => String(c[0])).join('\n')).toContain('NOTE (known gap, not a failure)');
   });
 });

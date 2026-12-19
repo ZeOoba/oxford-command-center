@@ -216,6 +216,7 @@ export function validate(value: unknown, schema: Schema, path = '$'): string[] {
 
 interface Contract {
   contract_version: string;
+  clusters: Array<{ market: string }>;
   governors: { mirror_only: boolean; dscr_floor: number; aggregate_ltv_ceiling: number; per_property_ltv_ceiling: number };
   crosswalk: {
     entity_types: string[];
@@ -556,6 +557,51 @@ export function unmappedLinks(links: CrosswalkLink[], contract: Contract): Unmap
   return issues;
 }
 
+const RULESET_REL = 'config/acquisition-ruleset.v1.json';
+const LEASE_MARKET_REL = 'config/lease-market.json';
+
+/** Leading word of a market name, lower-cased ("Des Moines IA" -> "des", "grand-rapids" -> "grand"). */
+const marketKey = (name: string): string => (/[a-z]+/i.exec(name)?.[0] ?? '').toLowerCase();
+
+function readJsonQuiet(path: string): unknown {
+  try {
+    return JSON.parse(readFileSync(path, 'utf-8'));
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * KNOWN GAP, informational only (Gabriel, 2026-12-19): the contract's cluster list mirrors the ora-skills
+ * target-markets.json, which is canonical. This repo's own rosters differ: config/acquisition-ruleset.v1.json
+ * (gates.establishedClusters + gates.entryClusters) and config/lease-market.json (markets[]). Both files are
+ * RATIFIED config and are only READ here, never edited. The returned lines never make the check fail.
+ * Names are matched by their leading word, so this is a pointer to the difference, not a proof of it.
+ */
+export function clusterGapNote(contract: Contract, ruleset: unknown, leaseMarket: unknown): string[] {
+  const mine = new Map(contract.clusters.map((c) => [marketKey(c.market), c.market]));
+  const gates = (ruleset as { gates?: { establishedClusters?: unknown; entryClusters?: unknown } } | undefined)?.gates;
+  const names = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
+  const rulesetNames = [...names(gates?.establishedClusters), ...names(gates?.entryClusters)];
+  const lm = (leaseMarket as { markets?: unknown } | undefined)?.markets;
+  const leaseNames = Array.isArray(lm)
+    ? (lm as unknown[]).map((m) => (m ?? {}) as { label?: unknown; id?: unknown }).map((m) => (typeof m.label === 'string' ? m.label : typeof m.id === 'string' ? m.id : '')).filter((x) => x !== '')
+    : [];
+  const out: string[] = [];
+  for (const [file, list] of [[RULESET_REL, rulesetNames], [LEASE_MARKET_REL, leaseNames]] as const) {
+    if (list.length === 0) {
+      out.push(`${file}: no cluster roster could be read, so no comparison was made`);
+      continue;
+    }
+    const theirs = new Map(list.map((n) => [marketKey(n), n]));
+    const onlyContract = [...mine].filter(([k]) => !theirs.has(k)).map(([, v]) => v);
+    const onlyConfig = [...theirs].filter(([k]) => !mine.has(k)).map(([, v]) => v);
+    if (onlyContract.length === 0 && onlyConfig.length === 0) continue;
+    out.push(`${file}: in the contract only: ${onlyContract.join(', ') || 'none'}; in this file only: ${onlyConfig.join(', ') || 'none'}`);
+  }
+  return out;
+}
+
 export function checkParity(root: string, other: string): string[] {
   const errs: string[] = [];
   for (const rel of SHARED_FILES) {
@@ -619,6 +665,16 @@ export function main(
   }
   for (const e of errs) console.error(`[check-shared-contract] FAIL: ${e}`);
   if (errs.length) return 1;
+  try {
+    const contract = JSON.parse(readFileSync(join(root, CONTRACT_REL), 'utf-8')) as Contract;
+    const gap = clusterGapNote(contract, readJsonQuiet(join(root, RULESET_REL)), readJsonQuiet(join(root, LEASE_MARKET_REL)));
+    if (gap.length) {
+      console.log('[check-shared-contract] NOTE (known gap, not a failure): the contract mirrors target-markets.json; this repo\'s cluster rosters differ');
+      for (const g of gap) console.log(`[check-shared-contract]   ${g}`);
+    }
+  } catch {
+    // informational only: never let the note change the verdict
+  }
   console.log(`[check-shared-contract] OK (${against.length} copy comparison(s))`);
   return 0;
 }
