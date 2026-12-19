@@ -1,4 +1,14 @@
 {
+  "acq-ruleset-irr-addons": {
+    "agent_role": "Engineering (Claude Code), acquisition engine, Gabriel-directed 2026-12-19 ('Port all add-ons')",
+    "phase": "Acquisition ruleset 2.1.0: IRR floor add-ons (b) to (e) of acquisition-underwriting v4.53 / v4.60 and the v4.82 single/two-tenant tier of (b). Branch acq-ruleset-irr-addons. No DSCR, LTV, scorecard or existing floor value changed; no migration; no deploy run.",
+    "status": "review_needed",
+    "blocked_by": null,
+    "review_needed": true,
+    "detail": "Twelve nullable AcquisitionInput fields and ten ruleset floor fields added; 2.0.0 archived byte-for-byte. Every persisted score goes stale on the version bump and needs rescoreStaleCandidates after merge.",
+    "review_detail": "Architect-authority edits: src/contracts/acquisition.ts (RULESET_VERSION, ruleset floors, AcquisitionInput) and config/acquisition-ruleset.v1.json (Invariant 4: merging ratifies). Needs Gabriel's ratification before merge; set ratifiedDate to the merge day.",
+    "last_updated": "2026-12-19T19:12:07Z"
+  },
   "wave1-e2": {
     "agent_role": "Engineering (Claude Code) - Wave 1 batch E-2, orchestrator-directed 2026-11-08 (Gabriel approved Wave 1 in chat)",
     "phase": "2026-11-08 medium-findings remediation, Wave 1 E-2 (confidentiality and refute gates, mechanism-only), plus the refute fix rounds wf_44a3341e-b41 (Gabriel: fix all, re-run, 2026-11-09) and wf_c135181a-31a (Gabriel: fix both, 3rd run, 2026-11-09). (1) prepush-scan-skips-on-diff-error: scripts/prepush-confidential-scan.mjs fails closed when the text diff or the binary numstat of a pushed ref cannot be computed (PREPUSH_ALLOW_DIFF_ERROR=1 one-push opt-out); a numstat-only failure keeps the scanned text. (2) mirror-gate-probe-apex-only: the deploy-mirror gate-check logic changed - scripts/deploy-mirror.ps1 + new scripts/lib/access-gate-probe.ps1 + scripts/lib/native-timeout.ps1 (-OutputFile) probe the root, every baked top-level *.json in dist/ and every functions/ script file not on an explicit not-a-route allowlist (derived at deploy time, no export-syntax matching) on the production URL and the per-deployment alias; Function routes fail on any non-Access answer and are probed first. (3) check:refute coverage: scripts/check-refute-required.ts now classifies src/contracts/acquisition.ts, src/contracts/governor-constants.ts, src/contracts/liquidity-policy.ts, src/modules/acquisitions/acquisition-score.ts and functions/api/warehouse/acquisition/score.ts as financial, and server/warehouse/api.ts and server/warehouse/debt-api.ts are removed from DELIVERY_ONLY_PATHS (architecture/coding-standards.md updated). Branch fix/wave1-e2-confidentiality-gates, worktree .claude/worktrees/wave1-e2. No governor-constant value, doctrine or migration change; no deploy run.",

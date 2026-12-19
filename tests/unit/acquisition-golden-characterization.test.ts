@@ -37,7 +37,7 @@ const FROZEN: Record<string, unknown> = {
   clearHeightFt: 28, hasDriveIn: true, hasDock: true, dockCount: 6, driveInCount: 6, multiStory: false, truckCourtFt: 120,
   constructionType: 'tilt-precast', yearBuilt: 2005,
   sfhaOnPad: false,
-  allInBasis: 1_200_000, stabilizedYoc: 0.12, leveredIrr: 0.18, unleveredIrr10yr: 0.12, underwriteHorizonYrs: 5,
+  allInBasis: 1_200_000, stabilizedYoc: 0.12, leveredIrr: 0.18, unleveredIrr10yr: 0.12, singleTenant: false, environmentalHeavyUse: false, underwriteHorizonYrs: 5,
   clusterTier: 'owned-submarket',
   sellerMotivationScore: 0.8,
   isVacant: false, inPlaceRentPsf: 4.5, marketRentPsf: 6.0, waltYears: 1.5,
@@ -78,8 +78,11 @@ function seededGovernorFingerprint(): string {
 // RE-PINNED 2026-11-12 (PR-C, DSCR floor at a 65%-LTV refi): AcquisitionInput gained exitCapPct (default null) and the
 // governor fingerprint carries the refi terms instead of 0.085. Deliberate: every candidate re-keys once and is stale
 // (not BUY-eligible) until re-scored; same migration plan. Previous pins: 06dbc4980d14121e / c61857631b5713df.
-const PIN_LEGACY = 'fc03fabd5fa9732d';
-const PIN_WITH_GOVERNORS = 'ec629c0a8d53b59b';
+// RE-PINNED 2026-12-19 (acquisition ruleset 2.1.0, IRR floor add-ons): AcquisitionInput gained the twelve add-on inputs
+// (default null), and this fixture now states singleTenant and environmentalHeavyUse. Deliberate: the version bump marks
+// every persisted score stale; same migration plan. Previous pins: fc03fabd5fa9732d / ec629c0a8d53b59b.
+const PIN_LEGACY = '07a698a60185be57';
+const PIN_WITH_GOVERNORS = '275fc255da31eee5';
 // RE-PINNED 2026-11-12 (PR-C): the retired screening debt constant 0.085 gave way to the 65%-LTV refi terms of the
 // DSCR floor. Previous pin: 1:1.25:0.4:0.085.
 const PIN_GOVERNOR_FINGERPRINT = '1:1.25:0.4:refi0.65/ust+0.02/25y';

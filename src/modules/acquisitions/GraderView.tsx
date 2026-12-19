@@ -273,6 +273,10 @@ function BuyBoxPanel() {
           <KV label="Stabilized YoC floor" value={`> ${(ruleset.floors.stabilizedYocFloorPct * 100).toFixed(0)}%`} />
           <KV label="Unlevered IRR floor (10yr)" value={`≥ MAX(${(ruleset.floors.unleveredIrrFloorMin * 100).toFixed(1)}%, UST + ${(ruleset.floors.unleveredIrrUstSpread * 10_000).toFixed(0)} bps)`} />
           <KV label="Majority-vacant IRR premium" value={`+${(ruleset.floors.majorityVacantIrrPremium * 10_000).toFixed(0)} bps if > ${(ruleset.floors.majorityVacantSfShare * 100).toFixed(0)}% vacant`} />
+          <KV label="Single-tenant IRR add-on" value={`+${(ruleset.floors.singleTenantIrrPremium * 10_000).toFixed(0)} bps; tiered +${(ruleset.floors.singleTenantIrrPremium * 10_000).toFixed(0)} / +${(ruleset.floors.singleTenantTierMidPremium * 10_000).toFixed(0)} / +${(ruleset.floors.singleTenantTierLowPremium * 10_000).toFixed(0)} on the single/two-tenant path`} />
+          <KV label="Tertiary market / satellite add-on" value={`+${(ruleset.floors.tertiaryMarketIrrPremium * 10_000).toFixed(0)} bps (${ruleset.floors.tertiaryMarkets.join(', ')}; any satellite)`} />
+          <KV label="Environmental-heavy use add-on" value={`+${(ruleset.floors.environmentalIrrPremium * 10_000).toFixed(0)} bps until a clean Phase II`} />
+          <KV label="New operating competency add-on" value={`+${(ruleset.floors.newCompetencyIrrPremium * 10_000).toFixed(0)} bps`} />
           <KV label="Levered IRR" value="Reported only — not a floor" />
         </RuleSection>
 
