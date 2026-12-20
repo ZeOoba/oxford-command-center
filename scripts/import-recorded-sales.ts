@@ -24,6 +24,7 @@ import type { WarehouseDb } from '../server/warehouse/db';
 import { importRecordedSales, parseCompsPages, parseCoveragePages, RecordedPullRefused } from '../server/warehouse/recorded-sales';
 import type { NotionPageLike, RecordedSalesImportResult } from '../server/warehouse/recorded-sales';
 import { pullRecordedSales } from '../server/sources/notion-recorded-sales';
+import { localDate, readContractVersion, writeFeedStatus } from '../server/warehouse/feed-status';
 
 export interface RawPull { comps: NotionPageLike[]; coverage: NotionPageLike[] }
 
@@ -53,6 +54,30 @@ export function parseArgs(argv: string[]): { mode: 'notion' | 'file'; file?: str
   return { mode, file, db };
 }
 
+/** Newest Coverage Run Date in a pull (the county-sales monitor's last run), or null when none parses. */
+export function coverageAsOf(raw: RawPull): string | null {
+  const dates = parseCoveragePages(raw.coverage).rows.map(r => r.runDate).sort();
+  return dates.length ? (dates[dates.length - 1] as string) : null;
+}
+
+/** Rows the pull carried: every bucket the importer sorts a row into, reactivated included. */
+export function feedRows(res: RecordedSalesImportResult | null): number | null {
+  return res ? res.inserted + res.updated + res.unchanged + res.reactivated : null;
+}
+
+/** Item 6 status feed: best effort, counts and codes only, never fails the run. as_of = monitor run date when known, else the local run date. */
+function reportFeed(ok: boolean, res: RecordedSalesImportResult | null, errors: string[] = [], asOf?: string | null): void {
+  const codes = [...errors];
+  if (res?.rejected) codes.push(`rejected-rows: ${res.rejected}`);
+  if (res?.retirementSkipped) codes.push('retirement-skipped');
+  writeFeedStatus({
+    feed: 'recorded-sales', repo: 'oxford-command-center', staleAfterDays: 9, ok,
+    asOf: asOf ?? localDate(),
+    rows: feedRows(res),
+    errors: codes, contractVersion: readContractVersion(),
+  });
+}
+
 async function main(): Promise<number> {
   loadEnvFile(); // like every sibling Notion-reading script: NOTION_TOKEN and the county DB ids live in .env
   const args = parseArgs(process.argv.slice(2));
@@ -65,10 +90,11 @@ async function main(): Promise<number> {
     const coverageDb = process.env.NOTION_COUNTY_COVERAGE_DB;
     if (!token || !compsDb || !coverageDb) {
       console.error('--notion needs NOTION_TOKEN, NOTION_COUNTY_COMPS_DB and NOTION_COUNTY_COVERAGE_DB; nothing imported');
+      reportFeed(false, null, ['missing-config']);
       return 1;
     }
     const pulled = await pullRecordedSales({ token, compsDb, coverageDb });
-    if (!pulled.ok) { console.error(pulled.error); return pulled.quota ? 2 : 1; }
+    if (!pulled.ok) { console.error(pulled.error); reportFeed(false, null, [pulled.quota ? 'notion-quota' : 'notion-pull-failed']); return pulled.quota ? 2 : 1; }
     raw = pulled;
   }
   refuseIfSynthetic('import-recorded-sales');
@@ -77,9 +103,11 @@ async function main(): Promise<number> {
     const res = importRawPull(db, raw);
     console.log(JSON.stringify(res));
     if (res.retirementSkipped) console.error(`retirement skipped: ${res.retirementSkipped}`);
+    reportFeed(true, res, [], coverageAsOf(raw));
     return 0;
   } catch (e) {
-    if (e instanceof RecordedPullRefused) { console.error(e.message); return 1; }
+    if (e instanceof RecordedPullRefused) { console.error(e.message); reportFeed(false, null, ['pull-refused']); return 1; }
+    reportFeed(false, null, ['import-error']);
     throw e;
   } finally {
     db.close();
