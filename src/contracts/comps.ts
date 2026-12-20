@@ -1,7 +1,12 @@
 import { z } from 'zod';
 
+/** Where a comp came from: a county recorded sale (warehouse mirror of the county-sales monitor) or AI web research. */
+export const CompBasis = z.enum(['recorded', 'web-researched']);
+export type CompBasis = z.infer<typeof CompBasis>;
+
 /** A comparable sale. Web data is sparse → only address + source are required. */
 export const SaleComp = z.object({
+  basis: CompBasis.default('web-researched'), // absent on cached/web comps; 'recorded' only from the monitor mirror
   address: z.string(),
   market: z.string().nullable().default(null),
   sf: z.number().nullable().default(null),
@@ -32,13 +37,24 @@ export const SubmarketStat = z.object({
 });
 export type SubmarketStat = z.infer<typeof SubmarketStat>;
 
-/** The cached comp research for one deal. Always AI-sourced; `sourcedAt` drives the freshness tag. */
+/** Health of the county recorded-sales feed behind a deal's market. Anything but a fresh OK is a WARN-class note. */
+export const RecordedCoverage = z.object({
+  county: z.string(),
+  status: z.enum(['OK', 'WARN', 'ERROR', 'NO PUBLIC SALE PRICE', 'SOURCE UNAVAILABLE', 'STALE', 'NOT MONITORED']),
+  runDate: z.string().nullable().default(null),
+  newestSaleDate: z.string().nullable().default(null),
+  note: z.string(),
+});
+export type RecordedCoverage = z.infer<typeof RecordedCoverage>;
+
+/** The cached comp research for one deal: AI web research plus, when present, recorded county sales. `sourcedAt` drives the freshness tag. */
 export const CompSet = z.object({
   saleComps: z.array(SaleComp).default([]),
   rentComps: z.array(RentComp).default([]),
   submarketStats: z.array(SubmarketStat).default([]),
   summary: z.string().nullable().default(null),
   sources: z.array(z.string()).default([]),
+  recordedCoverage: z.array(RecordedCoverage).default([]),
   sourcedAt: z.string(), // ISO timestamp the research was cached
 });
 export type CompSet = z.infer<typeof CompSet>;

@@ -4,8 +4,8 @@ import { allocationCapPoints, saleCompPoints } from '../../src/modules/capital/c
 describe('cap-rate scatter builders', () => {
   it('sale comps: $/SF vs cap, skipping rows missing either', () => {
     expect(saleCompPoints([
-      { address: 'A', market: null, sf: 1, price: 1, pricePerSf: 74, capRate: 0.07, date: null, source: 's' },
-      { address: 'B', market: null, sf: 1, price: 1, pricePerSf: 71, capRate: null, date: null, source: 's' },
+      { basis: 'web-researched', address: 'A', market: null, sf: 1, price: 1, pricePerSf: 74, capRate: 0.07, date: null, source: 's' },
+      { basis: 'web-researched', address: 'B', market: null, sf: 1, price: 1, pricePerSf: 71, capRate: null, date: null, source: 's' },
     ])).toEqual([{ id: 'A-0', x: 74, y: 0.07, label: 'A' }]);
   });
   it('allocation: implied cap vs gap, tone by sign', () => {
