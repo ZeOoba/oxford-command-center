@@ -41,10 +41,7 @@ loadEnvFile();
 const FINANCIALS_DIR = process.env.FINANCIALS_DIR
   ?? 'C:/Users/Owner/OneDrive - Oxford Capital Partners/Business/Property Financials';
 const SEED_PATH = join(process.cwd(), 'docs', 'superpowers', 'specs', '2026-06-12-pfi-account-mapping-seed.json');
-// Was 32. Lowered to 31 (Gabriel, 2026-12-19) because the ingest period gate holds the AppFolio 2203 Northwood
-// 1.1-11.30 file for review: its sheet header says 11/01-11/30 while the name says year-to-date. Raise it back to 32
-// once that file's period is resolved (parser reads the Fiscal Year To Date column, or the file is re-exported).
-const MIN_COMMITTED = 31;
+const MIN_COMMITTED = 32;
 const INCOME_TIE_TOLERANCE = 1; // dollars
 // Basis-parse coverage ratchet — now CLOSED (0/32). An unknown-basis property is benchmarked against NO
 // same-basis peers by scores.ts G3 (it treats 'unknown' as non-comparable), so its NOI/SF benchmark
