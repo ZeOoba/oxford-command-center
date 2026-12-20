@@ -38,6 +38,7 @@ function makeCompSet(partial: Partial<CompSet> = {}): CompSet {
     submarketStats: [],
     summary: null,
     sources: [],
+    recordedCoverage: [],
     sourcedAt: '2026-06-01T12:00:00.000Z',
     ...partial,
   };
@@ -90,7 +91,7 @@ describe('CompsView — Sale & Rent Comps section', () => {
         sourcedAt: '2026-06-15T09:00:00.000Z',
         sources: ['https://loopnet.com/listing/1', 'CoStar market report'],
         saleComps: [
-          { address: '100 Commerce Way', market: 'Eastgate', sf: 108_000, price: 12_400_000, pricePerSf: 115, capRate: 0.071, date: '2026-04-01', source: 'https://loopnet.com/listing/1' },
+          { basis: 'web-researched', address: '100 Commerce Way', market: 'Eastgate', sf: 108_000, price: 12_400_000, pricePerSf: 115, capRate: 0.071, date: '2026-04-01', source: 'https://loopnet.com/listing/1' },
         ],
         rentComps: [
           { address: '200 Depot Rd', sf: 44_000, rentPerSf: 9.8, leaseType: 'NNN', date: '2026-05-01', source: 'CoStar market report' },
@@ -125,14 +126,36 @@ describe('CompsView — Sale & Rent Comps section', () => {
     expect(screen.getByText('CoStar market report')).toBeTruthy();
   });
 
+  it('labels recorded vs web-researched comps and shows a coverage WARN instead of silence', () => {
+    const deals = [makeDeal({ id: 'deal-1', name: 'Eastgate Trade Center', stage: 'Due Diligence' })];
+    const dealComps: Record<string, CompSet> = {
+      'deal-1': makeCompSet({
+        saleComps: [
+          { basis: 'recorded', address: '1 Recorded Way', market: 'Columbus OH', sf: 20_000, price: 1_000_000, pricePerSf: 50, capRate: null, date: '2026-12-01', source: 'County recorded sale: Franklin' },
+          { basis: 'web-researched', address: '2 Web Way', market: null, sf: null, price: null, pricePerSf: null, capRate: null, date: null, source: 'web' },
+        ],
+        recordedCoverage: [{ county: 'Franklin', status: 'WARN', runDate: '2026-12-14', newestSaleDate: null, note: 'transfer file unavailable' }],
+      }),
+    };
+    render(
+      <QueryClientProvider client={seededClient({ deals, dealComps })}>
+        <CompsView />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByText('Recorded')).toBeTruthy();
+    expect(screen.getByText('Web-researched')).toBeTruthy();
+    expect(screen.getByTestId('recorded-coverage').textContent).toContain('Recorded: WARN');
+    expect(screen.getByTestId('recorded-coverage').textContent).toContain('transfer file unavailable');
+  });
+
   it('resolves multiple deals independently and does not cross-contaminate their comp tables', () => {
     const deals = [
       makeDeal({ id: 'deal-1', name: 'Eastgate Trade Center', stage: 'Due Diligence' }),
       makeDeal({ id: 'deal-2', name: 'Riverside Flex Portfolio', stage: 'LOI/PSA' }),
     ];
     const dealComps: Record<string, CompSet> = {
-      'deal-1': makeCompSet({ saleComps: [{ address: 'Addr A', market: null, sf: null, price: null, pricePerSf: null, capRate: null, date: null, source: 'src-a' }] }),
-      'deal-2': makeCompSet({ saleComps: [{ address: 'Addr B', market: null, sf: null, price: null, pricePerSf: null, capRate: null, date: null, source: 'src-b' }] }),
+      'deal-1': makeCompSet({ saleComps: [{ basis: 'web-researched', address: 'Addr A', market: null, sf: null, price: null, pricePerSf: null, capRate: null, date: null, source: 'src-a' }] }),
+      'deal-2': makeCompSet({ saleComps: [{ basis: 'web-researched', address: 'Addr B', market: null, sf: null, price: null, pricePerSf: null, capRate: null, date: null, source: 'src-b' }] }),
     };
 
     render(
@@ -149,7 +172,7 @@ describe('CompsView — Sale & Rent Comps section', () => {
 
   it('falls back to a humanized dealId (never the raw slug) when the deal record is missing from snapshot.deals (stale overlay entry)', () => {
     const dealComps: Record<string, CompSet> = {
-      'orphan-deal-9': makeCompSet({ saleComps: [{ address: 'Orphan Addr', market: null, sf: null, price: null, pricePerSf: null, capRate: null, date: null, source: 'src' }] }),
+      'orphan-deal-9': makeCompSet({ saleComps: [{ basis: 'web-researched', address: 'Orphan Addr', market: null, sf: null, price: null, pricePerSf: null, capRate: null, date: null, source: 'src' }] }),
     };
 
     render(

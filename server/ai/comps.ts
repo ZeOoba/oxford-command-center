@@ -1,5 +1,6 @@
 import type { Deal } from '../../src/contracts/index';
 import { CompSet, RECORD_COMPS_TOOL } from '../../src/contracts/index';
+import type { RecordedCoverageNote, RecordedSaleRow } from '../warehouse/recorded-sales';
 import { publicationRosterScan, rosterClaimsDeal } from '../sources/deal-declassification';
 import { ASSISTANT_MODEL } from './models';
 
@@ -100,4 +101,53 @@ export async function fetchDealComps(deal: Deal, opts: FetchCompsOptions): Promi
   const parsed = CompSet.safeParse({ ...(block.input as Record<string, unknown>), sourcedAt: opts.now });
   if (!parsed.success) return { ok: false, error: 'Comp data failed validation.' };
   return { ok: true, comps: parsed.data };
+}
+
+/** Most recorded comps merged into one comp set (newest sale first). */
+export const MAX_RECORDED_COMPS = 15;
+
+/**
+ * Merge recorded county sales into a web-researched CompSet, recorded FIRST. Pure and display-only: it
+ * runs AFTER fetchDealComps has passed its confidential-deal and roster guards, so it can never add a
+ * path around them, and nothing downstream scores from it.
+ *
+ * - Every web comp is stamped 'web-researched' (the model cannot claim 'recorded').
+ * - Recorded rows must already be price evidence (recordedSalesForMarket filters); a row without a price is skipped here too.
+ * - $/SF is shown only where the monitor published it and the row carries a building SF; cap rate is always null
+ *   (a recorded sale has none), so recorded comps never enter the cap-rate scatter.
+ * - Coverage notes ride along so a degraded, stale or unmonitored market shows WARN instead of silence.
+ */
+export function stripRecordedClaims(comps: CompSet): CompSet {
+  return { ...comps, saleComps: comps.saleComps.map((c) => ({ ...c, basis: 'web-researched' as const })), recordedCoverage: [] };
+}
+
+export function mergeRecordedComps(comps: CompSet, rows: RecordedSaleRow[], coverage: RecordedCoverageNote[]): CompSet {
+  const web = stripRecordedClaims(comps).saleComps;
+  const recorded = rows
+    .filter((r) => r.salePrice !== null && r.salePrice > 0)
+    .slice(0, MAX_RECORDED_COMPS)
+    .map((r) => {
+      // A partial SF next to a full price would mislead: SF-INCOMPLETE rows show no SF and no $/SF.
+      const sfOk = r.buildingSf !== null && !r.flags.includes('SF-INCOMPLETE');
+      const caveats: string[] = r.flags.filter((f) => f === 'MULTI-PARCEL' || f === 'MULTI-PARCEL-INFERRED' || f === 'RATIO-REVIEW' || f === 'SF-INCOMPLETE');
+      // SF measured from a building footprint (not the county record) is an estimate; say so beside the SF and $/SF.
+      if (sfOk && r.sfSource === 'footprint') caveats.push('SF-FOOTPRINT');
+      return {
+        basis: 'recorded' as const,
+        address: r.address,
+        market: r.market,
+        sf: sfOk ? r.buildingSf : null,
+        price: r.salePrice,
+        pricePerSf: sfOk ? r.pricePsf : null,
+        capRate: null,
+        date: r.saleDate,
+        source: `County recorded sale: ${r.county}${r.source ? ` (${r.source})` : ''}${caveats.length ? ` [${caveats.join(', ')}]` : ''}`,
+      };
+    });
+  // One source per county feed: the per-row caveat suffix stays on the comp, not in the source count.
+  const feeds = rows.slice(0, MAX_RECORDED_COMPS).filter((r) => r.salePrice !== null && r.salePrice > 0).map((r) => `County recorded sale: ${r.county}`);
+  // When the set-level list was empty, the web comps' own sources are what compSourceCount was counting: keep them.
+  const baseSources = comps.sources.length ? comps.sources : [...web.map((c) => c.source), ...comps.rentComps.map((c) => c.source)];
+  const sources = recorded.length ? [...new Set([...baseSources, ...feeds])] : comps.sources;
+  return { ...comps, saleComps: [...recorded, ...web], sources, recordedCoverage: coverage };
 }

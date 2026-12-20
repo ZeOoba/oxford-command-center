@@ -16,7 +16,8 @@ import { RenewalStageInput, NoiBudgetInput, AcquisitionInput, TenantArrearsInput
 import { DealCompsActionInput } from '../src/contracts/index';
 import type { GovernorSet, PortfolioSnapshot } from '../src/contracts/index';
 import { loadGovernors, GOVERNOR_DEFAULTS } from './warehouse/governors';
-import { fetchDealComps } from './ai/comps';
+import { fetchDealComps, mergeRecordedComps, stripRecordedClaims } from './ai/comps';
+import { recordedCoverageForMarket, recordedSalesForMarket } from './warehouse/recorded-sales';
 import { runAgent, sanitizeAgentInput } from './ai/agent';
 import { parseLimitParam } from './lib/query-params';
 import { agentEgressGuards, resolveOmExtractEgress } from './ai/egress-guards';
@@ -481,10 +482,29 @@ app.post('/api/actions/deal-comps', async (c) => {
     now: new Date().toISOString(),
   });
   if (!result.ok) return c.json({ ok: false, error: result.error }, 502);
-  const saved = await brain.setDealComps(deal.id, result.comps).catch(saveFailed);
+  // Recorded county sales (warehouse mirror of the county-sales monitor), merged only AFTER fetchDealComps
+  // passed its confidential guards; display-only. A missing/unmigrated table degrades to web comps alone.
+  // The model's own output can never claim 'recorded' or carry coverage notes: strip before any branch.
+  let comps = stripRecordedClaims(result.comps);
+  if (!deal.confidential) {
+    const note = (status: 'ERROR' | 'NOT MONITORED', text: string) => [{ county: deal.market ?? 'unknown market', status, runDate: null, newestSaleDate: null, note: text }];
+    if (!deal.market) {
+      comps = { ...comps, recordedCoverage: note('NOT MONITORED', 'This deal has no market set, so recorded county sales were not looked up.') };
+    } else {
+      try {
+        const wh = getWarehouse();
+        const today = new Date().toISOString().slice(0, 10);
+        comps = mergeRecordedComps(comps, recordedSalesForMarket(wh, deal.market, today), recordedCoverageForMarket(wh, deal.market, today));
+      } catch (e) {
+        console.error('[comps] recorded sales unavailable; returning web comps only:', e);
+        comps = { ...comps, recordedCoverage: note('ERROR', 'Recorded county sales could not be read from the warehouse; showing web-researched comps only.') };
+      }
+    }
+  }
+  const saved = await brain.setDealComps(deal.id, comps).catch(saveFailed);
   if (saved === null) return c.json(withRequestId(c, SAVE_FAILED), 500);
   if (!saved) return c.json({ ok: false, error: 'Unknown deal' }, 404);
-  return c.json({ ok: true, comps: result.comps });
+  return c.json({ ok: true, comps });
 });
 
 app.post('/api/actions/noi-budget', async (c) => {

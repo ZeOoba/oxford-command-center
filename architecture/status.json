@@ -1218,5 +1218,14 @@
     "review_needed": true,
     "detail": "Branch fix/deploy-mirror-manual-access-probe. Touches ARCHITECT-OWNED package.json (deploy:mirror + //deployMirrorNote); Gabriel approved the edit in chat 2026-11-23. New scripts/deploy-mirror-manual.ps1, scripts/lib/mirror-manual-deploy.ps1, smoke test + vitest. REFUTE: wf_8c04876e-bc9 (1 medium fixed), wf_ecebe6df-109 (scoped; lows fixed).",
     "last_updated": "2026-11-23T20:30:00Z"
+  },
+  "recorded-sales-comps": {
+    "agent_role": "Engineering (Claude Code) - recorded county sales into comps, Gabriel-directed 2026-12-17 (cross-repo item 3)",
+    "phase": "Display-only: mirror the ora-county-sales-monitor's Notion Comps and Coverage into recorded_sales / recorded_sales_coverage (migration 041) and label comps recorded vs web-researched with the monitor's coverage state.",
+    "status": "review_needed",
+    "blocked_by": "None",
+    "review_needed": true,
+    "detail": "Branch feat/recorded-sales-comps (local, not pushed). Touches ARCHITECT-OWNED server/warehouse/migrations/041_recorded_sales.sql, src/contracts/comps.ts (basis, recordedCoverage), server/index.ts (/api/actions/deal-comps merge, non-confidential deals only), architecture/database-schema.md, README.md migration count and env.example. Main already has migration 040: the README count and schema-doc row conflict on merge and need a manual resolution (do not renumber 041). Nothing in scoring, grading or capital allocation reads the new tables. Adversarial review: refute-financial-change rounds wf_48973587-b22, wf_6eb287f5-5b7, wf_df5d2665-a95, wf_8700451b-45d, wf_cf584dd9-556 (all fixed); the final round is recorded in the commit trailer. Open follow-up: evaluate the STALE rule and evidence eligibility at display time.",
+    "last_updated": "2026-12-19T23:00:00Z"
   }
 }

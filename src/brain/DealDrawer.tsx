@@ -241,7 +241,7 @@ export function DealDrawer({
                   <div>
                     <div className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>Market Comps</div>
                     <div className="text-[10px]" style={{ color: 'var(--text-tertiary)' }}>
-                      {comps ? `AI-sourced · cached ${fmtDate(comps.sourcedAt.slice(0, 10))}` : 'Not yet researched'}
+                      {comps ? `${comps.saleComps.some((c) => c.basis === 'recorded') ? 'County-recorded + AI-sourced' : 'AI-sourced'} · cached ${fmtDate(comps.sourcedAt.slice(0, 10))}` : 'Not yet researched'}
                     </div>
                   </div>
                   {canWrite && (
@@ -263,10 +263,20 @@ export function DealDrawer({
                     <>
                       {comps.summary && <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>{comps.summary}</p>}
 
+                      {comps.recordedCoverage.length > 0 && (
+                        <div className="flex flex-col gap-0.5" data-testid="drawer-recorded-coverage">
+                          {comps.recordedCoverage.map((c) => (
+                            <div key={c.county} className="text-[10px]" style={{ color: c.status === 'OK' || c.status === 'NO PUBLIC SALE PRICE' || c.status === 'NOT MONITORED' ? 'var(--text-tertiary)' : 'var(--text-warn)' }}>
+                              Recorded sales, {c.county}: {c.status === 'OK' ? 'OK' : `${c.status}. ${c.note}`}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
                       <CompSection title={`Sale Comps (${comps.saleComps.length})`}>
                         {comps.saleComps.map((sc, i) => (
                           <div key={i} className="rounded-[var(--radius-sm)] p-2" style={{ background: 'var(--surface-overlay)' }}>
-                            <div className="text-2xs font-semibold" style={{ color: 'var(--text-primary)' }}>{sc.address}</div>
+                            <div className="text-2xs font-semibold" style={{ color: 'var(--text-primary)' }}>{sc.address} <span className="text-[10px] font-normal" style={{ color: 'var(--text-tertiary)' }}>({sc.basis === 'recorded' ? 'recorded' : 'web-researched'})</span></div>
                             <div className="num text-[10px]" style={{ color: 'var(--text-tertiary)' }}>
                               {[sc.price !== null ? fmtUsdCompact(sc.price) : null, sc.pricePerSf !== null ? `$${fmtNum(sc.pricePerSf)}/SF` : null, sc.capRate !== null ? `${(sc.capRate * 100).toFixed(2)}% cap` : null, sc.date].filter(Boolean).join(' · ') || '—'}
                             </div>
@@ -298,7 +308,7 @@ export function DealDrawer({
 
                       {comps.sources.length > 0 && (
                         <div className="text-[10px]" style={{ color: 'var(--text-tertiary)' }}>
-                          Sources: {comps.sources.length} · AI-sourced, verify before relying on figures.
+                          Sources: {comps.sources.length} · web comps are AI-sourced, verify before relying on figures.
                         </div>
                       )}
                     </>
