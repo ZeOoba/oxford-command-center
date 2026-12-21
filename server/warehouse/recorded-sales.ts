@@ -18,6 +18,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { WarehouseDb } from './db';
 import { isIsoCalendarDate } from './placeholder-data';
+import { COVERAGE_STALE_DAYS, RECORDED_WINDOW_MONTHS, displayCoverage, monthsBack } from '../../src/lib/recorded-coverage';
 
 export const COVERAGE_STATUSES = ['OK', 'WARN', 'ERROR', 'NO PUBLIC SALE PRICE', 'SOURCE UNAVAILABLE'] as const;
 export type CoverageStatus = (typeof COVERAGE_STATUSES)[number];
@@ -25,10 +26,9 @@ export type CoverageStatus = (typeof COVERAGE_STATUSES)[number];
 /** Monitor flags that make a row unusable as price evidence (the monitor blanks $/SF for the same ones). */
 export const NON_EVIDENCE_FLAGS: ReadonlySet<string> = new Set(['LATE-POSTED', 'NONARMS', 'CONTRACT-SALE', 'ORA-AFFILIATED']);
 
-/** A coverage row older than this reads as a stale feed (the monitor runs weekly). */
-export const COVERAGE_STALE_DAYS = 14;
-/** Comps older than this are not surfaced for a deal. */
-export const RECORDED_WINDOW_MONTHS = 18;
+// The STALE threshold and the 18-month window live in src/lib/recorded-coverage.ts so the server (fetch) and the
+// UI (display, where the verdict is derived against today) share one definition.
+export { COVERAGE_STALE_DAYS, RECORDED_WINDOW_MONTHS };
 
 export interface RecordedSaleRow {
   transactionKey: string;
@@ -422,18 +422,9 @@ export interface RecordedCoverageNote {
   runDate: string | null;
   newestSaleDate: string | null;
   note: string;
+  /** The monitor's own notes, verbatim (raw fact); undefined on synthetic NOT MONITORED entries. */
+  notes?: string | null;
 }
-
-const daysBetween = (a: string, b: string): number => Math.floor((Date.parse(b) - Date.parse(a)) / 86_400_000);
-const monthsBack = (iso: string, months: number): string => {
-  const d = new Date(`${iso}T00:00:00Z`);
-  const day = d.getUTCDate();
-  d.setUTCDate(1);
-  d.setUTCMonth(d.getUTCMonth() - months);
-  const last = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate();
-  d.setUTCDate(Math.min(day, last)); // clamp: Aug 31 minus 18 months is Feb 28, not Mar 3
-  return d.toISOString().slice(0, 10);
-};
 
 /** Priced, evidence-eligible, active rows for a Command Center market, newest sale first. */
 export function recordedSalesForMarket(db: WarehouseDb, ccMarket: string, today: string, limit = 15): RecordedSaleRow[] {
@@ -457,10 +448,11 @@ export function recordedSalesForMarket(db: WarehouseDb, ccMarket: string, today:
 }
 
 /**
- * One note per monitored county in the deal's market. Anything other than a fresh OK is a WARN-class note
- * (WARN, ERROR, STALE feed); a market with no monitored county says NOT MONITORED instead of staying silent.
+ * RAW coverage facts, one per monitored county in the deal's market, exactly as stored (an old OK stays OK). These are
+ * what gets cached in a CompSet; STALE / future-dated are derived when the set is DISPLAYED (displayCoverage), so a cached
+ * set ages. A market with no monitored county says NOT MONITORED instead of staying silent.
  */
-export function recordedCoverageForMarket(db: WarehouseDb, ccMarket: string, today: string): RecordedCoverageNote[] {
+export function recordedCoverageFactsForMarket(db: WarehouseDb, ccMarket: string): RecordedCoverageNote[] {
   const markets = monitorMarketsFor(ccMarket);
   const rows = db.prepare(
     `SELECT * FROM recorded_sales_coverage WHERE market IN (${markets.map(() => '?').join(',')})
@@ -480,16 +472,15 @@ export function recordedCoverageForMarket(db: WarehouseDb, ccMarket: string, tod
   }
   return [...rows.map((h): RecordedCoverageNote => {
     const status = String(h.status) as CoverageStatus;
-    const runDate = String(h.run_date);
-    const future = runDate > today;
-    const stale = daysBetween(runDate, today) > COVERAGE_STALE_DAYS;
-    const out = future ? (status === 'ERROR' ? 'ERROR' : 'WARN') : stale && status === 'OK' ? 'STALE' : status;
-    const base = (h.notes as string | null) ?? '';
-    const note = future
-      ? `Coverage run date ${runDate} is later than today; the verdict is not trusted.${base ? ` ${base}` : ''}`
-      : stale
-      ? `Coverage last ran ${runDate} (${daysBetween(runDate, today)} days ago); recorded comps may be missing recent sales.${base ? ` ${base}` : ''}`
-      : status === 'OK' ? 'Coverage OK.' : base || `Coverage ${status}.`;
-    return { county: String(h.county), status: out, runDate, newestSaleDate: (h.newest_sale_date as string | null) ?? null, note };
+    const notes = ((h.notes as string | null) ?? '').trim();
+    return {
+      county: String(h.county), status, runDate: String(h.run_date), newestSaleDate: (h.newest_sale_date as string | null) ?? null,
+      note: status === 'OK' ? 'Coverage OK.' : notes || `Coverage ${status}.`, notes,
+    };
   }), ...missing];
+}
+
+/** The same notes with the STALE / future-dated verdict derived as of `today` (what a viewer would be shown today). */
+export function recordedCoverageForMarket(db: WarehouseDb, ccMarket: string, today: string): RecordedCoverageNote[] {
+  return recordedCoverageFactsForMarket(db, ccMarket).map((n) => displayCoverage(n, today));
 }

@@ -1,3 +1,4 @@
+import { forDisplay } from '../lib/recorded-coverage';
 import { useRef } from 'react';
 import { useDialogFocus } from '@/lib/useDialogFocus';
 import { motion } from 'framer-motion';
@@ -59,7 +60,8 @@ export function DealDrawer({
 }) {
   const qc = useQueryClient();
   const deal = snapshot.deals.find((d) => d.id === dealId) ?? null;
-  const comps: CompSet | undefined = snapshot.dealComps[dealId];
+  const rawComps: CompSet | undefined = snapshot.dealComps[dealId];
+  const comps: CompSet | undefined = rawComps ? forDisplay(rawComps, new Date().toISOString().slice(0, 10)) : undefined; // verdicts derived at display time
   const acqInput: AcquisitionInput | null = snapshot.acquisitionInputs[dealId] ?? null;
   // includeKilled: a legacy KILLED deal's score must still resolve here (/acq/intel hides legacy KILLED by default).
   const { data: acqIntel } = useAcqIntel(undefined, undefined, undefined, undefined, true);
