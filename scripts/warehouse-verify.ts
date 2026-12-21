@@ -3,7 +3,8 @@
 // Builds a FRESH warehouse in a temp dir (os.tmpdir — never data/warehouse), runs the
 // same seed + ingest pipeline over FINANCIALS_DIR, then asserts:
 //   1. zero 'empty-parse' data-quality issues (adapter/layout regressions)
-//   1b. zero 'foot-mismatch' data-quality issues (report-stated totals vs parsed sums)
+//   1b. zero 'foot-mismatch' data-quality issues (report-stated totals vs parsed sums), apart from
+//       the hash-pinned exclusions in scripts/warehouse-verify-exclusions.ts (printed, never silent)
 //   2. zero unmapped accounts on committed imports
 //   3. committed import count >= MIN_COMMITTED
 //   4. every committed import's active income-side ledger sum ties (±$1) to the income
@@ -22,7 +23,7 @@ import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { loadEnvFile } from '../server/load-env';
-import { EXCLUDED_UNMAPPED_HISTORY, isExcludedUnmappedRefusal } from './warehouse-verify-exclusions';
+import { EXCLUDED_FOOT_MISMATCH, EXCLUDED_UNMAPPED_HISTORY, isExcludedFootMismatch, isExcludedUnmappedRefusal } from './warehouse-verify-exclusions';
 import { openWarehouse } from '../server/warehouse/db';
 import type { WarehouseDb } from '../server/warehouse/db';
 import { approveImport } from '../server/warehouse/actions';
@@ -166,14 +167,30 @@ async function main(): Promise<number> {
 
     // 1b. zero foot-mismatch DQ issues anywhere in the backfill — a report's own stated
     // totals disagreeing with the parsed side sums means a section drop or wrong value
-    // column; report each verbatim.
+    // column; report each verbatim. Hash-pinned exclusions (scripts/warehouse-verify-exclusions.ts)
+    // are printed, never silent.
     const footMismatches = db.prepare(`
-      SELECT b.file_name, d.detail FROM data_quality_issues d
+      SELECT b.file_name, b.file_hash, d.detail FROM data_quality_issues d
       JOIN import_batches b ON b.id = d.import_id
-      WHERE d.kind = 'foot-mismatch' ORDER BY b.file_name
-    `).all() as Array<{ file_name: string; detail: string }>;
+      WHERE d.kind = 'foot-mismatch' ORDER BY b.file_name, d.id
+    `).all() as Array<{ file_name: string; file_hash: string | null; detail: string }>;
+    const excludedFoot: string[] = [];
     for (const fm of footMismatches) {
+      if (isExcludedFootMismatch(fm.file_name, fm.file_hash, fm.detail)) {
+        excludedFoot.push(`${fm.file_name}: ${fm.detail} — ${EXCLUDED_FOOT_MISMATCH.get(fm.file_name)?.reason ?? ''}`);
+        continue;
+      }
       failures.push(`foot-mismatch in ${fm.file_name}: ${fm.detail}`);
+    }
+    if (excludedFoot.length > 0) {
+      console.log(`foot-mismatch: ${excludedFoot.length} warning(s) excluded by hash-pinned ruling:`);
+      for (const e of excludedFoot) console.log(`  ${e}`);
+    }
+    const unreachedFoot = [...EXCLUDED_FOOT_MISMATCH.keys()].filter(
+      (n) => !footMismatches.some((fm) => fm.file_name === n && isExcludedFootMismatch(fm.file_name, fm.file_hash, fm.detail)),
+    );
+    if (unreachedFoot.length > 0) {
+      console.log(`  note: ${unreachedFoot.length} foot-mismatch exclusion(s) not applied (file absent, re-pulled, or no longer mismatching; prune): ${unreachedFoot.join('; ')}`);
     }
 
     // 2. zero unmapped accounts on committed imports
