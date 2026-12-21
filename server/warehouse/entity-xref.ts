@@ -11,13 +11,33 @@
 import { splitAddress } from '../../src/analytics/lease-market/normalize';
 import type { WarehouseDb } from './db';
 
-export type EntityType = 'property' | 'unit' | 'tenant' | 'lease';
-export type MatchMethod = 'exact_id' | 'exact_address' | 'identity_key' | 'manual' | 'ambiguous';
+// These three lists are the code side of a three-way agreement: the CHECK constraints of the entity_xref table the migrations produce
+// (migrations/030_record_spine.sql creates it) and the shared cross-repo contract (contracts/ora-shared.contract.json) must
+// carry exactly the same members. scripts/check-shared-contract.ts reads this file's source, applies the migrations to an in-memory database, and fails the gate on
+// any difference, so add a member here, in a migration and in the contract (ora-skills) together or not at all.
+export const ENTITY_TYPES = ['property', 'unit', 'tenant', 'lease'] as const;
+export const MATCH_METHODS = ['exact_id', 'exact_address', 'identity_key', 'manual', 'ambiguous'] as const;
+export const ENTITY_SYSTEMS = [
+  'warehouse',
+  'ora_pm',
+  'notion',
+  'workbook',
+  'lease_market',
+  'yardi',
+  'appfolio',
+  'rentmanager',
+  'quickbooks',
+  'hubspot',
+] as const;
+
+export type EntityType = (typeof ENTITY_TYPES)[number];
+export type MatchMethod = (typeof MATCH_METHODS)[number];
+export type EntitySystem = (typeof ENTITY_SYSTEMS)[number];
 
 export interface EntityLink {
   entityType: EntityType;
   canonicalId: string;
-  system: string;
+  system: EntitySystem;
   externalId: string;
   matchMethod: MatchMethod;
   confidence?: number;
@@ -60,7 +80,7 @@ export function linkEntity(db: WarehouseDb, link: EntityLink): void {
 
 export function canonicalIdFor(
   db: WarehouseDb,
-  system: string,
+  system: EntitySystem,
   entityType: EntityType,
   externalId: string,
 ): string | null {

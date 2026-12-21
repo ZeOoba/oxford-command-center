@@ -11,8 +11,10 @@ name: CI
 # 2026-11-10): here that file is the SYNTHETIC stand-in fixtures/synthetic/data/snapshots/portfolio.json,
 # seeded by `npm ci`'s postinstall (scripts/ensure-local-data.ts), as is every other real-data path
 # in scripts/fixtures/real-data-manifest.json. CI runs governance + typecheck +
-# lint + check:dev-css + check:schema-drift + tests + the snapshot reconciliation + a production
-# build + the bundle-size budget (governance and check:schema-drift are pure repo-text checks).
+# lint + check:dev-css + check:css-tokens + check:schema-drift + check:shared-contract + tests + the
+# snapshot reconciliation + a production build + the bundle-size budget (governance and
+# check:schema-drift are pure repo-text checks; check:shared-contract also applies the migrations to a
+# throwaway in-memory database, with no network and no real data).
 on:
   push:
     branches: [main]

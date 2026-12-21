@@ -161,6 +161,9 @@ check:css-tokens → every var(--name) under src/ has a definition under src/ (a
 check:schema-drift → cross-references migration columns, a route's Zod request schema, and
                 the values actually bound into its INSERT/UPDATE, so a renamed/reordered field
                 that Zod silently strips or a column bound to the wrong field is caught directly
+check:shared-contract → the ORA shared cross-repo contract (contracts/, owner ora-skills): schema + sha256 stamp,
+                governor mirrors == RATIFIED_GOVERNORS (read-only), entity_xref types/methods/systems agree
+                across entity-xref.ts, the table the migrations produce (applied in memory) and the contract (scripts/check-shared-contract.ts)
 test         → vitest run (all unit tests)
 reconcile:snapshot → validates the live snapshot against its own self-totals
 reconcile    → $0-tolerance workbook self-totals check

@@ -1219,6 +1219,15 @@
     "detail": "Branch fix/deploy-mirror-manual-access-probe. Touches ARCHITECT-OWNED package.json (deploy:mirror + //deployMirrorNote); Gabriel approved the edit in chat 2026-11-23. New scripts/deploy-mirror-manual.ps1, scripts/lib/mirror-manual-deploy.ps1, smoke test + vitest. REFUTE: wf_8c04876e-bc9 (1 medium fixed), wf_ecebe6df-109 (scoped; lows fixed).",
     "last_updated": "2026-11-23T20:30:00Z"
   },
+  "shared-contract-v1": {
+    "agent_role": "Engineering (Claude Code) - shared cross-repo contract v1 (item 5), session started from the cross-repo communication review, Gabriel-directed 2026-12-17",
+    "phase": "New contracts/ (byte-identical public-safe copy of the ora-skills-owned ORA shared contract: schema, version stamp, synthetic crosswalk example), new scripts/check-shared-contract.ts and tests/unit/check-shared-contract.test.ts. Verifies schema, stamp, governor MIRRORS == RATIFIED_GOVERNORS (read-only comparison, no governor constant is written) and that entity_xref's entity types, match methods and systems agree three ways (exported lists in server/warehouse/entity-xref.ts, the table the migrations actually produce when applied to an in-memory database, the contract). Branch feat/shared-contract-v1 in worktree ora-worktrees/contract-oxford-command-center.",
+    "status": "in_progress",
+    "blocked_by": null,
+    "review_needed": false,
+    "review_detail": "Architect-owned package.json edit: one new script `check:shared-contract` (tsx scripts/check-shared-contract.ts) inserted after `check:schema-drift` and before `test` in both `gate` and `gate:ci` (the position gate-scripts.test.ts requires); no existing step changed. server/warehouse/entity-xref.ts (architect-owned) adds exported ENTITY_TYPES / MATCH_METHODS / ENTITY_SYSTEMS lists and types `system` as a union, with no behavior change: the same ten systems migration 030 already allowed. CLAUDE.md section 6 gains one line for check:shared-contract (gate-scripts.test.ts requires it), and README.md gains the matching two table rows; Gabriel authorized the CLAUDE.md line in-turn 2026-12-17. No migration, no config/*.json change, no change to src/contracts/governor-constants.ts. Acknowledged: Gabriel (architect) approved in-turn 2026-12-17 for package.json and, to close a refute finding, for server/warehouse/ edits, both relayed to this session by the parent session (cross-repo communication review); not typed directly into this session.",
+    "last_updated": "2026-12-17T23:00:00Z"
+  },
   "recorded-sales-comps": {
     "agent_role": "Engineering (Claude Code) - recorded county sales into comps, Gabriel-directed 2026-12-17 (cross-repo item 3)",
     "phase": "Display-only: mirror the ora-county-sales-monitor's Notion Comps and Coverage into recorded_sales / recorded_sales_coverage (migration 041) and label comps recorded vs web-researched with the monitor's coverage state.",

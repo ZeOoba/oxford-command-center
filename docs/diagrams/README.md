@@ -211,7 +211,7 @@ flowchart TB
 
 ## CI and gates
 
-Hooks vs permissions.deny, local `gate` (11 steps) vs `gate:ci` (9 steps), PR-only refute attestation, required checks (`gate`, `refute-required`), and what never runs automatically.
+Hooks vs permissions.deny, local `gate` (13 steps) vs `gate:ci` (11 steps), PR-only refute attestation, required checks (`gate`, `refute-required`), and what never runs automatically.
 
 <details><summary>Evidence</summary>
 
@@ -227,7 +227,7 @@ flowchart TB
     DEV["Agent / Gabriel session"] --> HOOKS["Claude PreToolUse hooks<br/>bash-guard.mjs, file-guard.mjs (fail-open)<br/>+ permissions.deny confidential-terms.json (fail-closed)"]
     DEV --> COMMIT["git commit"]
     COMMIT --> CMSG["commit-msg hook<br/>(trailer guard; installed by npm prepare)"]
-    COMMIT --> LGATE["npm run gate (LOCAL, 11 steps, manual)<br/>governance, typecheck, lint, check:dev-css,<br/>check:schema-drift, test, reconcile:snapshot,<br/>reconcile, reconcile:noi-crosscheck,<br/>warehouse:verify, warehouse:drift"]
+    COMMIT --> LGATE["npm run gate (LOCAL, 13 steps, manual)<br/>governance, typecheck, lint, check:dev-css,<br/>check:css-tokens, check:schema-drift,<br/>check:shared-contract, test, reconcile:snapshot,<br/>reconcile, reconcile:noi-crosscheck,<br/>warehouse:verify, warehouse:drift"]
     LGATE -. needs .-> DATA[("OneDrive workbook + 32 P&L files<br/>+ live finance.sqlite")]
     COMMIT --> PUSH["git push"]
     PUSH --> PREPUSH["pre-push hook<br/>1) confidential scan (blocking) 2) refute-trailer gate (blocking) 3) NOI cross-check (advisory)"]
@@ -238,7 +238,7 @@ flowchart TB
     TRIG -- "push to other branch, no PR" --> NONE["no CI"]
 
     subgraph CI["ci.yml (runner: ubuntu-latest or laptop when CI_RUNNER=self)"]
-        G["job gate: npm ci --include=dev -> npm run gate:ci (9 steps)<br/>governance, typecheck, lint, check:dev-css, check:schema-drift,<br/>test, reconcile:snapshot, build, check:bundle"]
+        G["job gate: npm ci --include=dev -> npm run gate:ci (11 steps)<br/>governance, typecheck, lint, check:dev-css, check:css-tokens,<br/>check:schema-drift, check:shared-contract, test, reconcile:snapshot, build, check:bundle"]
         R["job refute-required (PR only):<br/>check:refute --strict base..head<br/>per-commit Refute-Reviewed / Refute-Skip trailer"]
     end
     R -. "attests" .-> WF["refute-financial-change workflow<br/>.claude/workflows/refute-financial-change.js<br/>(run id in trailer; not path-referenced by the check)"]

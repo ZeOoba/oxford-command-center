@@ -29,7 +29,7 @@ describe('linkEntity / canonicalIdFor', () => {
     const link = {
       entityType: 'property' as const,
       canonicalId: 'prop-1',
-      system: 'notion',
+      system: 'notion' as const,
       externalId: 'n-1',
       matchMethod: 'manual' as const,
     };
@@ -38,12 +38,26 @@ describe('linkEntity / canonicalIdFor', () => {
     expect((db.prepare('SELECT COUNT(*) AS n FROM entity_xref').get() as { n: number }).n).toBe(1);
   });
 
+  it('a system outside ENTITY_SYSTEMS is rejected at compile time and by the database', () => {
+    const db = makeDb();
+    expect(() =>
+      linkEntity(db, {
+        entityType: 'property',
+        canonicalId: 'prop-1',
+        // @ts-expect-error 'not_a_system' is not an EntitySystem; the CHECK constraint is the runtime backstop
+        system: 'not_a_system',
+        externalId: 'x-1',
+        matchMethod: 'manual',
+      }),
+    ).toThrow(/CHECK constraint failed/);
+  });
+
   it('refuses to silently repoint an external id at a different canonical id', () => {
     const db = makeDb();
     linkEntity(db, {
       entityType: 'property',
       canonicalId: 'prop-1',
-      system: 'notion',
+      system: 'notion' as const,
       externalId: 'n-1',
       matchMethod: 'manual',
     });
