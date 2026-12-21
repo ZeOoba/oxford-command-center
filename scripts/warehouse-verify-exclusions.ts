@@ -48,8 +48,9 @@ export function isExcludedUnmappedRefusal(
 // verify again. Each excluded warning is also pinned to its exact text (sha256 of the detail string, so no amounts are
 // committed): if a parser change moves either figure, the text changes and verify fails again. Only INCOME-side foot
 // mismatches are excluded; an expense-side or any other mismatch on the same file still fails. verify prints every
-// exclusion it applied. The pinned export was renamed on 2026-12-21 (same bytes, same sha256; it was
-// 'P&L 2026 YTD -- FVC.xlsx'), so only the file name key below changed.
+// exclusion it applied. The same export (same bytes, same sha256) has a different name in each of the two folders verify
+// is run against, so it is listed under both exact names. In any one run the other name is reported as "not applied";
+// do NOT prune it on that note alone (PR 672 dropped the first name and broke verify on the live import folder).
 export const FVC_CODED_GROUP_REASON =
   'Rent Manager group "5015 INCOME": its coded subtotal is read as the stated income total (false warning; ledger and NOI unaffected); excluded by ruling 2026-12-21';
 
@@ -60,18 +61,18 @@ export interface FootMismatchExclusion {
   readonly reason: string;
 }
 
-export const EXCLUDED_FOOT_MISMATCH: ReadonlyMap<string, FootMismatchExclusion> = new Map([
-  [
-    'P&L 2026 1.1-12.21 Rentmanager -- FVC (Sepich).xlsx',
-    {
-      fileHash: '731571b2184e684be2e45f92d5bf07b323bdb0bbdb68bfc2199620fa90e0038c',
-      detailHashes: [
-        'e8badfa77ea6d688b0daf539d008ebb94e88f15a26db0dda578b961be71d36d9',
-        '59c2afc8c4070109d2115f3c4dcc194fce1f7a303e41b77ae330ddea45a6be72',
-      ],
-      reason: FVC_CODED_GROUP_REASON,
-    },
+const FVC_2026_YTD_EXPORT: FootMismatchExclusion = {
+  fileHash: '731571b2184e684be2e45f92d5bf07b323bdb0bbdb68bfc2199620fa90e0038c',
+  detailHashes: [
+    'e8badfa77ea6d688b0daf539d008ebb94e88f15a26db0dda578b961be71d36d9',
+    '59c2afc8c4070109d2115f3c4dcc194fce1f7a303e41b77ae330ddea45a6be72',
   ],
+  reason: FVC_CODED_GROUP_REASON,
+};
+
+export const EXCLUDED_FOOT_MISMATCH: ReadonlyMap<string, FootMismatchExclusion> = new Map([
+  ['P&L 2026 YTD -- FVC.xlsx', FVC_2026_YTD_EXPORT], // live import folder (FINANCIALS_DIR in the main checkout's .env)
+  ['P&L 2026 1.1-12.21 Rentmanager -- FVC (Sepich).xlsx', FVC_2026_YTD_EXPORT], // default Property Financials folder
 ]);
 
 // The two INCOME-side detail forms ingest writes (server/warehouse/ingest.ts): the report-level income foot and the

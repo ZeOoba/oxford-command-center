@@ -79,10 +79,16 @@ describe('verify foot-mismatch exclusions', () => {
     expect(isExcludedFootMismatch(FOOT_NAME, FOOT_HASH, SECTION_DETAIL.replace('[INCOME]', '[INCOME (file total)]'), FOOT_LIST)).toBe(false);
   });
 
-  it('the real list is one exact file pinned to a full sha256', () => {
-    expect(EXCLUDED_FOOT_MISMATCH.size).toBe(1);
-    for (const [name, entry] of EXCLUDED_FOOT_MISMATCH) {
-      expect(name).not.toMatch(/[*?]/);
+  it('the real list is one export, pinned to a full sha256, under the exact name it has in each P&L folder', () => {
+    // Same bytes, two folders: the live import folder (FINANCIALS_DIR) and the default Property Financials folder.
+    // Dropping either name makes warehouse:verify fail in the checkouts that read that folder.
+    expect([...EXCLUDED_FOOT_MISMATCH.keys()].sort()).toEqual([
+      'P&L 2026 1.1-12.21 Rentmanager -- FVC (Sepich).xlsx',
+      'P&L 2026 YTD -- FVC.xlsx',
+    ]);
+    const [first, second] = [...EXCLUDED_FOOT_MISMATCH.values()];
+    expect(second).toEqual(first);
+    for (const entry of EXCLUDED_FOOT_MISMATCH.values()) {
       expect(entry.fileHash).toMatch(/^[0-9a-f]{64}$/);
       expect(entry.detailHashes.length).toBe(2);
       for (const h of entry.detailHashes) expect(h).toMatch(/^[0-9a-f]{64}$/);
