@@ -71,7 +71,8 @@ export async function fetchDealComps(deal: Deal, opts: FetchCompsOptions): Promi
 
   const body = {
     model: opts.model || ASSISTANT_MODEL,
-    max_tokens: 4096,
+    max_tokens: 16_000, // thinking, up to six searches and the tool call all count toward this
+    output_config: { effort: 'high' }, // Opus 5.6 defaults to medium; 5.5 defaulted to high
     tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 6 }, RECORD_COMPS_TOOL],
     messages: [{ role: 'user', content: prompt }],
   };
@@ -94,9 +95,14 @@ export async function fetchDealComps(deal: Deal, opts: FetchCompsOptions): Promi
     return { ok: false, error: `AI service error (${res.status}).` };
   }
 
-  const json = (await res.json()) as { content?: AnthropicContentBlock[] };
+  const json = (await res.json()) as { stop_reason?: string; content?: AnthropicContentBlock[] };
   const block = (json.content ?? []).find((b) => b.type === 'tool_use' && b.name === 'record_comps');
   if (!block || block.input === undefined) return { ok: false, error: 'The model returned no comps for this deal.' };
+
+  // Every CompSet list defaults to empty, so a cut-off tool input would validate as "no comps". Refuse it.
+  if (json.stop_reason !== undefined && json.stop_reason !== 'tool_use') {
+    return { ok: false, error: 'The comp search stopped before it finished. Try again.' };
+  }
 
   const parsed = CompSet.safeParse({ ...(block.input as Record<string, unknown>), sourcedAt: opts.now });
   if (!parsed.success) return { ok: false, error: 'Comp data failed validation.' };

@@ -89,6 +89,26 @@ describe('fetchDealComps', () => {
     }
   });
 
+  it.each(['max_tokens', 'refusal', 'model_context_window_exceeded', 'pause_turn'])('refuses a record_comps call cut off by %s', async (stop_reason) => {
+    const body = { stop_reason, content: [{ type: 'tool_use', name: 'record_comps', input: {} }] };
+    const r = await fetchDealComps(deal, { apiKey: 'sk-test', now: NOW, fetchImpl: fakeFetch(body) });
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error).toMatch(/stopped before it finished/i);
+  });
+
+  it('accepts a finished tool call and sends a request the 5.6 models accept', async () => {
+    let sent: Record<string, unknown> = {};
+    const f = (async (_u: string, init: RequestInit) => {
+      sent = JSON.parse(String(init.body)) as Record<string, unknown>;
+      return { ok: true, status: 200, json: async () => ({ stop_reason: 'tool_use', content: [{ type: 'thinking' }, { type: 'tool_use', name: 'record_comps', input: {} }] }), text: async () => '' };
+    }) as unknown as typeof fetch;
+    const r = await fetchDealComps(deal, { apiKey: 'sk-test', now: NOW, fetchImpl: f });
+    expect(r.ok).toBe(true);
+    expect(sent.output_config).toEqual({ effort: 'high' });
+    expect(sent.max_tokens).toBeGreaterThanOrEqual(16_000);
+    for (const k of ['tool_choice', 'thinking', 'temperature', 'top_p', 'top_k']) expect(sent).not.toHaveProperty(k);
+  });
+
   it('errors when the model returned no record_comps block', async () => {
     const r = await fetchDealComps(deal, { apiKey: 'sk-test', now: NOW, fetchImpl: fakeFetch({ content: [{ type: 'text', text: 'no comps' }] }) });
     expect(r.ok).toBe(false);
