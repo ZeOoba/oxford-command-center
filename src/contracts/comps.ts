@@ -37,13 +37,19 @@ export const SubmarketStat = z.object({
 });
 export type SubmarketStat = z.infer<typeof SubmarketStat>;
 
-/** Health of the county recorded-sales feed behind a deal's market. Anything but a fresh OK is a WARN-class note. */
+/**
+ * Health of the county recorded-sales feed behind a deal's market. Anything but a fresh OK is a WARN-class note.
+ * Newly cached sets store RAW facts (status as the monitor wrote it, runDate, `notes` = the monitor's own notes) and
+ * the verdict shown is derived at render time (src/lib/recorded-coverage.ts displayCoverage). `notes` is absent on
+ * sets cached before that change, whose status/note were already derived at fetch time; those still parse.
+ */
 export const RecordedCoverage = z.object({
   county: z.string(),
   status: z.enum(['OK', 'WARN', 'ERROR', 'NO PUBLIC SALE PRICE', 'SOURCE UNAVAILABLE', 'STALE', 'NOT MONITORED']),
   runDate: z.string().nullable().default(null),
   newestSaleDate: z.string().nullable().default(null),
   note: z.string(),
+  notes: z.string().nullable().optional(),
 });
 export type RecordedCoverage = z.infer<typeof RecordedCoverage>;
 

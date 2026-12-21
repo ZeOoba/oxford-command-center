@@ -48,7 +48,7 @@
 **Known limits — recorded sales (041), accepted 2026-12-19 after refute round 6 (`wf_95407d5a-9b3`).** None affects price, SF or $/SF, and none reaches scoring or capital allocation; they concern feed-health display only.
 - An unreadable coverage page is dropped when the same pull holds no readable page for that county, so a county last stored as OK keeps showing OK until the 14-day STALE rule applies. (The same pages in one pull give WARN.)
 - A comps row with a blank Market is stored but never shown on any market, and its county can read "Coverage OK".
-- STALE and evidence eligibility are evaluated when comps are fetched and cached, not at display time.
+- STALE, future-dated coverage and the 18-month window are evaluated at DISPLAY time (`src/lib/recorded-coverage.ts`; the cached `CompSet.recordedCoverage` holds raw status, run date and monitor notes). Row-level evidence eligibility (price, NONARMS-class flags, soft-retirement of a sale after caching) is still decided at fetch time and only changes on the next Refresh; the set-level `sources` count is not re-derived.
 - Notion queries carry no explicit sort, so a monitor write during a pull could skip a page; the page is soft-retired within the cap until the next pull.
 - A same-day recovery to OK keeps the worse status until the next run date (deliberately conservative); a coverage county missing from `COUNTY_MARKET` with no active sales is invisible on its market.
 

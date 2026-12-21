@@ -126,6 +126,25 @@ describe('CompsView — Sale & Rent Comps section', () => {
     expect(screen.getByText('CoStar market report')).toBeTruthy();
   });
 
+  it('a cached OK coverage fact that is now old renders STALE, and an aged-out recorded comp is hidden', () => {
+    const deals = [makeDeal({ id: 'deal-1', name: 'Eastgate Trade Center', stage: 'Due Diligence' })];
+    const dealComps: Record<string, CompSet> = {
+      'deal-1': makeCompSet({
+        saleComps: [
+          { basis: 'recorded', address: '9 Aged Way', market: 'Columbus OH', sf: null, price: 1_000_000, pricePerSf: null, capRate: null, date: '2020-01-01', source: 'County recorded sale: Franklin' },
+        ],
+        recordedCoverage: [{ county: 'Franklin', status: 'OK', runDate: '2026-01-01', newestSaleDate: null, note: 'Coverage OK.', notes: '' }],
+      }),
+    };
+    render(
+      <QueryClientProvider client={seededClient({ deals, dealComps })}>
+        <CompsView />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByTestId('recorded-coverage').textContent).toContain('Recorded: WARN (stale)');
+    expect(screen.queryByText('9 Aged Way')).toBeNull();
+  });
+
   it('labels recorded vs web-researched comps and shows a coverage WARN instead of silence', () => {
     const deals = [makeDeal({ id: 'deal-1', name: 'Eastgate Trade Center', stage: 'Due Diligence' })];
     const dealComps: Record<string, CompSet> = {

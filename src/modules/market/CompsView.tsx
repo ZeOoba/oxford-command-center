@@ -13,6 +13,7 @@
 // which shares its TanStack Query key with CapitalModule's own cap-rate panel, so the figures
 // match by construction.
 import { useMemo } from 'react';
+import { forDisplay } from '../../lib/recorded-coverage';
 import type { CompSet, SaleComp, RentComp, Deal } from '@contracts/index';
 import type { CapitalAllocationEntry, CapitalAllocationReport } from '@contracts/capital-allocation';
 import type { CapRatePercentile } from '@contracts/market-intelligence';
@@ -178,7 +179,9 @@ const BENCHMARK_COLUMNS: Column<BenchmarkRow>[] = [
 // ── Section 1 — Sale & Rent Comps ────────────────────────────────────────────────────────────
 
 function DealComps({ row }: { row: DealCompRow }) {
-  const { compSet, dealName, dealId } = row;
+  const { dealName, dealId } = row;
+  // Coverage verdicts (STALE / future-dated) and the 18-month window are derived against today on every render, not frozen at fetch time.
+  const compSet = forDisplay(row.compSet, new Date().toISOString().slice(0, 10));
   const indexedSales = indexRows(compSet.saleComps, `${dealId}-sale`);
   const indexedRents = indexRows(compSet.rentComps, `${dealId}-rent`);
   const sourceCount = compSourceCount(compSet);

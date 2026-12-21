@@ -17,7 +17,7 @@ import { DealCompsActionInput } from '../src/contracts/index';
 import type { GovernorSet, PortfolioSnapshot } from '../src/contracts/index';
 import { loadGovernors, GOVERNOR_DEFAULTS } from './warehouse/governors';
 import { fetchDealComps, mergeRecordedComps, stripRecordedClaims } from './ai/comps';
-import { recordedCoverageForMarket, recordedSalesForMarket } from './warehouse/recorded-sales';
+import { recordedCoverageFactsForMarket, recordedSalesForMarket } from './warehouse/recorded-sales';
 import { runAgent, sanitizeAgentInput } from './ai/agent';
 import { parseLimitParam } from './lib/query-params';
 import { agentEgressGuards, resolveOmExtractEgress } from './ai/egress-guards';
@@ -494,7 +494,7 @@ app.post('/api/actions/deal-comps', async (c) => {
       try {
         const wh = getWarehouse();
         const today = new Date().toISOString().slice(0, 10);
-        comps = mergeRecordedComps(comps, recordedSalesForMarket(wh, deal.market, today), recordedCoverageForMarket(wh, deal.market, today));
+        comps = mergeRecordedComps(comps, recordedSalesForMarket(wh, deal.market, today), recordedCoverageFactsForMarket(wh, deal.market));
       } catch (e) {
         console.error('[comps] recorded sales unavailable; returning web comps only:', e);
         comps = { ...comps, recordedCoverage: note('ERROR', 'Recorded county sales could not be read from the warehouse; showing web-researched comps only.') };

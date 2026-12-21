@@ -12,7 +12,7 @@ import { openWarehouse } from '../../server/warehouse/db';
 import type { WarehouseDb } from '../../server/warehouse/db';
 import {
   COUNTY_MARKET, RecordedPullRefused, importRecordedSales, isPriceEvidence, parseCompsPages, parseCoveragePages,
-  knownCountyLabels, recordedCoverageForMarket, recordedSalesForMarket,
+  knownCountyLabels, recordedCoverageFactsForMarket, recordedCoverageForMarket, recordedSalesForMarket,
 } from '../../server/warehouse/recorded-sales';
 import type { NotionPageLike } from '../../server/warehouse/recorded-sales';
 import { importRawPull } from '../../scripts/import-recorded-sales';
@@ -662,5 +662,29 @@ describe('refute round 5 (wf_cf584dd9-556) regressions', () => {
     importRecordedSales(db, { comps: [], coverage: cov.rows }, null);
     expect(recordedCoverageForMarket(db, 'Columbus OH', '2026-12-19')[0]).toMatchObject({ status: 'SOURCE UNAVAILABLE', note: 'county retired its feed' });
     expect(parseCoveragePages([coveragePage({ county: 'Franklin', status: 'OK', run: '2026-12-15' }), coveragePage({ county: 'Franklin', status: 'SOURCE UNAVAILABLE', run: '2026-12-15' })], '2026-12-19').rows[0]?.status).toBe('SOURCE UNAVAILABLE');
+  });
+});
+
+describe('display-time coverage (STALE follow-up)', () => {
+  const seedStale = (db: WarehouseDb) => importRecordedSales(db, {
+    comps: parseCompsPages([compPage({ market: 'Columbus OH', county: 'Franklin', address: 'A', date: '2026-12-01', key: 'Franklin|PA|2026-12-01|1000000' })]).rows,
+    coverage: parseCoveragePages([coveragePage({ county: 'Franklin', run: '2026-12-01', notes: 'monitor note' })], '2026-12-19').rows,
+  }, null);
+  it('the facts read returns the RAW stored verdict (OK even when old) with the monitor notes, never STALE', () => {
+    const db = freshDb(); seedStale(db);
+    expect(recordedCoverageFactsForMarket(db, 'Columbus OH')[0]).toMatchObject({ county: 'Franklin', status: 'OK', runDate: '2026-12-01', notes: 'monitor note' });
+  });
+  it('a merged-and-cached set ages: stored OK, rendered STALE later', async () => {
+    const { forDisplay } = await import('../../src/lib/recorded-coverage');
+    const db = freshDb(); seedStale(db);
+    const cached = CompSet.parse(JSON.parse(JSON.stringify(mergeRecordedComps(
+      CompSet.parse({ sourcedAt: '2026-12-05T00:00:00Z' }), recordedSalesForMarket(db, 'Columbus OH', '2026-12-05'), recordedCoverageFactsForMarket(db, 'Columbus OH')))));
+    expect(cached.recordedCoverage[0]?.status).toBe('OK');
+    expect(forDisplay(cached, '2026-12-10').recordedCoverage[0]?.status).toBe('OK');
+    expect(forDisplay(cached, '2026-12-20').recordedCoverage[0]?.status).toBe('STALE');
+  });
+  it('the dated read still derives for callers that pass today', () => {
+    const db = freshDb(); seedStale(db);
+    expect(recordedCoverageForMarket(db, 'Columbus OH', '2026-12-20')[0]).toMatchObject({ status: 'STALE' });
   });
 });
