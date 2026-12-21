@@ -48,7 +48,8 @@ export function isExcludedUnmappedRefusal(
 // verify again. Each excluded warning is also pinned to its exact text (sha256 of the detail string, so no amounts are
 // committed): if a parser change moves either figure, the text changes and verify fails again. Only INCOME-side foot
 // mismatches are excluded; an expense-side or any other mismatch on the same file still fails. verify prints every
-// exclusion it applied.
+// exclusion it applied. The pinned export was renamed on 2026-12-21 (same bytes, same sha256; it was
+// 'P&L 2026 YTD -- FVC.xlsx'), so only the file name key below changed.
 export const FVC_CODED_GROUP_REASON =
   'Rent Manager group "5015 INCOME": its coded subtotal is read as the stated income total (false warning; ledger and NOI unaffected); excluded by ruling 2026-12-21';
 
@@ -61,7 +62,7 @@ export interface FootMismatchExclusion {
 
 export const EXCLUDED_FOOT_MISMATCH: ReadonlyMap<string, FootMismatchExclusion> = new Map([
   [
-    'P&L 2026 YTD -- FVC.xlsx',
+    'P&L 2026 1.1-12.21 Rentmanager -- FVC (Sepich).xlsx',
     {
       fileHash: '731571b2184e684be2e45f92d5bf07b323bdb0bbdb68bfc2199620fa90e0038c',
       detailHashes: [
