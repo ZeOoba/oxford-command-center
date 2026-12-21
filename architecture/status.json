@@ -1,4 +1,14 @@
 {
+  "acq-ruleset-irr-addons": {
+    "agent_role": "Engineering (Claude Code), acquisition engine, Gabriel-directed 2026-12-19 ('Port all add-ons')",
+    "phase": "Acquisition ruleset 2.1.0: IRR floor add-ons (b) to (e) of acquisition-underwriting v4.53 / v4.60 and the v4.82 single/two-tenant tier of (b). Branch acq-ruleset-irr-addons. No DSCR, LTV, scorecard or existing floor value changed; no migration; no deploy run.",
+    "status": "review_needed",
+    "blocked_by": null,
+    "review_needed": true,
+    "detail": "Twelve nullable AcquisitionInput fields and ten ruleset floor fields added; 2.0.0 archived byte-for-byte. Every persisted score goes stale on the version bump and needs rescoreStaleCandidates after merge.",
+    "review_detail": "Architect-authority edits: src/contracts/acquisition.ts (RULESET_VERSION, ruleset floors, AcquisitionInput) and config/acquisition-ruleset.v1.json (Invariant 4: merging ratifies). Needs Gabriel's ratification before merge; set ratifiedDate to the merge day.",
+    "last_updated": "2026-12-19T19:12:07Z"
+  },
   "wave1-e2": {
     "agent_role": "Engineering (Claude Code) - Wave 1 batch E-2, orchestrator-directed 2026-11-08 (Gabriel approved Wave 1 in chat)",
     "phase": "2026-11-08 medium-findings remediation, Wave 1 E-2 (confidentiality and refute gates, mechanism-only), plus the refute fix rounds wf_44a3341e-b41 (Gabriel: fix all, re-run, 2026-11-09) and wf_c135181a-31a (Gabriel: fix both, 3rd run, 2026-11-09). (1) prepush-scan-skips-on-diff-error: scripts/prepush-confidential-scan.mjs fails closed when the text diff or the binary numstat of a pushed ref cannot be computed (PREPUSH_ALLOW_DIFF_ERROR=1 one-push opt-out); a numstat-only failure keeps the scanned text. (2) mirror-gate-probe-apex-only: the deploy-mirror gate-check logic changed - scripts/deploy-mirror.ps1 + new scripts/lib/access-gate-probe.ps1 + scripts/lib/native-timeout.ps1 (-OutputFile) probe the root, every baked top-level *.json in dist/ and every functions/ script file not on an explicit not-a-route allowlist (derived at deploy time, no export-syntax matching) on the production URL and the per-deployment alias; Function routes fail on any non-Access answer and are probed first. (3) check:refute coverage: scripts/check-refute-required.ts now classifies src/contracts/acquisition.ts, src/contracts/governor-constants.ts, src/contracts/liquidity-policy.ts, src/modules/acquisitions/acquisition-score.ts and functions/api/warehouse/acquisition/score.ts as financial, and server/warehouse/api.ts and server/warehouse/debt-api.ts are removed from DELIVERY_ONLY_PATHS (architecture/coding-standards.md updated). Branch fix/wave1-e2-confidentiality-gates, worktree .claude/worktrees/wave1-e2. No governor-constant value, doctrine or migration change; no deploy run.",
@@ -26,6 +36,15 @@
     "review_needed": false,
     "review_detail": "Architect-owned server/index.ts edit: the /api/health brief-health read block replaced by a readBriefHealth() call plus its import; same null/error semantics and warn-once. No other index.ts change. Acknowledged: Gabriel (architect) approved in-turn 2026-12-02 (AskUserQuestion: \"Approve (Recommended)\"); Gabriel approved the merge in-turn (\"Merge and ship\").",
     "last_updated": "2026-12-02T15:10:00Z"
+  },
+  "benchmark-cohort-grain-disclosure-d6dd6b": {
+    "agent_role": "Engineering (Claude Code) - side session of the 2026-12-15 Financials mixed FY/YTD work, Gabriel-directed",
+    "phase": "Benchmark cohorts that mix full-year and year-to-date figures are disclosed from the engine (Gabriel ruling 2026-12-15: disclose only first; no rank, quartile or score value changes). Optional grainHint on PropertyRank and benchmarkGrains on PropertyScore; Benchmarks tab, Property tab quartile and attention lines show the caveat. Plan: docs/superpowers/plans/2026-12-15-benchmark-cohort-grain-disclosure.md on branch docs/benchmark-cohort-grain-plan. Branch feat/benchmark-cohort-grain-disclosure, stacked on fix/benchmarks-mixed-grain-tags. Briefing surfaces not included (src/contracts/briefing.ts not approved yet).",
+    "status": "in_progress",
+    "blocked_by": null,
+    "review_needed": false,
+    "review_detail": "Architect-owned edit: src/contracts/warehouse.ts (two additive optional fields, no existing field changed). Acknowledged: Gabriel (architect) approved in-turn 2026-12-15 (\"Approve and build\"). Not pushed or merged.",
+    "last_updated": "2026-12-15T23:30:00Z"
   },
   "feed-freshness-market-lease-e1476f": {
     "agent_role": "Engineering (Claude Code) - side session of the 2026-11-23 command-center review (Tier 1 #2), Gabriel-directed",
@@ -1208,5 +1227,14 @@
     "review_needed": false,
     "review_detail": "Architect-owned package.json edit: one new script `check:shared-contract` (tsx scripts/check-shared-contract.ts) inserted after `check:schema-drift` and before `test` in both `gate` and `gate:ci` (the position gate-scripts.test.ts requires); no existing step changed. server/warehouse/entity-xref.ts (architect-owned) adds exported ENTITY_TYPES / MATCH_METHODS / ENTITY_SYSTEMS lists and types `system` as a union, with no behavior change: the same ten systems migration 030 already allowed. CLAUDE.md section 6 gains one line for check:shared-contract (gate-scripts.test.ts requires it), and README.md gains the matching two table rows; Gabriel authorized the CLAUDE.md line in-turn 2026-12-17. No migration, no config/*.json change, no change to src/contracts/governor-constants.ts. Acknowledged: Gabriel (architect) approved in-turn 2026-12-17 for package.json and, to close a refute finding, for server/warehouse/ edits, both relayed to this session by the parent session (cross-repo communication review); not typed directly into this session.",
     "last_updated": "2026-12-17T23:00:00Z"
+  },
+  "recorded-sales-comps": {
+    "agent_role": "Engineering (Claude Code) - recorded county sales into comps, Gabriel-directed 2026-12-17 (cross-repo item 3)",
+    "phase": "Display-only: mirror the ora-county-sales-monitor's Notion Comps and Coverage into recorded_sales / recorded_sales_coverage (migration 041) and label comps recorded vs web-researched with the monitor's coverage state.",
+    "status": "review_needed",
+    "blocked_by": "None",
+    "review_needed": true,
+    "detail": "Branch feat/recorded-sales-comps (local, not pushed). Touches ARCHITECT-OWNED server/warehouse/migrations/041_recorded_sales.sql, src/contracts/comps.ts (basis, recordedCoverage), server/index.ts (/api/actions/deal-comps merge, non-confidential deals only), architecture/database-schema.md, README.md migration count and env.example. Main already has migration 040: the README count and schema-doc row conflict on merge and need a manual resolution (do not renumber 041). Nothing in scoring, grading or capital allocation reads the new tables. Adversarial review: refute-financial-change rounds wf_48973587-b22, wf_6eb287f5-5b7, wf_df5d2665-a95, wf_8700451b-45d, wf_cf584dd9-556 (all fixed); the final round is recorded in the commit trailer. Open follow-up: evaluate the STALE rule and evidence eligibility at display time.",
+    "last_updated": "2026-12-19T23:00:00Z"
   }
 }

@@ -6,7 +6,7 @@
 // public/warehouse.json regardless of that config value — this is the confidentiality boundary the
 // Fat-Mirror bake (scripts/bake-warehouse.ts) must enforce independent of the router's own config.
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { mkdtempSync, rmSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openWarehouse, type WarehouseDb } from '../../server/warehouse/db';
@@ -217,32 +217,29 @@ describe('leaseMarketBakeMode (fix round 2, item 1a; descriptions corrected fix 
 // includeConfidential. Per-listing data was still row-level-redacted (leaseMarketRowLevel:false),
 // but the five endpoints themselves landed in public/warehouse.json — a non-Access-gated artifact.
 //
-// Deliberately does NOT chdir to an isolated cwd: the lease-market sub-router loads
-// config/lease-market.json relative to process.cwd() (server/warehouse/lease-market/config.ts's
-// defaultConfigPath()) with no override plumbed through inProcessResolver, so moving cwd would
-// make that load ENOENT and every /lease-market/* route non-200 regardless of this fix — a false
-// green that would not actually exercise the redaction/omission logic. Runs from the repo root
-// (where the shipped config/lease-market.json — mirrorRowLevel:true — already matches this fixture's
-// `testConfig({ mirrorRowLevel: true })`, the same pairing tests/unit/lease-market-api-bake.test.ts's
-// own `seededRatified()` helper relies on above) with only WAREHOUSE_DB pointed at a temp fixture DB
-// and BRAIN_BAKE_SOURCE_URL pointed at an unreachable port to deterministically force the
-// checkpoint-read branch — the one the bug lived in. public/warehouse.json is gitignored and
-// git-status-invisible; its pre-test state (absent, in this worktree) is captured and restored.
+// The bake runs in a temp working directory, so it writes <temp>/public/warehouse.json and never
+// the checkout's own: test files run in parallel processes, and this suite and
+// bake-warehouse-acq-redaction.test.ts used to overwrite the checkout's one file under each other.
+// The lease-market sub-router loads config/lease-market.json relative to process.cwd()
+// (server/warehouse/lease-market/config.ts's defaultConfigPath()) with no override plumbed through
+// inProcessResolver, so the shipped config (mirrorRowLevel:true, matching this fixture's
+// `testConfig({ mirrorRowLevel: true })`) is copied into the temp cwd first. Without it that load
+// would ENOENT and every /lease-market/* route would be non-200: a false green that never exercises
+// the redaction/omission logic. The confidential-mode test below would catch that, because it
+// requires /lease-market/summary to be present. WAREHOUSE_DB points at a temp fixture DB and
+// BRAIN_BAKE_SOURCE_URL at an unreachable port to deterministically force the checkpoint-read
+// branch — the one the bug lived in.
 describe('bakeWarehouseJson — checkpoint-read path respects includeConfidential (fix round 3)', () => {
   const ORIGINAL_WAREHOUSE_DB = process.env.WAREHOUSE_DB;
   const ORIGINAL_BAKE_SOURCE_URL = process.env.BRAIN_BAKE_SOURCE_URL;
-  const warehouseJsonPath = join(process.cwd(), 'public', 'warehouse.json');
-  const hadWarehouseJson = existsSync(warehouseJsonPath);
-  const originalWarehouseJson = hadWarehouseJson ? readFileSync(warehouseJsonPath, 'utf8') : null;
+  const ORIGINAL_CWD = process.cwd();
 
   afterEach(() => {
+    process.chdir(ORIGINAL_CWD); // before the file-level afterEach removes the temp folders
     if (ORIGINAL_WAREHOUSE_DB === undefined) delete process.env.WAREHOUSE_DB;
     else process.env.WAREHOUSE_DB = ORIGINAL_WAREHOUSE_DB;
     if (ORIGINAL_BAKE_SOURCE_URL === undefined) delete process.env.BRAIN_BAKE_SOURCE_URL;
     else process.env.BRAIN_BAKE_SOURCE_URL = ORIGINAL_BAKE_SOURCE_URL;
-    // Restore whatever was (or wasn't) at public/warehouse.json before this describe block ran.
-    if (hadWarehouseJson) writeFileSync(warehouseJsonPath, originalWarehouseJson!);
-    else rmSync(warehouseJsonPath, { force: true });
   });
 
   async function bakeAgainstFixtureDb(includeConfidential: boolean | undefined): Promise<Record<string, unknown>> {
@@ -266,7 +263,14 @@ describe('bakeWarehouseJson — checkpoint-read path respects includeConfidentia
     // deterministically forcing the checkpoint-read branch — the one the bug lived in.
     process.env.BRAIN_BAKE_SOURCE_URL = 'http://127.0.0.1:1';
 
+    const bakeCwd = join(dbDir, 'cwd');
+    mkdirSync(join(bakeCwd, 'config'), { recursive: true });
+    copyFileSync(join(ORIGINAL_CWD, 'config', 'lease-market.json'), join(bakeCwd, 'config', 'lease-market.json'));
+    process.chdir(bakeCwd);
+
     const result = await bakeWarehouseJson({ now: Date.parse('2026-03-02T00:00:00.000Z'), includeConfidential });
+    // The deploy's own path, relative to where the bake runs (process.cwd() resolves 8.3 names).
+    expect(result.path).toBe(join(process.cwd(), 'public', 'warehouse.json'));
     expect(result.warehouseSource).toBe('checkpoint-read');
     const written = JSON.parse(readFileSync(result.path, 'utf8')) as { endpoints: Record<string, unknown> };
     return written.endpoints;

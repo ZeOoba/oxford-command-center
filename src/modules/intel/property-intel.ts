@@ -16,6 +16,30 @@ export function periodLabel(period: string, grainHint: string | null): string {
   return period;
 }
 
+/** Caveat for a quartile or rank drawn from a cohort whose figures do not all cover a known, equal
+ *  length of time; null when every figure is a full year, or every figure is year-to-date. `grains`
+ *  is the engine's sorted list ('year' / 'ytd' / 'unknown'); absent on an older payload → no caveat. */
+export function cohortGrainCaveat(grains: ReadonlyArray<string> | undefined): string | null {
+  if (!grains) return null;
+  const unknown = grains.some((g) => g !== 'year' && g !== 'ytd');
+  if (grains.includes('year') && grains.includes('ytd')) {
+    return unknown ? 'mixed FY + YTD peers, some of unknown length' : 'mixed FY + YTD peers';
+  }
+  return unknown ? 'peer period length unknown' : null;
+}
+
+/** NOI/SF tile sublabel: the portfolio quartile, with the cohort caveat when there is one. An em-dash
+ *  when the property has no $/SF or is unranked. */
+export function quartileSublabel(
+  noiPerSf: number | null,
+  quartile: number | null,
+  grains: ReadonlyArray<string> | undefined,
+): string {
+  if (noiPerSf === null || quartile === null) return '—';
+  const caveat = cohortGrainCaveat(grains);
+  return caveat ? `Q${quartile} of portfolio · ${caveat}` : `Q${quartile} of portfolio`;
+}
+
 /** True iff the metric is a full-year (FY) period. The scoring/growth basis. */
 export function isFullYear(m: PeriodMetrics): boolean {
   return m.grainHint === 'year';

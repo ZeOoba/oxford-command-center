@@ -45,6 +45,7 @@ import {
   periodLabel,
   pickDriverPeriods,
   pickPeriodMetrics,
+  quartileSublabel,
   recommendedAction,
   rootCauseLine,
 } from './property-intel';
@@ -98,7 +99,7 @@ interface Props {
   /** Module-level selected period (PFI Phase B.3 item 3) — governs the KPI-row LEVELS only;
    *  the verdict, trends, since-acquisition and ΔNOI bridge stay on the full-year basis. */
   period: string | null;
-  /** Display label for the selected period ('FY2025' / '2026 YTD'); null → "latest FY". */
+  /** Module label for the selected period; used only when this property has no figure to label. */
   periodLabel: string | null;
 }
 
@@ -108,7 +109,7 @@ interface Props {
  * Selects the property to display based on `propertyId` or defaults to the property requiring the most attention. Displays property selector, ownership verdict, KPI tiles with sparklines, since-acquisition growth, annual trends, ΔNOI waterfall analysis, and anomalies.
  *
  * @param period - Controls the period for KPI tile levels only; other cards remain on a full-year basis
- * @param periodLabel - Display label for the selected period (e.g., `'FY2025'`, `'2026 YTD'`), or `null` for latest full year
+ * @param periodLabel - Module label for the selected period, used only when this property has no figure to label
  */
 export function PropertyIntelView({ propertyId, onSelectProperty, period, periodLabel: kpiPeriodLabel }: Props) {
   const scores = useScores();
@@ -204,7 +205,10 @@ export function PropertyIntelView({ propertyId, onSelectProperty, period, period
         metrics={propMetrics}
         latestFy={displayMetrics}
         quartile={score?.noiPerSfQuartile ?? null}
-        periodLabel={kpiPeriodLabel}
+        cohortGrains={score?.benchmarkGrains}
+        // This property's own figure, not the module label: the year may be full here and YTD elsewhere,
+        // or missing here (the tiles then show the latest full year).
+        periodLabel={period !== null && displayMetrics ? periodLabel(displayMetrics.period, displayMetrics.grainHint) : kpiPeriodLabel}
       />
 
       <SinceAcquisitionStrip sinceAcq={sinceAcq} />
@@ -368,12 +372,15 @@ function KpiRow({
   metrics,
   latestFy,
   quartile,
+  cohortGrains,
   periodLabel,
 }: {
   metrics: PeriodMetrics[];
   latestFy: PeriodMetrics | null;
   /** Portfolio NOI/SF quartile from the property's score (1=best … 4=worst), null if unranked. */
   quartile: number | null;
+  /** Period lengths of the cohort that quartile was drawn from (the score's benchmarkGrains). */
+  cohortGrains: ReadonlyArray<string> | undefined;
   /** Label of the displayed period ('FY2025' / '2026 YTD'); null → "latest FY". */
   periodLabel: string | null;
 }) {
@@ -386,8 +393,7 @@ function KpiRow({
   const noiSublabel = noiSublabelFor(latestFy);
   const gap = latestFy ? escrowGap([latestFy]) : null;
   // NOI/SF quartile sublabel — '—' when the property has no SF (null $/SF) or is unranked.
-  const quartileSublabel =
-    latestFy === null || latestFy.noiPerSf === null || quartile === null ? '—' : `Q${quartile} of portfolio`;
+  const noiPerSfSublabel = quartileSublabel(latestFy?.noiPerSf ?? null, quartile, cohortGrains);
 
   return (
     <div className="flex flex-col gap-2">
@@ -413,7 +419,7 @@ function KpiRow({
         format={(n) => (n === null ? '—' : fmtUsd(n, true))}
         accentColor="var(--color-info)"
         spark={noiPerSfSeries}
-        sublabel={quartileSublabel}
+        sublabel={noiPerSfSublabel}
       />
       <KpiStat
         label="Revenue / SF"

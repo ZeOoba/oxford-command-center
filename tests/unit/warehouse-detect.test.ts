@@ -52,4 +52,70 @@ describe('filename detection', () => {
     expect(unknown?.propertyId).toBeNull();
     expect(unknown?.confidence).toBeLessThan(0.85);
   });
+
+  describe('renamed form "P&L <year> <m.d-m.d> <System> -- <token>"', () => {
+    it('keeps full-calendar-year ranges at grain "year" and records range + system tag', () => {
+      const d = detectFromFilename('P&L 2025 1.1-12.31 Yardi -- 1900 Broadway.xlsx');
+      expect(d).toMatchObject({
+        propertyId: '1900-n-broadway-baltimore-md', year: 2025, grain: 'year', format: 'xlsx', softwareTag: 'Yardi',
+        range: { startMonth: 1, startDay: 1, endMonth: 12, endDay: 31 },
+      });
+      expect(d?.confidence).toBeGreaterThanOrEqual(0.85);
+    });
+
+    it('treats a Jan-1 start with an earlier end as year-to-date, never a full year', () => {
+      for (const f of ['P&L 2026 1.1-11.30 Rentmanager -- 1100 Rarig.xlsx', 'P&L 2026 1.1-6.12 Quickbooks -- 55 New Plant (EGFLLC).xlsx']) {
+        expect(detectFromFilename(f)).toMatchObject({ year: 2026, grain: 'ytd' });
+      }
+    });
+
+    it('skips a range that does not start on Jan 1 (single month or mid-year) instead of labelling it year or ytd', () => {
+      for (const f of [
+        'P&L 2023 12.1-12.31 Rentmanager -- FVC (Sepich).xlsx',
+        'P&L 2025 7.1-9.30 Yardi -- 1900 Broadway.xlsx',
+        'P&L 2025 1.2-12.31 Yardi -- 1900 Broadway.xlsx',
+      ]) expect(detectFromFilename(f)).toBeNull();
+    });
+
+    it('skips names whose extra word is not a known source system (partial-period, scenario, month words)', () => {
+      for (const w of ['Q3', 'T12', 'Budget', 'Forecast', 'December', 'YTD2', 'Buildium']) {
+        expect(detectFromFilename(`P&L 2025 ${w} -- 1900 Broadway.xlsx`)).toBeNull();
+        expect(detectFromFilename(`P&L 2025 1.1-12.31 ${w} -- 1900 Broadway.xlsx`)).toBeNull();
+      }
+    });
+
+    it('keeps YTD-flagged names at grain "ytd" even with a full-year range', () => {
+      expect(detectFromFilename('P&L 2026 1.1-12.31 YTD Yardi -- 9050 Red Branch.xlsx')).toMatchObject({ grain: 'ytd' });
+    });
+
+    it('accepts each known source-system tag and the optional-range / optional-tag combinations', () => {
+      expect(detectFromFilename('P&L 2025 1.1-12.31 Appfolio -- 2203 Northwood.xlsx')).toMatchObject({
+        propertyId: '2203-2207-northwood-dr-salisbury-md', softwareTag: 'Appfolio',
+      });
+      expect(detectFromFilename('P&L 2025 Yardi -- 9050 Red Branch.xlsx')).toMatchObject({ grain: 'year', range: null, softwareTag: 'Yardi' });
+      expect(detectFromFilename('P&L 2025 1.1-12.31 -- 9050 Red Branch.xlsx')).toMatchObject({ grain: 'year', softwareTag: null });
+      expect(detectFromFilename('P&L 2025 1.1-12.31 Quickbooks -- Mystery Building.xlsx')).toMatchObject({ propertyId: null, softwareTag: 'Quickbooks' });
+    });
+
+    it('resolves "FVC (Sepich)" and "2203 Northwood" to the same ids as the older tokens', () => {
+      const ids = (f: string) => detectFromFilename(f)?.propertyId;
+      expect(ids('P&L 2022 1.1-12.31 Rentmanager -- FVC (Sepich).xlsx')).toBe(ids('P&L 2022 -- FVC.xlsx'));
+      expect(ids('P&L 2025 1.1-12.31 Appfolio -- 2203 Northwood.xlsx')).toBe(ids('P&L 2025 -- 2203-2207 Northwood.xlsx'));
+    });
+
+    it('skips impossible or reversed ranges instead of guessing a grain', () => {
+      for (const f of [
+        'P&L 2025 13.1-12.31 Yardi -- 1900 Broadway.xlsx',
+        'P&L 2025 1.1-2.30 Yardi -- 1900 Broadway.xlsx',
+        'P&L 2025 6.1-1.31 Yardi -- 1900 Broadway.xlsx',
+        'P&L 2025 0.1-12.31 Yardi -- 1900 Broadway.xlsx',
+      ]) expect(detectFromFilename(f)).toBeNull();
+    });
+
+    it('still returns null for non-P&L names that merely contain a range', () => {
+      expect(detectFromFilename('Portfolio OM.pdf')).toBeNull();
+      expect(detectFromFilename('Personal Financial Statement 12.10.2026.pdf')).toBeNull();
+      expect(detectFromFilename('Lease 2025 1.1-12.31 Yardi Tenant Co.pdf')).toBeNull();
+    });
+  });
 });

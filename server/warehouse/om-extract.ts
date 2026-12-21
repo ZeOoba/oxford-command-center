@@ -181,7 +181,8 @@ export async function extractOmFields(
     return { ok: false, error: 'Failed to parse the PDF — the file may be corrupted or password-protected.', status: 422 };
   }
 
-  if (!text.trim()) {
+  // pdfToText puts a "-- 1 of 3 --" marker after every page, so a scan with no text is not an empty string.
+  if (!text.replace(/^-- \d+ of \d+ --$/gm, '').trim()) {
     return { ok: false, error: 'No extractable text found — this may be a scanned/image-only PDF.', status: 422 };
   }
 

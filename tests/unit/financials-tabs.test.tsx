@@ -2,11 +2,12 @@
 // / Mappings data-ops tabs live ONLY in the Data destination now (R8); the /intel/:propertyId deep
 // link and its defaultInitialTabRef behavior are unchanged.
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
-import { render, screen, cleanup } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 
 const ui = { intelPropertyId: null as string | null, openIntelProperty: vi.fn() };
 vi.mock('../../src/brain/ui-context', () => ({ useUi: () => ui }));
+const metrics = { data: [] as unknown[] };
 const noi = { data: [] as unknown[], error: null as unknown, isLoading: false };
 vi.mock('../../src/modules/intel/hooks', () => ({
   useNoiMatrix: () => noi,
@@ -14,8 +15,15 @@ vi.mock('../../src/modules/intel/hooks', () => ({
   useWarehouseLive: () => true,
   useWarehouseFreshness: () => ({ detail: null }),
 }));
-vi.mock('../../src/modules/intel/analytics-hooks', () => ({ useMetrics: () => ({ data: [] }) }));
-vi.mock('../../src/modules/intel/OwnershipView', () => ({ OwnershipView: () => <div>ownership-panel</div> }));
+vi.mock('../../src/modules/intel/analytics-hooks', () => ({ useMetrics: () => metrics }));
+vi.mock('../../src/modules/intel/OwnershipView', () => ({
+  OwnershipView: (p: { period: string | null; periodLabel: string | null; periodIsYtd?: boolean }) => (
+    <>
+      <div>ownership-panel</div>
+      <div data-testid="band">{`${p.period}|${p.periodLabel}|${p.periodIsYtd ? 'partial' : 'full'}`}</div>
+    </>
+  ),
+}));
 vi.mock('../../src/modules/intel/PropertyIntelView', () => ({ PropertyIntelView: ({ propertyId }: { propertyId: string | null }) => <div>property-panel:{propertyId ?? 'none'}</div> }));
 vi.mock('../../src/modules/intel/LeaseRunView', () => ({ LeaseRunView: () => <div>lease-run-panel</div> }));
 vi.mock('../../src/modules/intel/BenchmarksView', () => ({ BenchmarksView: () => <div>benchmarks-panel</div> }));
@@ -35,6 +43,7 @@ beforeEach(() => {
   ui.intelPropertyId = null;
   noi.error = null;
   noi.isLoading = false;
+  metrics.data = [];
 });
 afterEach(cleanup);
 
@@ -75,6 +84,25 @@ describe('Financials (intel) — five intelligence tabs', () => {
     renderIntel();
     expect(screen.queryByText('Committed Imports')).toBeNull();
     expect(screen.queryByText('Open DQ Issues')).toBeNull();
+  });
+
+  it('a year mixing full and year-to-date properties opens on the last full year and warns once selected, in any row order', () => {
+    const rows = [
+      { propertyId: 'a', period: '2025', grainHint: 'year' },
+      { propertyId: 'b', period: '2025', grainHint: 'year' },
+      { propertyId: 'a', period: '2026', grainHint: 'year' },
+      { propertyId: 'b', period: '2026', grainHint: 'ytd' },
+    ];
+    for (const data of [rows, [...rows].reverse()]) {
+      metrics.data = data;
+      renderIntel();
+      expect(screen.getByTestId('band').textContent).toBe('2025|FY2025|full');
+      expect(screen.queryByText('YTD (partial)')).toBeNull();
+      fireEvent.change(screen.getByLabelText('Period'), { target: { value: '2026' } });
+      expect(screen.getByTestId('band').textContent).toBe('2026|2026 (FY + YTD)|partial');
+      expect(screen.getByText('YTD (partial)')).toBeTruthy();
+      cleanup();
+    }
   });
 
   it('degrades to the offline card on the static mirror', () => {

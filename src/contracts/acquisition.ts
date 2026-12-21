@@ -15,7 +15,7 @@ import { RCT_ADDER_IDS, RCT_CONSTRUCTION_TYPES } from '../lib/rct-adjust';
 import { EXIT_CAP_MAX, RATE_UNIT_MAX_EXCLUSIVE, UST10YR_MAX, UST10YR_MIN } from './acquisition-bounds';
 
 /** Ruleset identity — both surfaces assert against it; bumped on any calibration change. */
-export const RULESET_VERSION = '2.0.0' as const;
+export const RULESET_VERSION = '2.1.0' as const;
 
 /** Ratification provenance (mirrors intel-config / CAPITAL_CONFIG ratified-vs-proposed). */
 export const Ratification = z.enum(['ratified', 'proposed']);
@@ -219,7 +219,25 @@ export const AcquisitionRuleset = z.object({
     unleveredIrrUstSpread: z.number().min(0).max(1),
     majorityVacantIrrPremium: z.number().min(0).max(1),
     majorityVacantSfShare: z.number().min(0).max(1),
-  }),
+    // Risk-tiered add-ons (ruleset 2.1.0; acquisition-underwriting STAGE 1 v4.53, (e) narrowed v4.60). They STACK on the
+    // base and on the majority-vacant premium. (b) single tenant, or any one tenant > 50% of in-place rent; on the
+    // single/two-tenant path (v4.82) its flat premium is replaced by a credit/term tier: flat, mid or low.
+    singleTenantIrrPremium: z.number().min(0).max(1),
+    singleTenantTierMidPremium: z.number().min(0).max(1),
+    singleTenantTierLowPremium: z.number().min(0).max(1),
+    singleTenantTierMinTermYears: z.number().positive(),  // a shorter (or unknown) remaining term takes the flat premium
+    singleTenantTierLongTermYears: z.number().positive(),
+    // (c) tertiary: the named entry markets, and any satellite. The non-tertiary entry markets are named too, so an
+    // entry deal whose market is in NEITHER list is unresolved, never silently premium-free.
+    tertiaryMarketIrrPremium: z.number().min(0).max(1),
+    tertiaryMarkets: z.array(z.string()).min(1),
+    nonTertiaryEntryMarkets: z.array(z.string()),
+    environmentalIrrPremium: z.number().min(0).max(1),    // (d) environmental-heavy use until a clean Phase II is in hand
+    newCompetencyIrrPremium: z.number().min(0).max(1),    // (e) new operating competency (MHC; never multifamily)
+  })
+    .refine((f) => f.singleTenantTierLowPremium <= f.singleTenantTierMidPremium && f.singleTenantTierMidPremium <= f.singleTenantIrrPremium,
+      'single-tenant tiers must not exceed the flat single-tenant premium (low <= mid <= flat)')
+    .refine((f) => f.singleTenantTierMinTermYears < f.singleTenantTierLongTermYears, 'single-tenant tier terms must ascend'),
 
   // STAGE 2 — 100-pt scorecard (SKILL.md:40–50). Base points MUST total 100.
   scorecard: z.array(ScorecardCategory)
@@ -361,11 +379,32 @@ export const AcquisitionInput = z.object({
   // IRR floor inputs (ruleset 2.0.0). unleveredIrr10yr: all-cash 10-yr IRR, exit at the market exit cap; null =>
   // the IRR floor is indeterminate (caps at T2). ust10yr: FRED DGS10 trailing 30-day average as a decimal (0.043 =
   // 4.30%), with its as-of date; null => the floor is tested at unleveredIrrFloorMin and flagged [UST UNVERIFIED].
-  // vacantSfShareAtClose: share of SF vacant at close (0..1); null on a not-fully-vacant deal => no premium, flagged.
+  // vacantSfShareAtClose: share of SF vacant at close (0..1); null on a not-fully-vacant deal => premium not
+  // applied, flagged, and the floor is indeterminate when the premium would decide it.
   unleveredIrr10yr: z.number().finite().lt(RATE_UNIT_MAX_EXCLUSIVE).nullable().default(null), // decimal; bound shared with the engine
   ust10yr: z.number().min(UST10YR_MIN).max(UST10YR_MAX).nullable().default(null), // bounds shared with the governor
   ustAsOf: z.string().nullable().default(null),
   vacantSfShareAtClose: z.number().min(0).max(1).nullable().default(null),
+  // IRR floor add-on inputs (ruleset 2.1.0). null = NOT STATED: flagged, and the floor is indeterminate when the add-on
+  // would decide it. For a portfolio, state the building with the highest floor (Amendment H).
+  // singleTenant: one tenant, or any one tenant > 50% of in-place rent. Vacant building: the expected lease-up tenancy.
+  singleTenant: z.boolean().nullable().default(null),
+  // true = the underwriter confirms every scope test of the single/two-tenant path (one or two tenants hold 100% of
+  // in-place rent; no tenant under notice; not a Gate 6 asset). The engine re-checks the tests it can see.
+  singleTwoTenantPath: z.boolean().nullable().default(null),
+  pathTenantCount: z.union([z.literal(1), z.literal(2)]).nullable().default(null),
+  // Credit read of the entity that signs or guarantees the lease: 3 investment grade, 2 strong private with audited
+  // financials, 1 small business 3+ yrs, 0 newer. Term in years from close, no unexercised options.
+  tenantCreditScore: z.number().int().min(0).max(3).nullable().default(null),
+  remainingTermYears: z.number().finite().min(0).nullable().default(null),
+  tenantGuaranty: z.boolean().nullable().default(null),
+  tenant2CreditScore: z.number().int().min(0).max(3).nullable().default(null),
+  tenant2RemainingTermYears: z.number().finite().min(0).nullable().default(null),
+  tenant2Guaranty: z.boolean().nullable().default(null),
+  // IOS, automotive, legacy manufacturing, dry cleaner or UST use. cleanPhaseTwo: true only with a clean Phase II in hand.
+  environmentalHeavyUse: z.boolean().nullable().default(null),
+  cleanPhaseTwo: z.boolean().nullable().default(null),
+  newOperatingCompetency: z.boolean().nullable().default(null), // MHC until ORA reaches management scale; never multifamily
   // DSCR floor input (2026-11-12, PR-C): the market exit cap (SKILL.md UNDERWRITING CONVENTIONS exit-cap table, e.g.
   // Columbus 7.50%) as a decimal. The governor DSCR test sizes a 65%-LTV loan on stabilized value (NOI ÷ exit cap) at
   // UST + 200 bps / 25 yr, reading ust10yr above; null => the DSCR floor is indeterminate (not BUY-eligible).

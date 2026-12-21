@@ -30,6 +30,12 @@ The SKILL.md was LOCATED and READ — this extraction is **VERIFIED**, not infer
 > Migration 007's column comments predate this (migrations are immutable). `acq_scores.tier` / `verdict` carry no CHECK constraint.
 > Engine label change only: no ruleset field moved, so the ruleset stays 2.0.0. See `config/acquisition-ruleset.v1.json` `_floors_note_irr_v2`.
 
+> **AMENDMENT 2026-12-19 — ruleset 2.1.0, IRR floor add-ons (Gabriel in-turn: "Port all add-ons"; merging ratifies).**
+> The STAGE 1 IRR floor now carries every stacked add-on of `acquisition-underwriting`: single tenant +100 bps (tiered +100 / +50 / +0
+> on the single/two-tenant path), tertiary market or satellite +50, environmental-heavy use until a clean Phase II +50, and new operating
+> competency +100, on top of the majority-vacant +100. An add-on whose facts are not stated is flagged; when it would decide the floor,
+> the floor is indeterminate and the deal caps at T2. See `_floors_note_irr_addons_v2_1` in the ruleset.
+
 ---
 
 ## 1. Extraction — the ratified ruleset, verbatim

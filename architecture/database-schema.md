@@ -42,8 +42,17 @@
 | 034 | `034_edge_pull_log.sql` | New table: `edge_pull_log` — Oxford Edge manual-pull done-state (user state only, holds no market data). Append-only: BEFORE DELETE trigger; BEFORE UPDATE trigger permits only the one-way `voided_at` NULL→timestamp; BEFORE INSERT trigger refuses a reused id (closes `INSERT OR REPLACE`). CHECKs on `pull_kind` enum, `scope_key` length 2–64, `done_on` real ISO date; index `ix_edge_pull_log_kind_scope`. Scope membership is enforced in the route (`server/edge/pull-queue.ts`), not in SQL; additive |
 | 038 | `038_census_housing_vacancy_rate.sql` | `market_series`: renames census-acs metric `vacancy_rate` → `housing_vacancy_rate` (ACS B25002/B25004 is RESIDENTIAL vacancy; market-intel displays it, never scores it — 2026-11-27 review). UPDATE only, idempotent; a tuple that already has a `housing_vacancy_rate` row keeps its legacy row (never deleted; ignored by readers) |
 | 039 | `039_acq_screen_data_quality.sql` | New `acq_screen_data_quality` (PK `candidate_id`): the latest screen packet's DISPLAY-ONLY completion and data-drag lines (acquisition-underwriting v4.68+) plus `score_input_id`, the input it was scored with. Written only by `scripts/import-acq-screen-packet.ts` in the score's transaction; `/acq/intel` shows it only while the current score uses that input. Never read by scoring, grading or the engine. CHECKs keep each line all-or-nothing. Additive (2026-12-05) |
+| 040 | `040_deal_underwriting_baseline.sql` | New `deal_underwriting_baseline`: the frozen at-close underwriting per deal and Variance_Review line (closed-deal variance review, acquisition-underwriting doctrine v4.33). Append-only: BEFORE UPDATE and BEFORE DELETE triggers abort; a correction is a higher `revision` with a reason. Further BEFORE INSERT triggers refuse a colliding insert (closes `INSERT OR REPLACE`/upsert), a revision that is not exactly max+1, and a back-dated `frozen_at`; a CHECK requires a non-blank reason on every revision above 1. Holds its own `close_date` + source (never `property_master.acquisition_date`, which conflicts for five deals). Read by `scripts/variance-extract.ts`; stores no weight, floor or governor constant. Additive (2026-12-17) |
+| 041 | `041_recorded_sales.sql` | New `recorded_sales` (PK `transaction_key` = the county-sales monitor's `Comp Key` verbatim; no buyer/seller stored) and `recorded_sales_coverage` (PK `county`; status OK/WARN/ERROR/NO PUBLIC SALE PRICE/SOURCE UNAVAILABLE). Written only by `scripts/import-recorded-sales.ts` (idempotent upsert; a failed or incomplete Notion pull writes nothing; rows missing from a good pull are soft-retired only within a max(5, 50% of live rows) cap; unreadable pages are rejected and counted, not stored). DISPLAY-ONLY: read by `server/ai/comps.ts` to label comps recorded vs web-researched; never read by scoring, grading or capital allocation. Additive |
 
-**NOTE — duplicate migration-number prefix (017):** two files share the `017` numeric prefix — `017_market_series_constraints.sql` and `017_ratify_hurdle_rate.sql` (see rows 017a/017b above). `migrate.ts` sorts filenames by parsed numeric prefix only (`parseInt(a.split('_')[0])`, `migrate.ts:41-45`); files sharing a prefix fall back to `readdirSync` enumeration order for their relative order, which is filesystem-dependent and not a guaranteed alphabetical or creation-order tiebreak. In this case it is harmless — the two `017` files touch disjoint tables (`market_series` vs. `capital_config`) with no dependency between them, so either application order produces the same end state. **Duplicate migration numbers are forbidden going forward** — this note documents the one exception already on disk, not a pattern to repeat. 023 (`023_debt_rate_reset.sql`) and 024 (`024_property_master_content_hash.sql`) are also taken. The next free migration number after this change is **035** (the Trends Wave 3A plan targets it).
+**Known limits — recorded sales (041), accepted 2026-12-19 after refute round 6 (`wf_95407d5a-9b3`).** None affects price, SF or $/SF, and none reaches scoring or capital allocation; they concern feed-health display only.
+- An unreadable coverage page is dropped when the same pull holds no readable page for that county, so a county last stored as OK keeps showing OK until the 14-day STALE rule applies. (The same pages in one pull give WARN.)
+- A comps row with a blank Market is stored but never shown on any market, and its county can read "Coverage OK".
+- STALE and evidence eligibility are evaluated when comps are fetched and cached, not at display time.
+- Notion queries carry no explicit sort, so a monitor write during a pull could skip a page; the page is soft-retired within the cap until the next pull.
+- A same-day recovery to OK keeps the worse status until the next run date (deliberately conservative); a coverage county missing from `COUNTY_MARKET` with no active sales is invisible on its market.
+
+**NOTE — duplicate migration-number prefix (017):** two files share the `017` numeric prefix — `017_market_series_constraints.sql` and `017_ratify_hurdle_rate.sql` (see rows 017a/017b above). `migrate.ts` sorts filenames by parsed numeric prefix only (`parseInt(a.split('_')[0])`, `migrate.ts:41-45`); files sharing a prefix fall back to `readdirSync` enumeration order for their relative order, which is filesystem-dependent and not a guaranteed alphabetical or creation-order tiebreak. In this case it is harmless — the two `017` files touch disjoint tables (`market_series` vs. `capital_config`) with no dependency between them, so either application order produces the same end state. **Duplicate migration numbers are forbidden going forward** — this note documents the one exception already on disk, not a pattern to repeat. 023 (`023_debt_rate_reset.sql`) and 024 (`024_property_master_content_hash.sql`) are also taken. The next free migration number after this change is **041**.
 
 ---
 
@@ -224,6 +233,32 @@ CREATE TABLE IF NOT EXISTS portfolio_month_snapshot (
 );
 
 CREATE INDEX IF NOT EXISTS idx_pms_month ON portfolio_month_snapshot(month);
+```
+
+---
+
+### `deal_underwriting_baseline`
+
+The "underwritten" half of the closed-deal variance review. One row per (deal, Variance_Review line, revision); the variance review always compares against revision 1 (the at-close figure); later revisions are corrections, disclosed in the row's source note and never substituted. Append-only, enforced by triggers, because a baseline that can be edited later is hindsight. Spec: `docs/superpowers/specs/2026-12-17-closed-deal-variance-loop-design.md`. Written through `server/warehouse/deal-baseline.ts` (`freezeBaseline`, `reviseBaseline`); read by `scripts/variance-extract.ts`.
+
+```sql
+CREATE TABLE IF NOT EXISTS deal_underwriting_baseline (
+  id                 INTEGER PRIMARY KEY AUTOINCREMENT CHECK (id >= 1),
+  deal_key           TEXT    NOT NULL,                 -- stable deal id, e.g. the back-test workbook Deal ID
+  property_id        TEXT    REFERENCES property_master(id),  -- NULL for a deal-level figure
+  line               TEXT    NOT NULL,                 -- one of the 13 Variance_Review labels (validated in code)
+  revision           INTEGER NOT NULL CHECK (revision >= 1),
+  underwritten_value REAL    NOT NULL CHECK (underwritten_value BETWEEN -1e308 AND 1e308),
+  unit               TEXT    NOT NULL,
+  close_date         TEXT    NOT NULL,                 -- YYYY-MM-DD, with its own source
+  close_date_source  TEXT    NOT NULL,
+  source             TEXT    NOT NULL,                 -- at-close document + locator
+  revision_reason    TEXT,                             -- CHECK-enforced non-blank text when revision > 1
+  frozen_by          TEXT    NOT NULL,
+  frozen_at          TEXT    NOT NULL DEFAULT (datetime('now')) CHECK (frozen_at GLOB 'YYYY-MM-DD HH:MM:SS' shape),
+  UNIQUE (deal_key, line, revision),
+  CHECK (revision = 1 OR (typeof(revision_reason) = 'text' AND length(trim(revision_reason, ' ' || char(9, 10, 13))) > 0))
+);
 ```
 
 ---

@@ -55,6 +55,10 @@ export interface FieldGroup { title: string; fields: readonly FieldSpec[] }
 /** Form keys `use:<flag>` assemble into AcquisitionInput.use (an object), like `dd:<item>` into ddKnown. */
 const USE_PREFIX = 'use:';
 
+const CREDIT_SCORES = [
+  { value: '3', label: '3 — investment grade' }, { value: '2', label: '2 — strong private, audited' },
+  { value: '1', label: '1 — small business, 3+ yrs' }, { value: '0', label: '0 — under 3 yrs' },
+];
 const PRODUCT_TYPES = [
   'shallow-bay-multi', 'flex', 'office-warehouse', 'functional-single-tenant', 'quasi-ios', 'retail-only', 'office-only', 'other',
 ].map((v) => ({ value: v, label: v }));
@@ -131,13 +135,28 @@ export const FIELD_GROUPS: readonly FieldGroup[] = [
     // retired flat $125/$137.50/$150 table, superseded by the per-market RCT v03 (ratified 2026-07-14).
     { key: 'stabilizedYoc', label: 'Stabilized YoC', kind: 'pct', hint: '> 8% floor' },
     // IRR floor (ruleset 2.0.0): 10-yr UNLEVERED IRR >= MAX(10%, UST + 550 bps), +100 bps if > 50% vacant at close.
-    { key: 'unleveredIrr10yr', label: 'Unlevered IRR (10-yr)', kind: 'pct', hint: '≥ MAX(10%, UST + 5.5%); +1% if > 50% vacant' },
+    { key: 'unleveredIrr10yr', label: 'Unlevered IRR (10-yr)', kind: 'pct', hint: '≥ MAX(10%, UST + 5.5%) + risk add-ons' },
     { key: 'ust10yr', label: '10-yr UST (30-day avg)', kind: 'pct', hint: 'FRED DGS10; blank = IRR floor at 10%, DSCR floor indeterminate' },
     { key: 'ustAsOf', label: 'UST as of', kind: 'date' },
     { key: 'exitCapPct', label: 'Exit cap (market)', kind: 'pct', hint: 'DSCR floor at a 65%-LTV refi (UST + 2%, 25 yr); blank = not BUY-eligible' },
     { key: 'vacantSfShareAtClose', label: 'Vacant SF at close', kind: 'pct', hint: '> 50% adds 100 bps to the IRR floor' },
     { key: 'leveredIrr', label: 'Levered IRR', kind: 'pct', hint: 'reported only, not a floor' },
     { key: 'underwriteHorizonYrs', label: 'UW horizon', kind: 'numselect', options: [{ value: '5', label: '5-year' }, { value: '10', label: '10-year' }] },
+  ] },
+  // IRR floor add-ons (ruleset 2.1.0). A blank is unknown: the engine flags it, and the floor is indeterminate if it decides.
+  { title: 'IRR Floor Add-Ons', fields: [
+    { key: 'singleTenant', label: 'Single tenant, or one > 50% of rent', kind: 'tribool', hint: '+1%; vacant: expected lease-up; portfolio: strictest building' },
+    { key: 'singleTwoTenantPath', label: 'Single/two-tenant path confirmed', kind: 'tribool', hint: '1–2 tenants hold all rent, none under notice; tiers the +1%' },
+    { key: 'pathTenantCount', label: 'Path tenant count', kind: 'numselect', options: [{ value: '1', label: '1' }, { value: '2', label: '2' }] },
+    { key: 'tenantCreditScore', label: 'Tenant credit', kind: 'numselect', options: CREDIT_SCORES, hint: 'signer or guarantor' },
+    { key: 'remainingTermYears', label: 'Remaining term (yrs)', kind: 'num', hint: 'from close, no unexercised options' },
+    { key: 'tenantGuaranty', label: 'Lease guaranty', kind: 'tribool' },
+    { key: 'tenant2CreditScore', label: 'Tenant 2 credit', kind: 'numselect', options: CREDIT_SCORES },
+    { key: 'tenant2RemainingTermYears', label: 'Tenant 2 remaining term (yrs)', kind: 'num' },
+    { key: 'tenant2Guaranty', label: 'Tenant 2 guaranty', kind: 'tribool' },
+    { key: 'environmentalHeavyUse', label: 'Environmental-heavy use', kind: 'tribool', hint: 'IOS, automotive, legacy mfg, dry cleaner, UST: +0.5%' },
+    { key: 'cleanPhaseTwo', label: 'Clean Phase II in hand', kind: 'tribool', hint: 'lifts the environmental add-on' },
+    { key: 'newOperatingCompetency', label: 'New operating competency', kind: 'tribool', hint: 'MHC only: +1%' },
   ] },
   { title: 'Market', fields: [
     { key: 'clusterTier', label: 'Cluster tier', kind: 'select', options: CLUSTER_TIERS },

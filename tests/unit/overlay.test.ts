@@ -76,7 +76,7 @@ describe('applyOverlay — tenantNotes (Phase 2)', () => {
 
 describe('applyOverlay — dealComps (Phase 3)', () => {
   const baseD = { deals: [{ id: 'd1' }], tasks: [], leases: [] } as unknown as PortfolioSnapshot;
-  const cs = { saleComps: [], rentComps: [], submarketStats: [], summary: null, sources: [], sourcedAt: '2026-06-05T00:00:00.000Z' };
+  const cs = { saleComps: [], rentComps: [], submarketStats: [], summary: null, sources: [], recordedCoverage: [], sourcedAt: '2026-06-05T00:00:00.000Z' };
 
   it('surfaces dealComps onto the snapshot', () => {
     const out = applyOverlay(baseD, { ...EMPTY_OVERLAY, dealComps: { d1: cs } });

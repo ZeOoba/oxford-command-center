@@ -5,9 +5,15 @@
 // for why (the suite leaks mkdtemp warehouses and filled the CI runner's disk).
 import { tmpdir } from 'node:os';
 import { ensureLocalData } from '../scripts/ensure-local-data';
+import { holdHeavyLock, isHeavyRun, lockScript } from './support/heavy-run-lock';
 import { createRunDir, redirectTmpEnv, removeRunDir, scheduleDeferredRemoval, sweepStaleRunDirs } from './support/temp-run-dir';
 
-export default function setup(): () => void {
+export default async function setup(): Promise<() => void> {
+  // A full run waits its turn on this PC before doing anything else (tests/support/heavy-run-lock.ts).
+  const releaseLock = isHeavyRun(process.argv, process.env, Boolean(process.stdin.isTTY))
+    ? await holdHeavyLock(lockScript(), 'command-center vitest run')
+    : (): void => {};
+
   // Real firm data is never tracked (ruling 2026-11-10): seed the committed synthetic stand-ins for
   // any manifest file absent from this checkout (never overwrites). postinstall does the same; this
   // covers a checkout whose install predates the change. Runs once, before the workers fork.
@@ -23,6 +29,7 @@ export default function setup(): () => void {
   redirectTmpEnv(runDir);
 
   return function teardown(): void {
+    releaseLock();
     for (const [k, v] of Object.entries(saved)) {
       if (v === undefined) delete process.env[k];
       else process.env[k] = v;

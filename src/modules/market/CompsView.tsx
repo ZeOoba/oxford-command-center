@@ -65,6 +65,25 @@ function benchmarkBadgeLabel(source: BenchmarkSource): string {
   return 'Cap benchmarks offline';
 }
 
+type CoverageStatus = CompSet['recordedCoverage'][number]['status'];
+
+// Anything other than a fresh OK is surfaced as a warning, never as silence.
+function coverageTone(status: CoverageStatus): BadgeTone {
+  if (status === 'OK') return 'green';
+  if (status === 'NO PUBLIC SALE PRICE' || status === 'NOT MONITORED') return 'neutral';
+  return 'amber';
+}
+
+function coverageLabel(status: CoverageStatus): string {
+  switch (status) {
+    case 'OK': return 'Recorded: OK';
+    case 'STALE': return 'Recorded: WARN (stale)';
+    case 'NOT MONITORED': return 'Recorded: not monitored';
+    case 'NO PUBLIC SALE PRICE': return 'Recorded: no public price';
+    default: return `Recorded: ${status}`;
+  }
+}
+
 interface DealCompRow {
   dealId: string;
   dealName: string;
@@ -94,6 +113,12 @@ function indexRows<T>(rows: T[], keyPrefix: string): (T & KeyedRow)[] {
 }
 
 const SALE_COLUMNS: Column<IndexedSaleComp>[] = [
+  {
+    key: 'basis',
+    header: 'Basis',
+    render: (r) => <Badge tone={r.basis === 'recorded' ? 'green' : 'neutral'}>{r.basis === 'recorded' ? 'Recorded' : 'Web-researched'}</Badge>,
+    sortValue: (r) => r.basis,
+  },
   { key: 'address', header: 'Address', render: (r) => r.address },
   { key: 'market', header: 'Market', render: (r) => r.market ?? '—' },
   { key: 'sf', header: 'SF', align: 'right', render: (r) => fmtSf(r.sf), sortValue: (r) => r.sf },
@@ -175,6 +200,17 @@ function DealComps({ row }: { row: DealCompRow }) {
       <div className="flex flex-col gap-4 p-4">
         {compSet.summary && (
           <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>{compSet.summary}</p>
+        )}
+
+        {compSet.recordedCoverage.length > 0 && (
+          <div className="flex flex-col gap-1" data-testid="recorded-coverage">
+            {compSet.recordedCoverage.map((c) => (
+              <div key={c.county} className="flex items-center gap-2 text-2xs" style={{ color: 'var(--text-secondary)' }}>
+                <Badge tone={coverageTone(c.status)}>{coverageLabel(c.status)}</Badge>
+                <span>{c.county}: {c.note}</span>
+              </div>
+            ))}
+          </div>
         )}
 
         <div>

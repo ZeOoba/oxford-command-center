@@ -22,6 +22,7 @@ import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { loadEnvFile } from '../server/load-env';
+import { EXCLUDED_UNMAPPED_HISTORY, isExcludedUnmappedRefusal } from './warehouse-verify-exclusions';
 import { openWarehouse } from '../server/warehouse/db';
 import type { WarehouseDb } from '../server/warehouse/db';
 import { approveImport } from '../server/warehouse/actions';
@@ -639,7 +640,8 @@ async function main(): Promise<number> {
     //     future approve-path regression on ANY dual-side account — not just the one Gas unit fixture —
     //     trips here against the real seed.
     //
-    //     Every approve refusal fails this step, the property gates included. A real file whose filename
+    //     Every approve refusal fails this step, the property gates included, EXCEPT an unmapped-accounts refusal on a file
+    //     named in scripts/warehouse-verify-exclusions.ts (printed, never silent). A real file whose filename
     //     token does not equal a detect.ts PROPERTY_ALIASES key (the whole token must equal the key,
     //     case-insensitively) ingests with no property (confidence 0.4, so it is held for review at any
     //     threshold) and approve refuses it 'property-unresolved'. That covers a property that never had an
@@ -658,6 +660,8 @@ async function main(): Promise<number> {
       const dualKeys = dualSideAccountKeys(adb);
       let approved = 0;
       let dualRowsChecked = 0;
+      const excludedUnmapped: string[] = []; // listed in warehouse-verify-exclusions.ts; printed below, never silent
+      const excludedNames = new Set<string>();
       for (const f of files) {
         const r = await ingestFile(adb, join(FINANCIALS_DIR, f), {
           rawDir: join(tmp, 'approve-raw'),
@@ -696,6 +700,9 @@ async function main(): Promise<number> {
                 `property than its import batch. This temp DB re-derives nothing, so that is an ingest regression ` +
                 `(server/warehouse/ingest.ts).`,
             );
+          } else if (isExcludedUnmappedRefusal(f, ok)) {
+            excludedNames.add(f);
+            excludedUnmapped.push(`${f} — ${EXCLUDED_UNMAPPED_HISTORY.get(f)} (unmapped: ${ok.unmapped.length})`);
           } else {
             failures.push(`approve-path: approveImport refused a fully-mapped real import (${f}): unmapped=[${ok.unmapped.join('; ')}]${ok.error ? ` error=${ok.error}` : ''}`);
           }
@@ -722,6 +729,14 @@ async function main(): Promise<number> {
         }
       }
       console.log(`approve-path: ${approved} forced-pending real imports approved; ${dualRowsChecked} dual-side account-key side-sums preserved across approve (keys: ${[...dualKeys].join(', ') || 'none'})`);
+      console.log(`approve-path: ${excludedUnmapped.length} of ${EXCLUDED_UNMAPPED_HISTORY.size} named history files excluded (unmapped accounts, refused as expected):`);
+      for (const line of excludedUnmapped) console.log(`  excluded: ${line}`);
+      const stale = [...EXCLUDED_UNMAPPED_HISTORY.keys()].filter((n) => !files.includes(n));
+      if (stale.length > 0) console.log(`  note: ${stale.length} listed exclusion(s) not present in FINANCIALS_DIR: ${stale.join('; ')}`);
+      // A listed file that IS present but was not refused for unmapped accounts (skipped, errored, or now approved because
+      // someone added its mappings) is named here so the 'N of 10' line cannot hide it. The list is stale then: prune it.
+      const unreached = [...EXCLUDED_UNMAPPED_HISTORY.keys()].filter((n) => files.includes(n) && !excludedNames.has(n));
+      if (unreached.length > 0) console.log(`  note: ${unreached.length} listed exclusion(s) present but not refused for unmapped accounts (prune or investigate): ${unreached.join('; ')}`);
       adb.close();
     }
 

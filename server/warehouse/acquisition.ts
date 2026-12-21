@@ -222,20 +222,186 @@ export function parseUtcAnchoredDate(v: string): number {
 export interface UnleveredIrrFloor {
   /** The 10-yr unlevered IRR the deal must meet or beat (>=). */
   required: number;
-  /** When the vacant share at close is UNKNOWN on a not-fully-vacant deal, the floor WITH the majority-vacant premium:
-   *  an IRR between `required` and this value clears only because the premium was skipped, so the floor is
-   *  indeterminate (Gabriel in-turn 2026-11-12: cap at T2 when the unknown share decides). Null otherwise. */
-  requiredIfMajorityVacant: number | null;
-  /** Human-readable derivation for the floor line: UST value and date, and any majority-vacant premium. */
+  /** When the facts behind one or more add-ons are UNKNOWN, the floor WITH all of them: an IRR between `required` and
+   *  this value clears only because an add-on was skipped, so the floor is indeterminate (Gabriel in-turn 2026-11-12 for
+   *  the vacant share: cap at T2 when the unknown decides; ruleset 2.1.0 applies the same rule to every add-on).
+   *  Null when nothing is unknown. */
+  requiredIfUnresolved: number | null;
+  /** The add-ons behind requiredIfUnresolved, named for the floor line. */
+  unresolved: string[];
+  /** Human-readable derivation for the floor line: UST value and date, and every add-on applied. */
   basis: string;
   /** Data-quality flags as [field, issue]. */
   flags: Array<[string, string]>;
 }
 
+/** One IRR-floor add-on: its name on the floor line, and its premium. */
+interface IrrAddOn { label: string; premium: number; note?: string }
+interface IrrAddOns { applied: IrrAddOn[]; unresolved: IrrAddOn[]; flags: Array<[string, string]> }
+const bps = (x: number): string => `+${Math.round(x * 10_000)} bps`;
+
+/**
+ * Add-on (b) on the single/two-tenant path (acquisition-underwriting v4.82, references/single-two-tenant-path.md section
+ * 4; twin of ora_walk `single_tenant_tier_premium`). First match wins, and an unknown reads conservatively.
+ */
+export function singleTenantTierPremium(
+  credit: number | null, termYears: number | null, guaranty: boolean | null, ruleset: AcquisitionRuleset,
+): number {
+  const f = ruleset.floors;
+  if (termYears === null || termYears < f.singleTenantTierMinTermYears) return f.singleTenantIrrPremium; // row 1
+  if (credit === null || credit <= 1) return f.singleTenantIrrPremium;                                  // row 2
+  if (credit >= 3) return f.singleTenantTierLowPremium;                                                 // row 3
+  if (termYears >= f.singleTenantTierLongTermYears && guaranty === true) return f.singleTenantTierLowPremium; // row 4
+  return f.singleTenantTierMidPremium;                                                                  // rows 5-6
+}
+
+type TenancyInput = Pick<AcquisitionInput, 'singleTenant' | 'singleTwoTenantPath' | 'pathTenantCount' | 'tenantCreditScore'
+  | 'remainingTermYears' | 'tenantGuaranty' | 'tenant2CreditScore' | 'tenant2RemainingTermYears' | 'tenant2Guaranty'
+  | 'isPortfolio' | 'totalSf' | 'maxBuildingSf' | 'isVacant' | 'vacantSfShareAtClose' | 'productType' | 'use' | 'waltYears'>;
+
+/**
+ * Why a deal stays on the standard path (flat add-on (b)), or null when the tier applies. The tier can only LOWER the
+ * floor, so it is granted only when every scope fact is stated and no two entries conflict (Gabriel in-turn 2026-12-19,
+ * after refute wf_3217ecfb-0dd). `gap` = an unstated fact decided it.
+ */
+function tenancyPathFailure(input: TenancyInput, ruleset: AcquisitionRuleset): { reason: string; gap: boolean } | null {
+  const fail = (reason: string) => ({ reason, gap: false });
+  const gap = (reason: string) => ({ reason, gap: true });
+  if (input.singleTwoTenantPath === false) return fail('scope tests not met');
+  // Confirmed failures first, so a known reason is never reported as a data gap.
+  if (input.isPortfolio === true) return fail('portfolio: each building is tested on its own, and the engine has no per-building inputs');
+  // isPortfolio means the 2-5 building price box, so a 6+ building deal says false: the square footage decides.
+  if (input.totalSf !== null && input.maxBuildingSf !== null && input.totalSf !== input.maxBuildingSf) {
+    return fail(input.totalSf > input.maxBuildingSf ? 'more than one building by square footage: each is tested on its own, and the engine has no per-building inputs'
+      : 'total SF is below the largest building SF; check the inputs');
+  }
+  if (input.isVacant || (input.vacantSfShareAtClose !== null && input.vacantSfShareAtClose > ruleset.floors.majorityVacantSfShare)) return fail('majority vacant at close');
+  if (input.productType === 'retail-only' || input.productType === 'office-only') return fail(`${input.productType} asset`);
+  if (input.use?.automotive === true) return fail('automotive asset');
+  if (input.singleTwoTenantPath === null) return gap('path not confirmed');
+  if (input.pathTenantCount === null) return gap('tenant count unknown');
+  if (input.isPortfolio === null) return gap('portfolio status unknown');
+  if (input.vacantSfShareAtClose === null) return gap('vacant SF at close unknown');
+  if (input.productType === null || input.productType === 'other') return gap('product type unknown');
+  if (input.use === null) return gap('automotive use not screened');
+  if (input.totalSf === null || input.maxBuildingSf === null) return gap('building count unknown: total and largest-building SF are both needed');
+  const { remainingTermYears: term1, tenant2RemainingTermYears: term2, waltYears: walt } = input;
+  if (input.pathTenantCount === 1) {
+    if (input.singleTenant === false) return fail('a tenant count of 1 contradicts "not single tenant"; check the inputs');
+    if (input.tenant2CreditScore !== null || term2 !== null || input.tenant2Guaranty !== null) return fail('second-tenant facts contradict a tenant count of 1; check the inputs');
+  } else if (term1 !== null && term2 !== null && walt !== null && (walt < Math.min(term1, term2) || walt > Math.max(term1, term2))) {
+    return fail(`WALT ${walt} yrs is outside the two stated terms (${term1} and ${term2} yrs); reconcile against the leases`);
+  }
+  return null;
+}
+
+/** Add-on (b) for a deal where it fires: the flat premium on the standard path, else the highest tenant tier. */
+function singleTenantAddOn(input: TenancyInput, ruleset: AcquisitionRuleset, flags: Array<[string, string]>): IrrAddOn {
+  const f = ruleset.floors;
+  const failure = tenancyPathFailure(input, ruleset);
+  if (failure !== null) {
+    flags.push(['singleTwoTenantPath', `${failure.gap ? '[DATA-GAP: single/two-tenant scope] ' : ''}Tenancy path: standard (${failure.reason}) — the single-tenant add-on stays a flat ${bps(f.singleTenantIrrPremium)}`]);
+    return { label: 'single tenant / tenant > 50% of rent', premium: f.singleTenantIrrPremium };
+  }
+  const first = { credit: input.tenantCreditScore, term: input.remainingTermYears, guaranty: input.tenantGuaranty };
+  const tenants = [first];
+  if (input.pathTenantCount === 2) {
+    tenants.push({ credit: input.tenant2CreditScore, term: input.tenant2RemainingTermYears, guaranty: input.tenant2Guaranty });
+  } else if (first.term !== null && input.waltYears !== null && input.waltYears !== first.term) {
+    // With one tenant the WALT IS its remaining term: two values disagree, and the shorter always governs (D50 reading 2).
+    flags.push(['remainingTermYears', `remaining term ${first.term} yrs and WALT ${input.waltYears} yrs disagree on a one-tenant deal — the tier uses the shorter; reconcile against the lease`]);
+    first.term = Math.min(first.term, input.waltYears);
+  }
+  const tiers = tenants.map((t) => singleTenantTierPremium(t.credit, t.term, t.guaranty, ruleset));
+  const premium = Math.max(...tiers);
+  const governing = tiers.indexOf(premium); // ties: tenant 1
+  tenants.forEach((t, i) => {
+    const gaps = [
+      ...(t.credit === null ? ['tenant credit'] : []),
+      ...(t.term === null ? ['remaining term'] : []),
+      // A guaranty changes the tier only for credit 2 with a long term.
+      ...(t.guaranty === null && t.credit === 2 && t.term !== null && t.term >= f.singleTenantTierLongTermYears ? ['guaranty'] : []),
+    ];
+    if (gaps.length > 0) flags.push([i === 0 ? 'tenantCreditScore' : 'tenant2CreditScore', `[DATA-GAP: ${gaps.join(', ')}] tenant ${i + 1}: the single/two-tenant tier is read conservatively`]);
+  });
+  const g = tenants[governing] ?? first;
+  const facts = `credit ${g.credit ?? 'unknown'}, term ${g.term === null ? 'unknown' : `${g.term.toFixed(1)} yrs`}, guaranty ${g.guaranty === null ? 'unknown' : g.guaranty ? 'yes' : 'no'}`;
+  return { label: 'single/two-tenant tier', premium, note: tenants.length === 2 ? `governing tenant ${governing + 1} of 2: ${facts}` : facts };
+}
+
+/**
+ * Add-ons (b)-(e) of the STAGE 1 IRR floor (ruleset 2.1.0; acquisition-underwriting v4.53 / v4.60 / v4.82). An add-on
+ * whose facts are not stated is `unresolved` and flagged, never a silent zero (doctrine ruling 2026-11-14). Where two
+ * inputs contradict each other the reading that applies the add-on wins and is flagged.
+ */
+function irrRiskAddOns(
+  input: TenancyInput & Pick<AcquisitionInput, 'clusterTier' | 'market' | 'environmentalHeavyUse' | 'cleanPhaseTwo' | 'envRemediationPctOfPrice' | 'newOperatingCompetency'>,
+  ruleset: AcquisitionRuleset,
+): IrrAddOns {
+  const f = ruleset.floors;
+  const applied: IrrAddOn[] = [];
+  const unresolved: IrrAddOn[] = [];
+  const flags: Array<[string, string]> = [];
+  const unknown = (field: string, tag: string, a: IrrAddOn): void => {
+    if (a.premium > 0) unresolved.push(a); // a +0 add-on cannot decide the floor
+    flags.push([field, `[DATA-GAP: ${tag}] ${a.label} IRR add-on (${bps(a.premium)}) not applied; if it would decide the floor, the floor is indeterminate`]);
+  };
+
+  // (b) single tenant. A confirmed path means one or two tenants hold all the rent, so "no tenant over 50%" is possible
+  // only for two tenants at exactly 50/50. Any other "not single tenant" on the path, or a count of 1, is a conflict.
+  const onPath = input.singleTwoTenantPath === true;
+  const impliedSingle = input.pathTenantCount === 1 || (onPath && input.singleTenant === false && input.pathTenantCount === null);
+  if (input.singleTenant === false) {
+    if (impliedSingle) flags.push(['singleTenant', 'tenant count or confirmed path contradicts "not single tenant" — the single-tenant add-on is applied; check the inputs']);
+    else if (onPath) flags.push(['singleTenant', 'two tenants and none over 50% of rent means an exact 50/50 split — confirm it, or state a single tenant']);
+    if (input.productType === 'functional-single-tenant') flags.push(['singleTenant', 'product type "functional-single-tenant" is entered as not single tenant — confirm the rent roll']);
+  }
+  if (input.singleTenant === true || impliedSingle) applied.push(singleTenantAddOn(input, ruleset, flags));
+  else if (input.singleTenant === null) {
+    // On a confirmed path the worst case is the tier, not the flat premium.
+    const worst = singleTenantAddOn(input, ruleset, onPath ? flags : []);
+    unknown('singleTenant', 'tenant concentration', { label: 'single tenant / tenant > 50% of rent', premium: worst.premium });
+  }
+
+  // (c) tertiary market or satellite
+  const tertiary: IrrAddOn = { label: 'tertiary market / satellite', premium: f.tertiaryMarketIrrPremium };
+  if (input.clusterTier === 'satellite' || (input.market !== null && f.tertiaryMarkets.includes(input.market))) {
+    if (input.clusterTier !== null && input.clusterTier !== 'satellite' && input.clusterTier !== 'entry') flags.push(['clusterTier', `tertiary market contradicts cluster tier "${input.clusterTier}" — the tertiary add-on is applied; check the inputs`]);
+    applied.push(tertiary);
+  }
+  else if (input.clusterTier === null || (input.clusterTier === 'entry' && (input.market === null || !f.nonTertiaryEntryMarkets.includes(input.market)))) {
+    unknown('clusterTier', 'tertiary market', tertiary);
+  }
+
+  // (d) environmental-heavy use, until a clean Phase II. Automotive and quasi-IOS are on the doctrine's list by name.
+  const environmental: IrrAddOn = { label: 'environmental-heavy use, no clean Phase II', premium: f.environmentalIrrPremium };
+  const impliedHeavy = input.use?.automotive === true || input.productType === 'quasi-ios';
+  const openRemediation = (input.envRemediationPctOfPrice ?? 0) > 0;
+  if (input.cleanPhaseTwo === true && openRemediation && (input.environmentalHeavyUse !== false || impliedHeavy)) {
+    flags.push(['cleanPhaseTwo', 'a remediation cost contradicts a clean Phase II — the Phase II does not lift the environmental add-on; check the inputs']);
+  }
+  if (input.cleanPhaseTwo !== true || openRemediation) {
+    if (input.environmentalHeavyUse === true || impliedHeavy) {
+      if (input.environmentalHeavyUse === false) flags.push(['environmentalHeavyUse', 'automotive or quasi-IOS use contradicts "not environmental-heavy" — the environmental add-on is applied; check the inputs']);
+      applied.push(environmental);
+    } else if (input.environmentalHeavyUse === null) unknown('environmentalHeavyUse', 'environmental use', environmental);
+  }
+
+  // (e) new operating competency (MHC only). A stated product type other than 'other' cannot be one.
+  const competency: IrrAddOn = { label: 'new operating competency', premium: f.newCompetencyIrrPremium };
+  if (input.newOperatingCompetency === true) {
+    if (input.productType !== null && input.productType !== 'other') flags.push(['newOperatingCompetency', `new operating competency contradicts product type "${input.productType}" — the add-on is applied; check the inputs`]);
+    applied.push(competency);
+  }
+  else if (input.newOperatingCompetency === null && (input.productType === null || input.productType === 'other')) unknown('newOperatingCompetency', 'operating competency', competency);
+
+  return { applied, unresolved, flags };
+}
+
 /**
  * The STAGE 1 IRR floor (ruleset 2.0.0, Gabriel in-turn 2026-11-12; acquisition-underwriting SKILL.md v4.45, v4.33 +
  * v4.40): MAX(unleveredIrrFloorMin, UST + unleveredIrrUstSpread), + majorityVacantIrrPremium when MORE than
- * majorityVacantSfShare of the SF is vacant at close.
+ * majorityVacantSfShare of the SF is vacant at close, + the stacked add-ons (b)-(e) of irrRiskAddOns (ruleset 2.1.0).
  *   - UST unknown ⇒ test at unleveredIrrFloorMin and flag [UST UNVERIFIED] (doctrine's FRED-unreachable rule).
  *   - Vacant share: isVacant (100% vacant) is decisive and always takes the premium — the strictest reading wins over
  *     a contradictory share. Otherwise the supplied share decides; unknown ⇒ no premium, flagged (a fully-vacant deal
@@ -243,7 +409,7 @@ export interface UnleveredIrrFloor {
  * Rounded to 1e-8 so a sum such as 0.05 + 0.055 compares equal to the decimal 0.105 a caller supplies at the boundary.
  */
 export function unleveredIrrFloor(
-  input: Pick<AcquisitionInput, 'ust10yr' | 'ustAsOf' | 'vacantSfShareAtClose' | 'isVacant' | 'asAtUtc'>,
+  input: AcquisitionInput,
   ruleset: AcquisitionRuleset,
   /** The screen date the UST must be current as of: input.asAtUtc when supplied, else the engine's scoring clock
    *  (refute wf_47a03538-486: no production caller sets asAtUtc, so the check never ran). Null => unverifiable, flagged. */
@@ -277,18 +443,23 @@ export function unleveredIrrFloor(
     basis = `MAX(${pct(f.unleveredIrrFloorMin, 1)}, UST ${pct(input.ust10yr, 2)} as of ${input.ustAsOf ?? 'undated'} + ${pct(f.unleveredIrrUstSpread, 2)})`;
   }
   let majorityVacant: boolean;
-  let shareUnknown = false;
+  const addOns = irrRiskAddOns(input, ruleset);
+  const unresolved = [...addOns.unresolved];
   if (input.isVacant) majorityVacant = true;
   else if (input.vacantSfShareAtClose !== null) majorityVacant = input.vacantSfShareAtClose > f.majorityVacantSfShare;
   else {
     majorityVacant = false;
-    shareUnknown = true;
+    unresolved.unshift({ label: 'majority-vacant', premium: f.majorityVacantIrrPremium });
     flags.push(['vacantSfShareAtClose', `vacant SF share at close unknown — majority-vacant IRR premium (+${Math.round(f.majorityVacantIrrPremium * 10_000)} bps above ${pct(f.majorityVacantSfShare, 0)} vacant) not applied; if it would decide the floor, the floor is indeterminate`]);
   }
   if (majorityVacant) basis += ` + majority-vacant +${Math.round(f.majorityVacantIrrPremium * 10_000)} bps`;
-  const required = atFloorPrecision(base + (majorityVacant ? f.majorityVacantIrrPremium : 0));
-  const requiredIfMajorityVacant = shareUnknown && f.majorityVacantIrrPremium > 0 ? atFloorPrecision(base + f.majorityVacantIrrPremium) : null;
-  return { required, requiredIfMajorityVacant, basis: `10-yr unlevered; ${basis}`, flags };
+  for (const a of addOns.applied) basis += ` + ${a.label} ${bps(a.premium)}${a.note === undefined ? '' : ` (${a.note})`}`;
+  flags.push(...addOns.flags);
+  const sum = (xs: IrrAddOn[]): number => xs.reduce((t, a) => t + a.premium, 0);
+  const known = base + (majorityVacant ? f.majorityVacantIrrPremium : 0) + sum(addOns.applied);
+  const required = atFloorPrecision(known);
+  const worst = atFloorPrecision(known + sum(unresolved));
+  return { required, requiredIfUnresolved: worst > required ? worst : null, unresolved: unresolved.map((a) => a.label), basis: `10-yr unlevered; ${basis}`, flags };
 }
 
 /** True when an UNKNOWN portfolio status (isPortfolio === null) changes the size-price gate: the price is within the
@@ -334,7 +505,9 @@ export function computeInputsVersion(
   // isPortfolio is tri-state since refute wf_6e927240-7cc (default null, was false). Wherever null decides exactly like
   // false (price unknown, within the single-asset cap, or KILLed by either answer) fold it to false, so every input
   // that hashed under the old default keeps its key; only a price between the two caps hashes unknown separately.
-  const canonicalIsPortfolio = input.isPortfolio === null && !portfolioStatusDecidesPriceGate(input.price, null, ruleset)
+  // Never on the single/two-tenant path (ruleset 2.1.0): there null keeps the flat add-on (b) and false takes the tier.
+  const canonicalIsPortfolio = input.isPortfolio === null && input.singleTwoTenantPath !== true
+    && !portfolioStatusDecidesPriceGate(input.price, null, ruleset)
     ? false : input.isPortfolio;
   // rctAdders (RCT v3.2): adderTotal dedups and treats null and [] alike, so order, duplicates and empty-vs-null are
   // decision-identical; fold them to one key (refute wf_3124f132-f17, determinism lens). null keeps every pre-v3.2 key.
@@ -643,7 +816,7 @@ export function scoreAcquisition(
   else if (yocIn === null) { floorIndeterminate = true; flag('stabilizedYoc', `stabilized YoC ${input.stabilizedYoc} is not a decimal rate (≥ 100% — percent-scale?) — yield floor indeterminate`); }
   // Strictly ABOVE the floor (SKILL.md v4.45 STAGE 1: "stabilized YoC >8%"); exactly 8.0% does not clear.
   floors.push({ id: 'yield', passed: yocIn !== null && atFloorPrecision(yocIn) > atFloorPrecision(ruleset.floors.stabilizedYocFloorPct), actual: yocIn, required: ruleset.floors.stabilizedYocFloorPct, detail: yocIn === null ? (input.stabilizedYoc === null ? 'YoC missing' : 'YoC out of decimal domain') : `${(yocIn * 100).toFixed(1)}% vs >${(ruleset.floors.stabilizedYocFloorPct * 100).toFixed(0)}% floor` });
-  // irr floor — 10-yr UNLEVERED (ruleset 2.0.0; SKILL.md v4.45 STAGE 1, v4.33 + v4.40). Levered IRR is reported only
+  // irr floor — 10-yr UNLEVERED (ruleset 2.0.0; add-ons 2.1.0, doctrine v4.82). Levered IRR is reported only
   // and never read here: a strong levered IRR cannot stand in for a missing unlevered one.
   const irr = unleveredIrrFloor(input, ruleset, input.asAtUtc ?? scoredAt);
   // Two vacancy inputs exist: isVacant (100% vacant; drives the Tenancy/Value-Add scorecard) and vacantSfShareAtClose
@@ -661,13 +834,13 @@ export function scoreAcquisition(
   if (input.unleveredIrr10yr === null) { floorIndeterminate = true; flag('unleveredIrr10yr', '10-yr unlevered IRR missing — IRR floor indeterminate (levered IRR is reported only, never the floor)'); }
   else if (irrIn === null) { floorIndeterminate = true; flag('unleveredIrr10yr', `10-yr unlevered IRR ${input.unleveredIrr10yr} is not a decimal rate (≥ 100% — percent-scale?) — IRR floor indeterminate`); }
   const irrCmp = irrIn === null ? null : atFloorPrecision(irrIn);
-  // Unknown vacant share decides the floor: the IRR clears without the majority-vacant premium but not with it. The
-  // floor is then INDETERMINATE (null actual: caps at T2, not BUY-eligible, never flagged) until the share is supplied
-  // (Gabriel in-turn 2026-11-12). The IRR itself stays visible in the detail line.
+  // An unknown add-on fact decides the floor: the IRR clears without the unresolved add-ons but not with them. The floor
+  // is then INDETERMINATE (null actual: caps at T2, not BUY-eligible, never flagged) until the facts are supplied
+  // (Gabriel in-turn 2026-11-12, for the vacant share). The IRR itself stays visible in the detail line.
   const irrUndecided = irrCmp !== null && irrCmp >= irr.required
-    && irr.requiredIfMajorityVacant !== null && irrCmp < irr.requiredIfMajorityVacant;
+    && irr.requiredIfUnresolved !== null && irrCmp < irr.requiredIfUnresolved;
   const irrDetailValue = irrIn === null ? (input.unleveredIrr10yr === null ? '10-yr unlevered IRR missing' : '10-yr unlevered IRR out of decimal domain') : `${(irrIn * 100).toFixed(2)}%`;
-  // The vacantSfShareAtClose flag was already raised by unleveredIrrFloor(); the floor's detail line carries the specifics.
+  // unleveredIrrFloor() already flagged each unknown; the floor's detail line carries the specifics.
   if (irrUndecided) floorIndeterminate = true;
   floors.push({
     id: 'irr',
@@ -675,7 +848,7 @@ export function scoreAcquisition(
     actual: irrUndecided ? null : irrIn,
     required: irr.required,
     detail: irrUndecided
-      ? `${irrDetailValue} vs ${(irr.required * 100).toFixed(2)}% required, ${(irr.requiredIfMajorityVacant! * 100).toFixed(2)}% if majority-vacant — vacant share at close unknown, indeterminate (${irr.basis})`
+      ? `${irrDetailValue} vs ${(irr.required * 100).toFixed(2)}% required, ${(irr.requiredIfUnresolved! * 100).toFixed(2)}% if ${irr.unresolved.join(', ')} — not stated, indeterminate (${irr.basis})`
       : `${irrDetailValue} vs ${(irr.required * 100).toFixed(2)}% required (${irr.basis})`,
   });
   // A floor with a COMPUTABLE actual that fails ⇒ FLOOR-FLAGGED (Ruling 5). A null-actual floor ⇒ indeterminate (caps at T2, never a flag).

@@ -115,9 +115,9 @@ interface Props {
   /** Module-level selected period (PFI Phase B.3 item 3) — governs the portfolio band LEVELS.
    *  Null falls back to the latest-full-year roll-up. */
   period: string | null;
-  /** Display label for the selected period ('FY2025' / '2026 YTD'); null → "latest full year". */
+  /** Display label for the selected period ('FY2025' / '2026 YTD' / '2026 (FY + YTD)'); null → "latest full year". */
   periodLabel: string | null;
-  /** True when the selected period is YTD/partial (IntelModule's isYtdPeriod, the same flag that
+  /** True when any property's figure for the selected period is YTD (IntelModule's isYtdPeriod, the same flag that
    *  raises its YTD banner). The band's NOI level then says "partial". */
   periodIsYtd?: boolean;
 }
@@ -399,9 +399,9 @@ function PortfolioBand({
 }: {
   totals: ReturnType<typeof portfolioTotals>;
   counts: ReturnType<typeof attentionCounts>;
-  /** Period label for the NOI level sublabel ('FY2025' / '2026 YTD'); null → "latest full year". */
+  /** Period label for the NOI level sublabel ('FY2025' / '2026 YTD' / '2026 (FY + YTD)'); null → "latest full year". */
   periodLabel: string | null;
-  /** A YTD period is a partial-year ledger total; say so beside the level so it is not read against a
+  /** Any YTD figure makes the ledger total partial-year; say so beside the level so it is not read against a
    *  full-year figure. */
   partial: boolean;
   /** Escrow the NOI totals leave out, at 100% and at Oxford share; null when there is none. */

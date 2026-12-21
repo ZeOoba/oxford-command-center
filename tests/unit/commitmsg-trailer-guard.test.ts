@@ -82,6 +82,11 @@ describe('ALLOWED_AI_TRAILERS', () => {
     expect(ALLOWED_AI_TRAILERS).toContain('Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>');
     expect(validateAiTrailers('fix: x\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\n').ok).toBe(true);
   });
+
+  it('contains the Fable 5.2 trailer that Claude Code sessions on Fable 5.2 emit', () => {
+    expect(ALLOWED_AI_TRAILERS).toContain('Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>');
+    expect(validateAiTrailers('fix: x\n\nCo-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>\n').ok).toBe(true);
+  });
 });
 
 describe('validateAiTrailers', () => {

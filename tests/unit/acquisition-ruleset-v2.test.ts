@@ -34,7 +34,7 @@ const BASE: Record<string, unknown> = {
   constructionType: 'tilt-precast', yearBuilt: 2005,
   sfhaOnPad: false,
   allInBasis: 1_200_000, stabilizedYoc: 0.12,
-  unleveredIrr10yr: 0.12, ust10yr: 0.043, ustAsOf: '2026-11-10', vacantSfShareAtClose: 0,
+  unleveredIrr10yr: 0.12, singleTenant: false, environmentalHeavyUse: false, ust10yr: 0.043, ustAsOf: '2026-11-10', vacantSfShareAtClose: 0,
   leveredIrr: 0.18, underwriteHorizonYrs: 5,
   clusterTier: 'owned-submarket',
   sellerMotivationScore: 0.8,
@@ -47,14 +47,14 @@ const score = (over: Record<string, unknown> = {}) => scoreAcquisition(deal(over
 const irrFloor = (over: Record<string, unknown> = {}) => score(over).floors.find((f) => f.id === 'irr')!;
 const flagFields = (over: Record<string, unknown> = {}) => score(over).dataQuality.map((d) => d.field);
 
-describe('ruleset 2.0.0 — ratified values (Gabriel in-turn 2026-11-12)', () => {
-  it('is version 2.0.0, ratified, signed and cites SKILL.md v4.45', () => {
-    expect(ruleset.rulesetVersion).toBe('2.0.0');
-    expect(RULESET_VERSION).toBe('2.0.0');
+describe('ruleset 2.x — values ratified in 2.0.0 (Gabriel in-turn 2026-11-12), carried unchanged by 2.1.0', () => {
+  it('is version 2.1.0, ratified, signed and cites SKILL.md v4.45 (IRR floor v4.82)', () => {
+    expect(ruleset.rulesetVersion).toBe('2.1.0');
+    expect(RULESET_VERSION).toBe('2.1.0');
     expect(ruleset.ratification).toBe('ratified');
     expect(ruleset.ratifiedBy).toBe('Gabriel Goldberg');
-    expect(ruleset.ratifiedDate).toBe('2026-11-12');
-    expect(ruleset.skillVersion).toBe('acquisition-underwriting v4.45');
+    expect(ruleset.ratifiedDate).toBe('2026-12-19');
+    expect(ruleset.skillVersion).toBe('acquisition-underwriting v4.45 (IRR floor: v4.82)');
     expect(() => assertProductionRuleset(ruleset)).not.toThrow();
   });
   it('carries the unlevered IRR floor and no levered IRR floor', () => {
