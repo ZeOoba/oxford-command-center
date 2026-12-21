@@ -8,18 +8,18 @@ afterEach(() => vi.unstubAllEnvs());
 
 describe('server/ai/models', () => {
   it('defaults to the current Opus and Haiku', () => {
-    expect(ASSISTANT_MODEL).toBe('claude-opus-5-5');
+    expect(ASSISTANT_MODEL).toBe('claude-opus-5-6');
     expect(FAST_MODEL).toBe('claude-haiku-5-5');
     vi.stubEnv('ANTHROPIC_MODEL', '');
     vi.stubEnv('OM_EXTRACT_MODEL', '');
-    expect(assistantModel()).toBe('claude-opus-5-5');
+    expect(assistantModel()).toBe('claude-opus-5-6');
     expect(omExtractModel()).toBe('claude-haiku-5-5');
   });
 
   it('env overrides win', () => {
-    vi.stubEnv('ANTHROPIC_MODEL', 'claude-sonnet-5-5');
+    vi.stubEnv('ANTHROPIC_MODEL', 'claude-sonnet-5-6');
     vi.stubEnv('OM_EXTRACT_MODEL', 'claude-haiku-4-5');
-    expect(assistantModel()).toBe('claude-sonnet-5-5');
+    expect(assistantModel()).toBe('claude-sonnet-5-6');
     expect(omExtractModel()).toBe('claude-haiku-4-5');
   });
 

@@ -78,6 +78,10 @@ describe('ALLOWED_AI_TRAILERS', () => {
     expect(validateAiTrailers('fix: x\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n').ok).toBe(true);
   });
 
+  it.each(['Opus 5.6', 'Sonnet 5.6'])('contains the %s trailer', (m) => {
+    expect(ALLOWED_AI_TRAILERS).toContain(`Co-Authored-By: Claude ${m} <noreply@anthropic.com>`);
+  });
+
   it('contains the Sonnet 5.5 trailer that Claude Code sessions on Sonnet 5.5 emit', () => {
     expect(ALLOWED_AI_TRAILERS).toContain('Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>');
     expect(validateAiTrailers('fix: x\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\n').ok).toBe(true);

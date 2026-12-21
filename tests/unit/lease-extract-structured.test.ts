@@ -43,9 +43,10 @@ describe('extractFields', () => {
     expect(out).toMatchObject({ ok: true, values: {}, invalid: ['expiration_date'] });
   });
 
-  it('sends nothing the 5.5 models reject', async () => {
+  it('sends nothing the 5.6 models reject, with room for thinking', async () => {
     await extractFields({ ...base, fetchImpl: fakeFetch({}) });
     expect(Object.keys(sent).sort()).toEqual(['max_tokens', 'messages', 'model', 'output_config', 'system']);
+    expect(sent.max_tokens).toBeGreaterThanOrEqual(32_000);
   });
 
   it('pins an extractor version so a regression is attributable', () => {
@@ -66,6 +67,14 @@ describe('callStructured', () => {
   const never = (async () => {
     throw new Error('must not be called');
   }) as unknown as typeof fetch;
+
+  it('reads the answer from the last text block', async () => {
+    const f = (async () => new Response(JSON.stringify({
+      stop_reason: 'end_turn',
+      content: [{ type: 'thinking', thinking: '' }, { type: 'text', text: 'Reading the lease.' }, { type: 'text', text: '{"a":1}' }],
+    }), { status: 200 })) as unknown as typeof fetch;
+    expect(await callStructured(req, { ...base, fetchImpl: f })).toMatchObject({ ok: true, data: { a: 1 } });
+  });
 
   it('needs an API key', async () => {
     const out = await callStructured(req, { ...base, apiKey: '', fetchImpl: never });

@@ -11,7 +11,7 @@
 //   repo: 'C:\\Users\\Owner\\oxford-command-center',         // optional; default below
 //   lenses: [ { label: 'noi', focus: 'NOI correctness & regression — ...' }, ... ],  // optional; see CUSTOM LENSES below
 //   greenContext: 'The full gate is GREEN and behavior-preserving on the current corpus.',  // optional
-//   model: 'opus',           // optional: 'opus' (default; Opus 5.5 -- the floor since 2026-10-05) | 'fable' (retired from dispatch, still accepted)
+//   model: 'opus',           // optional: 'opus' (default; Opus 5.6 -- the floor since 2026-12-21) | 'fable' (retired from dispatch, still accepted)
 //   fallbackModel: 'opus',   // optional: 'opus' (default) | null. Ignored when it equals `model` (default 'opus' = one same-model retry per failed lens; null disables it)
 //   outOfScope: ['known limit of the mechanism this change sits on', ...],  // optional: string | string[] (max 20 single-line items, 300 UTF-16 code units each). See SCOPING below.
 //   effort: 'low',           // optional reasoning effort per lens call: low | medium | high | xhigh | max (default: inherit the session)
@@ -56,7 +56,7 @@
 // worktree under review (`repo`, named in the prompt); check `git worktree list` after a run anyway.
 // There is deliberately ONE script: a forked "-opus" copy drifted (47 lines, two versions in circulation).
 // The result records which models ran (`models`, `modelFloorMet`) so a Refute-Reviewed attestation is auditable:
-// modelFloorMet is true for every accepted tier (both are at or above the Opus 5.5 floor); a lower model throws.
+// modelFloorMet is true for every accepted tier (both are at or above the Opus 5.6 floor); a lower model throws.
 // args may also be a PLAIN STRING (treated as changeSet with the default lenses).
 
 export const meta = {
@@ -251,8 +251,8 @@ const hygiene = '\n\nCLEAN UP before you finish. The worktree under review is ' 
 const base =
   'You are a HOSTILE financial-systems reviewer for Oxford Realty Advisors (private family-office industrial real estate). BREAK the change below; do NOT bless it. This is NOI / capital-allocation / scoring code — a silent error mis-allocates real capital. Read the ACTUAL files at ' + repo + ' (use git diff for the uncommitted change). HARD CONSTRAINT (CLAUDE.md §9, applies in every checkout and worktree): NEVER open, query, or read the live warehouse or any other data/**/*.sqlite file (data/warehouse/finance.sqlite in particular) — not even read-only, not to "check the real data". To probe a trigger, build an in-memory database in a vitest/tsx script (better-sqlite3 :memory: + runMigrations) from source and migrations only. Set foundRealDefect=true ONLY for a CONCRETE, demonstrably-triggerable defect — not a style nit or a future wish; if you cannot construct a trigger, say so and lean false. ' + greenContext + hygiene + '\n\nCHANGE SET:\n' + changeSet + outOfScopeBlock + '\n\nYOUR LENS: '
 
-// 2026-10-05: governor/financial-code invariant floor is Opus 5.5 (CLAUDE.md Dispatch line; Fable
-// retired from dispatch). Opus is the canary-tested tier at the ~2-3-concurrent rate-limit ceiling
+// 2026-12-21: governor/financial-code invariant floor is Opus 5.6 (CLAUDE.md Dispatch line; 5.5 before;
+// Fable retired from dispatch 2026-10-05). Opus is the canary-tested tier at the ~2-3-concurrent rate-limit ceiling
 // (reference_lean_ram_toolkit.md); concurrency held at 3. The null-result fallback below only fires
 // when a caller explicitly selects model:'fable' (agent() returns null on a terminal API failure)
 // so that lens is retried on opus rather than silently dropped.

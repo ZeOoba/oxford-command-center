@@ -44,10 +44,10 @@ export async function callStructured(
       method: 'POST',
       signal: AbortSignal.timeout(300_000),
       headers: { 'content-type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
-      // No forced tool_choice, temperature or disabled thinking: the 5.5 models reject all three with a 400.
+      // No forced tool_choice, temperature or disabled thinking: the 5.6 models reject all three with a 400.
       body: JSON.stringify({
         model: opts.model ?? req.model,
-        max_tokens: 16_000,
+        max_tokens: 32_000, // Sonnet 5.6 always thinks, and thinking counts toward this limit
         system: req.system,
         messages: [{ role: 'user', content: req.content }],
         output_config: { effort: 'high', format: { type: 'json_schema', schema: req.schema } },
@@ -62,7 +62,7 @@ export async function callStructured(
     if (body.stop_reason !== 'end_turn') {
       return { ok: false, error: `lease extraction stopped early: ${body.stop_reason ?? 'unknown'}` };
     }
-    const answer = body.content?.find((c) => c.type === 'text')?.text;
+    const answer = body.content?.filter((c) => c.type === 'text').at(-1)?.text;
     if (!answer) return { ok: false, error: 'lease extraction returned no answer' };
     return {
       ok: true,
