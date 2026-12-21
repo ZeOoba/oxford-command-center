@@ -12,9 +12,10 @@
 //  - Writes are atomic (temp file + rename). One writer per feed.
 //  - Best effort: a status write failure must never fail or roll back the importer run.
 //  - Not the Command Center architecture/status.json work ledger, and not AAOS.
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { renameSyncWithRetry } from '../lib/rename-retry';
 
 export const FEED_STATUS_SCHEMA = 'ora.feed-status/1';
 
@@ -98,7 +99,7 @@ export function writeFeedStatus(run: FeedRun, dir: string = feedStatusDir()): st
     };
     const tmp = `${path}.${process.pid}.tmp`;
     writeFileSync(tmp, JSON.stringify(next, null, 2) + '\n', 'utf8');
-    renameSync(tmp, path);
+    renameSyncWithRetry(tmp, path);
     return path;
   } catch {
     return null;
