@@ -1,258 +1,601 @@
 # System diagrams
 
-Sequence- and subsystem-level companions to the architecture diagram in the root `README.md`.
-Each was verified on 2026-10-06 against `034fdf1` (the CI diagram was re-checked and corrected on 2026-10-28 against `f642175`); `origin/main` at `0d98bfc` differs only in
-`tests/` (PR #440). The `file:line` evidence comments are a snapshot; re-verify before relying on a
-specific line. Annotations in square brackets (for example "no fetch timeout") mark known gaps
-tracked in the 2026-10-06 improvement plan, not intended behavior.
+Subsystem-level companions to the diagrams in the root [`README.md`](../../README.md). Start there for
+the overall picture. Each section below names the source files it was checked against.
 
-`architecture/system-overview.md` still carries the older ASCII chains; replacing them there is an
-architect-owned edit (CLAUDE.md section 4) and is pending.
+## Contents
+
+- [Spine A refresh (sequence)](#spine-a-refresh-sequence): workbook to browser, and user edits
+- [Server requests](#server-requests): request boundary and the Ask agent
+- [Spine B warehouse](#spine-b-warehouse): ingest, other writers, engines, comps
+- [Mirror deploy and daily brief](#mirror-deploy-and-daily-brief): scheduled run, build, containment
+- [CI and gates](#ci-and-gates): hooks, required checks, what runs by itself
 
 ## Spine A refresh (sequence)
 
-Workbook save -> parse (with Notion/Graph calls inside the parser) -> overlay/QuickBooks merge -> runtime reconcile -> persist gate -> warehouse capture -> SSE notify -> client refetch. Supersedes the ASCII Spine A chain in `architecture/system-overview.md`.
+Sources: `server/brain.ts`, `server/workbook/parse.ts`, `server/anomaly-floor.ts`,
+`server/overlay.ts`, `server/reconcile-runtime.ts`, `server/index.ts`, `src/data/`.
 
-<details><summary>Evidence</summary>
-
-- server/brain.ts:80-187,276-320,403-417; server/workbook/parse.ts:23-24,1662,1671;
-- server/index.ts:148-280,360-367,630-655; src/data/sse.ts:13-35; src/data/provider.tsx:19-21; src/data/queries.ts:13,42
-
-</details>
+### Parse and adopt
 
 ```mermaid
 sequenceDiagram
-    autonumber
-    participant FS as Workbook file (OneDrive)
-    participant W as chokidar watcher (brain.ts:410)
-    participant B as Brain.refresh (brain.ts:80)
-    participant P as parseWorkbook (parse.ts)
-    participant N as Notion API
-    participant G as MS Graph
-    participant OV as data/overlay.json
-    participant QB as QuickBooks CSV / disk fallback
-    participant RT as reconcile-runtime.checkSnapshot
-    participant SF as data/snapshots/portfolio.json (tracked)
-    participant IX as index.ts on('snapshot')
-    participant WH as SQLite warehouse
-    participant C as Browser (sse.ts + TanStack Query)
+    participant W as Workbook
+    participant B as brain.ts
+    participant P as parse.ts
+    participant X as Notion, Graph
+    participant S as Snapshot file
 
-    FS->>W: change (awaitWriteFinish 1200ms) [no 'error'/'add' handler]
-    W->>B: debounce 300ms -> refresh('file-change')
-    Note over B: also triggered by POST /api/refresh and startup
-    B->>P: parseWorkbook(workbookPath())
-    P->>P: ExcelJS read + parse sheets (Zod-validated)
-    P->>G: loadM365Tasks() [no fetch timeout]
-    P->>N: loadDeals() [no fetch timeout, no 429 retry]
-    P-->>B: snapshot + flags + degradation markers
-    B->>SF: loadPreviousLeaseIds() -> anomaly floor
-    B->>OV: applyOverlay (overlay loaded once at boot)
-    B->>QB: resolveQuickbooks (prefer memory, else disk)
-    B->>RT: checkSnapshot -> runtime flags
-    B->>SF: persist() (declines when deals/M365 degraded or reconcile error)
-    B->>IX: emit('snapshot', {reason, flags})
-    IX->>WH: captureOccupancy / captureMonthSnapshot / captureInsurance / writeDebtSnapshot (each try/catch, warn-only)
-    B-->>C: SSE 'snapshot' event (notification only, no payload used)
-    C->>C: invalidateQueries(SNAPSHOT_KEY)
-    C->>B: GET /api/snapshot (full payload refetch)
-    C->>C: buildAnalytics() in useMemo, once per useAnalytics() consumer
-    Note over C: 5-minute refetch backstop (queries.ts:13)
-
-    rect rgb(245,245,245)
-    Note over B,OV: User action path (POST /api/actions/*): mutate overlay -> saveOverlay -> re-merge base -> persist -> emit (reason 'action:*', warehouse capture skipped)
-    end
+    W->>B: Change, after writes settle
+    B->>P: parseWorkbook()
+    P->>X: Load tasks, then deals
+    X-->>P: Rows, or a degraded marker
+    P-->>B: Zod-validated snapshot
+    B->>B: Anomaly floor on leases
+    B->>B: Merge overlay and QuickBooks
+    B->>B: Reconcile, add data-quality flags
+    B->>S: Persist, if the gate allows
 ```
+<!-- diagram-verified: 2026-12-22 -->
+
+A refresh also runs at startup and on `POST /api/refresh`. The watcher waits for the file to stop
+changing (1.2 s) and then debounces for 0.3 s. A fresh QuickBooks CSV always wins; without one, the
+newer of the in-memory block and the saved snapshot's block is kept.
+
+If the parse throws or the anomaly floor refuses, the brain keeps its current snapshot, or loads
+the snapshot file on a cold start. The snapshot file (`data/snapshots/portfolio.json`) is local and
+gitignored. The brain serves the new snapshot from memory but **declines to write the file** when:
+
+- the Notion deals source is degraded;
+- the Microsoft 365 task source is degraded;
+- the overlay fails its precondition check;
+- the snapshot carries a reconciliation error.
+
+### Capture and notify
+
+```mermaid
+sequenceDiagram
+    participant B as brain.ts
+    participant I as index.ts
+    participant D as Warehouse
+    participant C as Browser
+
+    B->>I: snapshot event
+    I->>D: Occupancy
+    I->>D: Month snapshot
+    I->>D: Insurance policies
+    I->>D: Debt positions
+    I-->>C: SSE snapshot event
+    C->>C: Invalidate the snapshot query
+    C->>I: GET /api/snapshot
+    I->>D: Read governors and debt book
+    I-->>C: Snapshot and server state
+    C->>C: buildAnalytics()
+```
+<!-- diagram-verified: 2026-12-22 -->
+
+Each capture is guarded separately: one failing is logged and never blocks the refresh. Captures are
+skipped for user edits and for fallback refreshes. The browser also refetches every five minutes,
+which is how an open mirror tab picks up a new bake.
+
+### User edits
+
+```mermaid
+sequenceDiagram
+    participant C as Browser
+    participant I as index.ts
+    participant B as brain.ts
+    participant O as overlay.json
+
+    C->>I: POST /api/actions/*
+    I->>I: Validate body with Zod
+    I->>B: Typed write-back method
+    B->>O: Queued read, change, write
+    O-->>B: Saved overlay
+    B->>B: Re-merge cached parse, reconcile
+    B-->>C: SSE snapshot event
+    I-->>C: 200, or 500 if the save failed
+```
+<!-- diagram-verified: 2026-12-22 -->
+
+The workbook is never written. This path covers the edits stored in the overlay, such as deal stages,
+notes, budgets, market rents and arrears. Alert actions use their own state file, and lease-run
+assumptions write to the overlay without a re-merge.
+
+## Server requests
+
+Sources: `server/index.ts`, `server/host-guard.ts`, `server/cors-policy.ts`, `server/access-authz.ts`,
+`server/rate-limit.ts`, `server/ai/agent.ts`, `server/ai/egress-guards.ts`, `functions/api/ai.ts`.
+
+### Request boundary
+
+```mermaid
+flowchart TB
+    REQ(["Request to<br/>/api/* or /sse"])
+    ID["Add request id"]
+    HOST{"Host, origin and<br/>client header valid?"}
+    CORS["Localhost CORS<br/>on /api/*"]
+    AUTH{"Access check<br/>passes or is off?"}
+    LIMIT{"Within rate<br/>limits?"}
+    ROUTE["Route handler"]
+    R403["403 or 503"]
+    R429["429"]
+
+    REQ --> ID --> HOST
+    HOST -->|"yes"| CORS --> AUTH
+    HOST -->|"no"| R403
+    AUTH -->|"yes"| LIMIT
+    AUTH -->|"no"| R403
+    LIMIT -->|"yes"| ROUTE
+    LIMIT -->|"no"| R429
+
+    classDef actor fill:#6e40c9,stroke:#8957e5,color:#ffffff
+    classDef code fill:#1f5fa8,stroke:#388bfd,color:#ffffff
+    classDef gate fill:#9a5b00,stroke:#d29922,color:#ffffff
+    classDef stop fill:#b62324,stroke:#f85149,color:#ffffff
+    class REQ actor
+    class ID,CORS,ROUTE code
+    class HOST,AUTH,LIMIT gate
+    class R403,R429 stop
+```
+<!-- diagram-verified: 2026-12-22 -->
+
+**Colour key:** purple trigger · blue code · green data · grey external · amber check · red blocked.
+The key applies to every flowchart on this page.
+
+The server binds to `127.0.0.1` only. The Access check is off unless `ACCESS_REQUIRE=1`, and only then
+can it answer 503. Rate limits apply to three routes: `POST /api/ai` (which also has a concurrency
+cap), `POST /api/actions/om-extract` and `GET /api/documents/search`.
+
+### Ask agent
+
+```mermaid
+sequenceDiagram
+    participant C as Browser
+    participant A as runAgent()
+    participant G as Roster scan
+    participant M as Claude API
+    participant T as Tools
+
+    C->>A: POST /api/ai
+    A->>G: Scan question and history
+    loop Up to 8 turns
+        A->>G: Check the outbound conversation
+        A->>M: Messages and tool definitions
+        M-->>A: Text or tool calls
+        A-->>C: SSE text and tool events
+        A->>T: Run requested tools
+        T-->>A: Results
+        A->>G: Scan each result
+    end
+    A-->>C: SSE done
+```
+<!-- diagram-verified: 2026-12-22 -->
+
+Any scan hit, or a roster that cannot be read, stops the run before the next request leaves the
+machine. With no API key the agent answers from a deterministic responder instead and makes no model
+call. The tools read the snapshot, plus document search and macro data on the server.
+
+The mirror runs the same agent at the edge over the baked snapshot. It builds its scan from the
+snapshot's own confidential flags, and refuses model calls when it has none to scan with.
 
 ## Spine B warehouse
 
-Ingest pipeline, table groups, Spine A captures, Notion/HubSpot acquisition syncs, Oxford Edge, FRED into engines, Notion write-back, warehouse bake, and the local-only NOI cross-check.
+Sources: `server/warehouse/` (ingest, `sub-routers.ts`, engines, `migrations/`), `server/edge/`,
+`server/notion/capital-writeback.ts`, `scripts/import-*.ts`, `scripts/lease-market.ts`.
 
-<details><summary>Evidence</summary>
+### Ingesting P&L files
 
-- system-overview.md:41-56 (pipeline order, verified file presence); server/warehouse/sub-routers.ts:24,65;
-- acq-hubspot-sync.ts:141,180,255,275; acq-notion-sync.ts:133,151; notion/capital-writeback.ts:40,125,217;
-- api.ts:~904,~923,973-982; server/edge/loader.ts:15,34-35; edge/config.ts:12-17; edge/pull-queue.ts:4,253;
-- capital-allocation.ts:50-53; market-intel.ts:2,66; debt-api.ts:26; scripts/bake-warehouse.ts:12-14,89,332,369;
-- server/index.ts:148-280; scripts/reconcile-noi-crosscheck.ts; server/warehouse/reconcile-noi.ts
+```mermaid
+flowchart TB
+    RUN(["npm run<br/>warehouse:backfill"])
+    PL[("Property<br/>P&L files")]
+    DET["detect.ts<br/>property, period"]
+    PRS["qb-excel.ts<br/>parse, validate"]
+    RAW[("Raw copy,<br/>SHA-256 name")]
+    MAP["mapping.ts<br/>account classes"]
+    FOOT["Check signs and<br/>stated totals"]
+    COM{"Meets commit<br/>rules?"}
+    LED[("ledger_entries<br/>active rows")]
+    REV["Pending review"]
+    DQ[("data_quality_issues")]
 
-</details>
+    RUN --> DET
+    PL --> DET --> PRS --> RAW
+    RAW --> MAP --> FOOT --> COM
+    COM -->|"yes"| LED
+    COM -->|"no"| REV
+    MAP -->|"findings"| DQ
+    FOOT -->|"findings"| DQ
+    COM -->|"findings"| DQ
+
+    classDef actor fill:#6e40c9,stroke:#8957e5,color:#ffffff
+    classDef code fill:#1f5fa8,stroke:#388bfd,color:#ffffff
+    classDef store fill:#1a7f64,stroke:#2ea98a,color:#ffffff
+    classDef gate fill:#9a5b00,stroke:#d29922,color:#ffffff
+    class RUN actor
+    class DET,PRS,MAP,FOOT code
+    class PL,RAW,LED,DQ store
+    class COM,REV gate
+```
+<!-- diagram-verified: 2026-12-22 -->
+
+The parser reads QuickBooks, Yardi and AppFolio layouts. Mappings resolve in the order manual, seed,
+learned. The commit rules are: at least one ledger row, a resolved property, detection confidence of at
+least 0.85, no unmapped account, no undecidable sign, and no newer committed version of the same period. On a
+re-derive, the detected property must also match the one stored on the batch.
+A stated total that does not match is recorded as an issue but does not block the commit.
+
+### Import batch lifecycle
+
+```mermaid
+stateDiagram-v2
+    direction LR
+    state "Pending review" as Pending
+    [*] --> Pending: registered
+    Pending --> Committed: rules met, or resolved and approved
+    Pending --> Rejected: rejected by user
+    Committed --> Superseded: newer version commits
+```
+<!-- diagram-verified: 2026-12-22 -->
+
+Approval accepts low confidence only. Unmapped accounts and sign issues must be resolved first, and an
+empty batch, an unresolved property or an older version can only be rejected.
+
+Batches are never deleted; a re-derive replaces a batch's ledger and issue rows. A byte-identical file is reported as a duplicate and creates no new batch. When
+the parser version changes, existing batches are re-derived in place; a committed batch keeps its
+ledger rows if the new result no longer qualifies.
+
+### Other writers
 
 ```mermaid
 flowchart LR
-    subgraph ingest["Ingest (npm run warehouse:backfill / Data > imports)"]
-        PL["32 P&L files<br/>(OneDrive Property Financials)"] --> DET["detect.ts<br/>filename grammar + alias"]
-        DET --> PRS["parse/qb-excel.ts<br/>QB / Yardi / AppFolio"]
-        PRS --> RAW["RawStatementSchema.parse<br/>+ raw-store.ts SHA-256 copy"]
-        RAW --> MAP["mapping.ts<br/>manual > seed > learned"]
-        MAP --> ING["ingest.ts<br/>transactional commit"]
-    end
+    SNAP["Spine A refresh"]
+    CRM["Notion, HubSpot<br/>pipelines"]
+    COS[("CoStar export files")]
+    REG[("Insurance, tax,<br/>condition files")]
+    CTY["County sales<br/>in Notion"]
+    EDGE[("Oxford Edge<br/>markets.json")]
 
-    subgraph db["SQLite finance.sqlite (WAL, busy_timeout 15s)"]
-        LEDGER[("ledger_entries / import_batches /<br/>account_mappings / data_quality_issues")]
-        SNAPS[("property_occupancy / portfolio_month_snapshot /<br/>property_insurance_policies / debt_positions")]
-        ACQ[("acq_candidates / acq_scores / ...")]
-        CFG[("capital_config (governors, hurdle) /<br/>calibration_* / recommendations")]
-        LM[("lm_* lease-market tables")]
-        REC[("record spine: entity_xref, documents, lease_facts,<br/>obligations, deal_decisions, agent_runs, audit_log")]
-        EPL[("edge_pull_log (append-only triggers)")]
-    end
+    CAP["Capture functions"]
+    SYNC["acq-*-sync.ts"]
+    LMI["Lease-market<br/>ingest"]
+    IMP["Import scripts"]
+    REC["Recorded-sales<br/>import"]
+    PULL["Edge pull queue"]
 
-    ING --> LEDGER
-    SPA["Spine A refresh<br/>(index.ts on 'snapshot')"] -- "per-refresh capture" --> SNAPS
+    HIST[("Occupancy, month,<br/>insurance, debt")]
+    ACQ[("acq_* tables")]
+    LM[("lm_* tables")]
+    REGT[("Insurance, pca_*<br/>and tax tables")]
+    RS[("recorded_sales")]
+    EPL[("edge_pull_log")]
 
-    NOTION["Notion Acq Pipeline"] -- "POST /acq/sync/notion" --> ACQ
-    HUB["HubSpot pipeline"] -- "POST /acq/sync/hubspot" --> ACQ
-    COSTAR["Lease-market intake files"] -- "lease-market:ingest" --> LM
-    EDGEF["oxford-edge markets.json<br/>(read-only, never stored)"] --> EDGE["server/edge/*"]
-    EDGE --> EPL
+    SNAP --> CAP --> HIST
+    CRM --> SYNC --> ACQ
+    COS --> LMI --> LM
+    REG --> IMP --> REGT
+    CTY --> REC --> RS
+    EDGE --> PULL --> EPL
 
-    subgraph engines["Engines (pure-ish computation, per request)"]
-        MET["metrics / growth / drivers /<br/>anomalies / benchmarks / scores"]
-        DEBT["debt-scoring"]
-        CAP["capital-allocation<br/>(5-way verdict; hurdle from capital_config)"]
-        ACQE["acq-engine + acquisition scoring<br/>(config/acquisition-ruleset.v1.json, local-only replacement-cost.v3.json)"]
-        INS["insurance / tax analysis"]
-        LMC["lease-market compute"]
-        CAL["calibration"]
-    end
-    LEDGER --> MET
-    SNAPS --> DEBT
-    SNAPS --> INS
-    CFG --> CAP
-    MET --> CAP
-    DEBT --> CAP
-    ACQ --> ACQE
-    CFG --> ACQE
-    LM --> LMC
-    CFG --> CAL
-
-    FRED["FRED via getMacro()"] --> CAP
-    FRED --> DEBT
-    FRED --> MKT["market-intel"]
-
-    CAP -- "POST /capital-allocation/sync-notion" --> NPR["Notion Property Register<br/>(PATCH write-back)"]
-
-    engines --> API["/api/warehouse/* (Hono sub-routers)"]
-    EDGE --> API
-    API --> UI["Financials / Capital / Obligations / Leasing /<br/>Lease Market / Brain / Data / Acquisitions(Edge)"]
-    API -. "HTTP (preferred) or direct DB after WAL checkpoint" .-> BW["scripts/bake-warehouse.ts<br/>-> public/warehouse.json (daily)"]
-
-    XCHK["reconcile:noi-crosscheck (local gate only)"] -. "Spine A Property.noi vs ledger NOI" .- LEDGER
+    classDef code fill:#1f5fa8,stroke:#388bfd,color:#ffffff
+    classDef store fill:#1a7f64,stroke:#2ea98a,color:#ffffff
+    classDef ext fill:#57606a,stroke:#8b949e,color:#ffffff
+    class SNAP,CAP,SYNC,LMI,IMP,REC,PULL code
+    class COS,REG,EDGE,HIST,ACQ,LM,REGT,RS,EPL store
+    class CRM,CTY ext
 ```
+<!-- diagram-verified: 2026-12-22 -->
+
+Oxford Edge market data is read from its file on request and never copied into the warehouse; only the
+user's pull requests are logged. `warehouse:backfill` rebuilds the ledger from the P&L files, not
+these tables; `npm run backup` covers the whole database.
+
+### Engines and capital allocation
+
+```mermaid
+flowchart TB
+    LED[("Ledger")]
+    DEBTT[("debt_positions")]
+    ACQ[("acq_* tables")]
+    CFG[("capital_config<br/>governors")]
+    SNAP["Spine A snapshot"]
+    FRED["FRED macro"]
+
+    MET["Metrics, benchmarks<br/>and health scores"]
+    DEBT["Debt scoring"]
+    ACQE["Acquisition engine"]
+    CAP["Capital allocation"]
+
+    API["/api/warehouse/*"]
+    CAL[("Calibration verdicts")]
+    NOT["Notion Property<br/>Register"]
+
+    LED --> MET --> CAP
+    DEBTT --> DEBT --> CAP
+    MET --> DEBT
+    SNAP --> DEBT
+    FRED --> DEBT
+    ACQ --> ACQE --> CAP
+    CFG --> DEBT
+    CFG --> ACQE
+    CFG --> CAP
+    SNAP --> CAP
+    FRED --> CAP
+    CAP --> API
+    CAP -->|"trusted verdicts"| CAL
+    CAP -->|"on request"| NOT
+
+    classDef code fill:#1f5fa8,stroke:#388bfd,color:#ffffff
+    classDef store fill:#1a7f64,stroke:#2ea98a,color:#ffffff
+    classDef ext fill:#57606a,stroke:#8b949e,color:#ffffff
+    class SNAP,MET,DEBT,ACQE,CAP,API code
+    class LED,DEBTT,ACQ,CFG,CAL store
+    class FRED,NOT ext
+```
+<!-- diagram-verified: 2026-12-22 -->
+
+Capital allocation gives each scored investment property an action (hold, sell, refinance or improve), plus
+at most one buy for the whole portfolio, for a pipeline candidate. Verdicts that rest on an unratified
+constant are marked advisory. The acquisition engine also needs the ratified ruleset and the local
+replacement-cost table. Without them its scoring routes return 503, the ranked list marks scores stale, and
+no buy is issued. Stored candidate scores use the `capital_config` governors; the ad-hoc
+`/acquisition/score` route uses built-in defaults.
+
+| Area | Main inputs | Routes under `/api/warehouse` |
+|---|---|---|
+| Metrics, growth, drivers, anomalies, benchmarks, scores | `ledger_entries` | `/analytics/*` |
+| Debt | `debt_positions`, ledger NOI, snapshot values, governors, FRED | `/debt/*` |
+| Insurance | `property_insurance_policies` | `/insurance/analysis`, `/insurance/loss` |
+| Tax | `property_tax_assessments`, `tax_appeals` | `/tax/*` |
+| Property condition | `pca_*` tables | `/property-condition/report` |
+| Capital | scores, debt, acquisitions, governors, snapshot, FRED | `/capital/*`, `/capital-allocation` |
+| Acquisitions | `acq_*` tables, ruleset, replacement costs | `/acq/*`, `/acquisition/score` |
+| Lease market and leasing | `lm_*` tables, snapshot leases | `/lease-market/*`, `/leasing/*` |
+| Brain report and insights | verdict history, allocation results | `/brain/*`, `/insights` |
+| Oxford Edge | `markets.json`, `edge_pull_log` | `/edge/*` |
+| Property Financials | local dataset file, not the warehouse | `/property-financials/*` |
+
+`Property.noi` in the snapshot and the ledger's NOI are independent figures.
+`npm run reconcile:noi-crosscheck` compares them; it runs in the local gate only.
+
+### Deal comps with recorded sales
+
+```mermaid
+flowchart TB
+    USER(["User requests<br/>deal comps"])
+    CONF{"Confidential<br/>deal?"}
+    STOP["Refused"]
+    WEB["Claude with<br/>web search"]
+    RS[("recorded_sales<br/>and coverage")]
+    MERGE["Merge recorded<br/>sales"]
+    OV[("overlay.json<br/>raw facts")]
+    SHOW["Client derives<br/>staleness"]
+
+    USER --> CONF
+    CONF -->|"yes"| STOP
+    CONF -->|"no"| WEB --> MERGE
+    RS --> MERGE
+    MERGE --> OV --> SHOW
+
+    classDef actor fill:#6e40c9,stroke:#8957e5,color:#ffffff
+    classDef code fill:#1f5fa8,stroke:#388bfd,color:#ffffff
+    classDef store fill:#1a7f64,stroke:#2ea98a,color:#ffffff
+    classDef ext fill:#57606a,stroke:#8b949e,color:#ffffff
+    classDef gate fill:#9a5b00,stroke:#d29922,color:#ffffff
+    classDef stop fill:#b62324,stroke:#f85149,color:#ffffff
+    class USER actor
+    class MERGE,SHOW code
+    class RS,OV store
+    class WEB ext
+    class CONF gate
+    class STOP stop
+```
+<!-- diagram-verified: 2026-12-22 -->
+
+Sources: `server/index.ts` (`/api/actions/deal-comps`), `server/ai/comps.ts`,
+`server/warehouse/recorded-sales.ts`, `src/lib/recorded-coverage.ts`.
+
+The saved set stores facts, not verdicts. Staleness (a coverage run older than 14 days) and the
+18-month sales window are worked out each time the set is displayed, so a saved set ages correctly.
+Recorded sales are display-only and never feed scoring. If the warehouse table is missing, web comps
+are returned with a note.
 
 ## Mirror deploy and daily brief
 
-The off-fleet Windows task: gate-latch check, isolated build root, PRE-deploy Access probe of the live target, `build:mirror` (bake, brief + Outlook COM send, `check:rct-pin`, typecheck, vite build, dist roster scan in REDACTED mode), bounded wrangler deploy from the build root, post-deploy Access 302 probe, failure alert, and lockdown containment on a served exposure (audit wf_9bf74429-aaf findings 1/4/30/31, 2026-11-12).
+Sources: `scripts/register-mirror-task.ps1`, `scripts/deploy-mirror.ps1`, `scripts/lib/`,
+`scripts/bake-mirror.ts`, `scripts/bake-warehouse.ts`, `scripts/scan-mirror-dist.ts`, `server/brief/`.
 
-<details><summary>Evidence</summary>
+The [README diagram](../../README.md#publishing-the-mirror) shows the whole run. The two diagrams here
+open up its build step and its failure path.
 
-- scripts/register-mirror-task.ps1:58-62 ($hourly/$morning triggers, Register-ScheduledTask); scripts/deploy-mirror.ps1 (symbol anchors, line numbers drift: param() block, Sync-DeployBuildRoot, `npm run build:mirror`, Get-AccessGateProbePaths, Invoke-MirrorWranglerDeploy, Send-DeployRecoveryDigestIfSuppressed);
-- package.json build:mirror/build/prebuild; scripts/bake-mirror.ts:3,6,196,267-279;
-- server/workbook/parse.ts:23-24,1662,1671; server/brief/run.ts:26; server/brief/send.ts:8; server/index.ts:287-298
-
-</details>
+### What build:mirror does
 
 ```mermaid
 flowchart TB
-    TASK(["Windows Task 'ORA Command Center - Mirror Deploy'<br/>hourly + daily 06:45 local<br/>register-mirror-task.ps1:58-59"])
-    TASK --> DM["scripts/deploy-mirror.ps1"]
+    START(["npm run<br/>build:mirror"])
+    PARSE["Clear old output,<br/>parse workbook"]
+    CHECK{"Deals live and<br/>snapshot consistent?"}
+    BRIEF["Daily brief and<br/>critical alerts"]
+    RED{"Full mode, or<br/>redaction clean?"}
+    OUT[("snapshot.json<br/>macro.json")]
+    PIN{"Cost-table<br/>pin matches?"}
+    BUILD["Typecheck and<br/>vite build"]
+    SCAN{"Redacted only:<br/>dist scan clean?"}
+    DIST[("dist/")]
+    READY["Ready to<br/>deploy"]
+    STOP["Refuse"]
 
-    subgraph S1["Step 1 - isolated build root"]
-        FETCH["git fetch origin (bounded)"] --> ROOT["build root hard-reset to origin/main<br/>lib/deploy-buildroot.ps1"]
-        ROOT --> ENV[".env imported into process env<br/>(never MIRROR_INCLUDE_CONFIDENTIAL / MIRROR_ACCESS_PREPROBE)<br/>+ BRIEF_HEALTH_PATH -> primary checkout data/"]
-        ENV --> PRE["Assert-MirrorPreDeployAccessGate<br/>live production target: root, staged JSON, Function routes<br/>pass -> MIRROR_ACCESS_PREPROBE=passed + MIRROR_INCLUDE_CONFIDENTIAL=1"]
-    end
-    LATCH{"gate latch open?<br/>data/alert-state/mirror-gate-latch.json"}
-    DM --> LATCH
-    LATCH -- "no" --> FETCH
-    LATCH -- "yes: GATE LATCH OPEN, nothing baked" --> ALERTL["suppressible alert"]
+    START --> PARSE --> CHECK
+    CHECK -->|"yes"| BRIEF --> RED
+    RED -->|"yes"| OUT
+    RED -->|"no"| STOP
+    CHECK -->|"no"| STOP
+    OUT --> PIN
+    PIN -->|"yes"| BUILD --> DIST --> SCAN
+    PIN -->|"no"| STOP
+    SCAN -->|"yes"| READY
+    SCAN -->|"no"| STOP
 
-    subgraph S2["Step 2 - npm run build:mirror (no change detection: runs every hour)"]
-        BAKE["bake-mirror.ts"]
-        PW["parseWorkbook()<br/>ExcelJS + loadDeals() Notion + loadM365Tasks() Graph<br/>(network calls INSIDE the parser)"]
-        MAC["getMacro() FRED (+ seeded fallback)"]
-        RED["confidential-deal redaction<br/>(FULL only with the flag + passed pre-probe, scripts/lib/mirror-mode.ts)<br/>stale outputs removed first: REDACTED always drops warehouse.json;<br/>FULL keeps it only if current-schema and baked under 26h"]
-        BR["runBrief() server/brief/run.ts<br/>daily brief + critical alerts"]
-        SEND["send.ts -> _shared/send-via-outlook.ps1<br/>(principal only)"]
-        BH[("data/brief-health.json<br/>(primary checkout)")]
-        PUB[("public/snapshot.json + macro.json")]
-        WHB["bake-warehouse.ts (OFF on hourly; daily, BAKE_WAREHOUSE=1)"] --> PUBW[("public/warehouse.json<br/>(carried forward up to 26h on hourly FULL runs)")]
-        PIN["check:rct-pin<br/>local-only RCT must match the keyed pin (RCT_PIN_KEY); else stop, nothing bundled"]
-        PIN --> TYPES["prebuild: generate confidential-scan types"] --> TSC["tsc --noEmit (full typecheck)"] --> VITE["vite build -> dist/"]
-        VITE --> SCAN["scan-mirror-dist.ts<br/>REDACTED: roster-scan every dist/ text file"]
-        BAKE --> PW
-        BAKE --> MAC
-        PW --> RED --> PUB
-        BAKE --> BR --> SEND
-        BR --> BH
-        MAC --> PUB
-    end
-    PRE --> BAKE
-    PUB --> VITE
-    PUBW -.-> VITE
-
-    subgraph S3["Step 3-4 - publish + verify"]
-        WR["build root's wrangler pages deploy dist<br/>cwd + --cwd = build root (its functions/ only)<br/>bounded timeout (< PT30M task limit)"]
-        PAGES["Cloudflare Pages ora-command-center<br/>+ functions/api/{ai,whoami,warehouse/acquisition/score}"]
-        PROBE["Invoke-AccessGateProbe<br/>expects 302 to Access login, not 200"]
-        ALERT["Send-DeployFailureAlert + deploy beacon"]
-        LOCK["served exposure (2xx, or a Function's own 4xx):<br/>latch + lockdown page (no data, no Functions)<br/>+ second CRITICAL alert"]
-    end
-    SCAN --> WR --> PAGES
-    PRE -. "GATE CHECK FAILED" .-> ALERT
-    ALERT -.-> LOCK
-    WR --> PROBE
-    WR -. timeout .-> PROBE
-    PROBE -. fail .-> ALERT
-    WR -. fail .-> ALERT
-
-    BH -. "read by GET /api/health<br/>(hard-coded relative path, server/index.ts:287)" .-> BRAINSRV["Brain Server (primary checkout)"]
+    classDef actor fill:#6e40c9,stroke:#8957e5,color:#ffffff
+    classDef code fill:#1f5fa8,stroke:#388bfd,color:#ffffff
+    classDef store fill:#1a7f64,stroke:#2ea98a,color:#ffffff
+    classDef gate fill:#9a5b00,stroke:#d29922,color:#ffffff
+    classDef stop fill:#b62324,stroke:#f85149,color:#ffffff
+    class START actor
+    class PARSE,BRIEF,BUILD,READY code
+    class OUT,DIST store
+    class CHECK,RED,PIN,SCAN gate
+    class STOP stop
 ```
+<!-- diagram-verified: 2026-12-22 -->
+
+- **Redacted mode** drops confidential deals and checks the snapshot against the roster. It refuses if a
+  match remains in a field that cannot be dropped, or if the roster is unreadable. The final
+  `dist/` scan runs in this mode only.
+- **The cost-table pin** (`check:rct-pin`) confirms that the local replacement-cost table is the ratified one.
+- **Full mode** needs `MIRROR_INCLUDE_CONFIDENTIAL=1` and a passed pre-deploy Access probe. A full
+  request without the probe is refused, not downgraded.
+- **The brief** runs only when `BRIEF_ENABLED=1`, which the scheduled script sets. It sends at most one
+  daily brief per calendar day through Outlook on the workstation, plus an email for each new critical
+  alert, and records its health in `data/brief-health.json`.
+- **`warehouse.json`** holds computed warehouse responses for the mirror. It is off on the hourly run and
+  baked only with `BAKE_WAREHOUSE=1` (`deploy-mirror.ps1 -IncludeWarehouse`). Hourly full runs carry
+  the last file forward while it is under 26 hours old; redacted runs always drop it.
+
+### When the Access gate fails
+
+```mermaid
+flowchart TB
+    PROBE{"Unauthenticated<br/>probe result"}
+    OK["Redirected:<br/>continue"]
+    INC["Fail the run<br/>and alert"]
+    EXP["Content was served"]
+    LATCH[("Gate latch opened")]
+    MAIL["Critical alert"]
+    CRIT["Fail the run,<br/>critical alert"]
+    LOCK["Deploy the<br/>lockdown page"]
+    MAIL2["Outcome alert"]
+    NEXT["Later runs refuse<br/>until cleared"]
+
+    PROBE -->|"302"| OK
+    PROBE -->|"unclear"| INC
+    PROBE -->|"function error"| CRIT
+    PROBE -->|"exposed"| EXP
+    EXP --> LATCH --> MAIL --> LOCK --> MAIL2
+    LATCH --> NEXT
+
+    classDef code fill:#1f5fa8,stroke:#388bfd,color:#ffffff
+    classDef store fill:#1a7f64,stroke:#2ea98a,color:#ffffff
+    classDef gate fill:#9a5b00,stroke:#d29922,color:#ffffff
+    classDef stop fill:#b62324,stroke:#f85149,color:#ffffff
+    class OK,LOCK,MAIL,MAIL2 code
+    class LATCH store
+    class PROBE gate
+    class INC,CRIT,EXP,NEXT stop
+```
+<!-- diagram-verified: 2026-12-22 -->
+
+The lockdown page carries no data and no Functions. Before clearing the latch, a person must fix Access
+and delete the failed deployment.
+
+The probe covers the root page, every top-level JSON file and every Pages Function route. Before the bake
+it checks the production URL. After the deploy it checks production and the new deployment's alias. After a
+timeout it checks production, and the alias if Wrangler reported one. The deploy is limited to 10 minutes by default, inside the task's 30-minute
+limit, so a stalled upload can still raise an alert. Repeats of the same ordinary failure alert only every
+third time; Access failures always alert.
 
 ## CI and gates
 
-Hooks vs permissions.deny, local `gate` (13 steps) vs `gate:ci` (11 steps), PR-only refute attestation, required checks (`gate`, `refute-required`), and what never runs automatically.
+Sources: `package.json`, `.github/workflows/`, `scripts/install-git-hooks.ts`,
+`scripts/check-refute-required.ts`, `.claude/settings.json`, `.claude/hooks/README.md`.
 
-<details><summary>Evidence</summary>
+The [README diagram](../../README.md#getting-a-change-to-main) shows the path from commit to `main`, and
+the [gate table](../../README.md#quality-gates-and-ci) lists every step of `gate` and `gate:ci`.
 
-- package.json scripts gate, gate:ci, prepare, hooks:install, check:refute;
-- .github/workflows/ci.yml:13-16,49-59,73,80,95; order-fragility.yml:44; full-gate-selfhosted.yml:11-12,24;
-- scripts/check-refute-required.ts:4-6,9-12,57-62,220,238,307-345; .claude/settings.json:63-68; .claude/hooks/*;
-- vitest.config.ts:76-90 (no thresholds); scripts/*.smoke-test.ps1 (not invoked by any workflow or npm script)
-
-</details>
+### Local hooks
 
 ```mermaid
 flowchart TB
-    DEV["Agent / Gabriel session"] --> HOOKS["Claude PreToolUse hooks<br/>bash-guard.mjs, file-guard.mjs (fail-open)<br/>+ permissions.deny confidential-terms.json (fail-closed)"]
-    DEV --> COMMIT["git commit"]
-    COMMIT --> CMSG["commit-msg hook<br/>(trailer guard; installed by npm prepare)"]
-    COMMIT --> LGATE["npm run gate (LOCAL, 13 steps, manual)<br/>governance, typecheck, lint, check:dev-css,<br/>check:css-tokens, check:schema-drift,<br/>check:shared-contract, test, reconcile:snapshot,<br/>reconcile, reconcile:noi-crosscheck,<br/>warehouse:verify, warehouse:drift"]
-    LGATE -. needs .-> DATA[("OneDrive workbook + 32 P&L files<br/>+ live finance.sqlite")]
-    COMMIT --> PUSH["git push"]
-    PUSH --> PREPUSH["pre-push hook<br/>1) confidential scan (blocking) 2) refute-trailer gate (blocking) 3) NOI cross-check (advisory)"]
+    AG(["Agent tool call"])
+    PTU["Claude Code<br/>tool guards"]
+    CO["git commit"]
+    CM["commit-msg:<br/>trailer check"]
+    PU["git push"]
+    SC["pre-push:<br/>confidential scan"]
+    RF["pre-push:<br/>refute trailers"]
+    NOI["pre-push: NOI<br/>(advisory)"]
+    GH["GitHub"]
+    BL["Blocked"]
 
-    PUSH --> TRIG{"event"}
-    TRIG -- "PR (any branch)" --> CI
-    TRIG -- "push to main" --> CI
-    TRIG -- "push to other branch, no PR" --> NONE["no CI"]
+    AG --> PTU
+    PTU -->|"pass"| CO --> CM
+    CM -->|"pass"| PU --> SC
+    SC -->|"pass"| RF
+    RF -->|"pass"| NOI --> GH
+    PTU -->|"fail"| BL
+    CM -->|"fail"| BL
+    SC -->|"fail"| BL
+    RF -->|"fail"| BL
 
-    subgraph CI["ci.yml (runner: ubuntu-latest or laptop when CI_RUNNER=self)"]
-        G["job gate: npm ci --include=dev -> npm run gate:ci (11 steps)<br/>governance, typecheck, lint, check:dev-css, check:css-tokens,<br/>check:schema-drift, check:shared-contract, test, reconcile:snapshot, build, check:bundle"]
-        R["job refute-required (PR only):<br/>check:refute --strict base..head<br/>per-commit Refute-Reviewed / Refute-Skip trailer"]
-    end
-    R -. "attests" .-> WF["refute-financial-change workflow<br/>.claude/workflows/refute-financial-change.js<br/>(run id in trailer; not path-referenced by the check)"]
-
-    CI --> BP["branch protection: required checks 'gate', 'refute-required'"]
-    BP --> SQUASH["squash-merge to main<br/>(squash msg must carry UNION of trailers; nothing re-checks on main)"]
-    SQUASH --> MIRRORTASK["hourly mirror task builds origin/main<br/>(see "Mirror deploy and daily brief" above)"]
-
-    subgraph notrun["NOT run automatically"]
-        E2E["test:e2e (Playwright smoke + a11y)"]
-        COV["test:coverage (no thresholds)"]
-        FMT["prettier check (no script)"]
-        PS["9 scripts/*.smoke-test.ps1 (deploy path)"]
-        FULL["full-gate-selfhosted.yml (workflow_dispatch only)"]
-    end
-    CRON["order-fragility.yml weekly Mon 09:00 UTC<br/>test:shuffle, pinned ubuntu-latest (ignores CI_RUNNER)"]
+    classDef actor fill:#6e40c9,stroke:#8957e5,color:#ffffff
+    classDef code fill:#1f5fa8,stroke:#388bfd,color:#ffffff
+    classDef ext fill:#57606a,stroke:#8b949e,color:#ffffff
+    classDef gate fill:#9a5b00,stroke:#d29922,color:#ffffff
+    classDef stop fill:#b62324,stroke:#f85149,color:#ffffff
+    class AG actor
+    class CO,PU,NOI code
+    class GH ext
+    class PTU,CM,SC,RF gate
+    class BL stop
 ```
+<!-- diagram-verified: 2026-12-22 -->
+
+People start at `git commit`; the first check applies to Claude Code sessions only, where
+it also covers `git push`. It is a convenience; the git hooks and CI are the enforcement. The confidentiality
+scan blocks when it cannot run. The refute check blocks financial-decision commits without a trailer,
+but defers to CI when it cannot reach a verdict, because CI repeats it in strict mode.
+
+### Refute attestation on a pull request
+
+```mermaid
+flowchart TB
+    PR(["Pull request"])
+    LIST["Each commit,<br/>base to head"]
+    FIN{"Financial<br/>source touched?"}
+    TR{"Refute trailer<br/>on it?"}
+    PASS["Commit passes"]
+    FAIL["Job fails"]
+
+    PR --> LIST --> FIN
+    FIN -->|"no"| PASS
+    FIN -->|"yes"| TR
+    TR -->|"yes"| PASS
+    TR -->|"no"| FAIL
+
+    classDef actor fill:#6e40c9,stroke:#8957e5,color:#ffffff
+    classDef code fill:#1f5fa8,stroke:#388bfd,color:#ffffff
+    classDef gate fill:#9a5b00,stroke:#d29922,color:#ffffff
+    classDef stop fill:#b62324,stroke:#f85149,color:#ffffff
+    class PR actor
+    class LIST,PASS code
+    class FIN,TR gate
+    class FAIL stop
+```
+<!-- diagram-verified: 2026-12-22 -->
+
+The accepted trailers are `Refute-Reviewed:` and `Refute-Skip:`. The check is per commit: one commit's trailer never covers another. Nothing repeats it on `main`, so a
+squash message must carry every distinct trailer from the branch.
+
+### What runs by itself
+
+| Check | Runs | Blocks a merge |
+|---|---|---|
+| `gate:ci` (`ci.yml`, job `gate`) | Every pull request and push to `main` | Yes |
+| `check:refute --strict` (`ci.yml`, job `refute-required`) | Every pull request | Yes |
+| `test:e2e` (`e2e.yml`) | Every pull request and push to `main` | No |
+| `test:shuffle` (`order-fragility.yml`) | Mondays 09:00 UTC | No |
+| Full `gate` (`full-gate-selfhosted.yml`) | Manual start only | No |
+| `test:coverage` | By hand only | No |
+
+A push to a branch with no pull request starts no workflow.
