@@ -55,6 +55,11 @@ const SECTION_RE = /^(INCOME|EXPENSE|TOTAL|NON OPERATING EXPENSE|OPERATING EXPEN
 const STATED_TOTAL_INCOME_RE = /^total (income|revenue|operating income)$/i;
 const STATED_TOTAL_EXPENSE_RE = /^total (operating )?expenses?$/i;
 
+// Group-named income total (parseWorksheet): a group subtotal must equal its accounts to the cent; the file total must
+// tie within the same dollar ingest allows for a foot (FOOT_TOLERANCE in ingest.ts).
+const GROUP_SUBTOTAL_TOLERANCE = 0.005;
+const FILE_TOTAL_TOLERANCE = 1;
+
 // Column-header cells (Yardi/CRC-style charts put dollar AND percent columns side by
 // side; "rightmost numeric wins" would read the trailing % column — the Broadway bug).
 const HEADER_CELL_RE = /period to date|year to date|selected period|%|total|annual|ytd/i;
@@ -156,6 +161,20 @@ function parseWorksheet(ws: ExcelJS.Worksheet): RawStatement {
   // (null = space-indented mode, where parent applies to every subsequent leaf).
   let parentCol: number | null = null;
   const accounts: RawAccountLine[] = [];
+
+  // Group-named income total. Rent Manager can name a GL group like its section ("5015 INCOME"), so the group's
+  // subtotal ("5015 Total INCOME") reads as the report's stated income total and closes the section. These only
+  // COLLECT evidence during the walk; the correction after it touches stated totals alone. Closing and leafSum never
+  // change: leafSum is ingest's sign-flip input, and moving it could flip a whole side (refute wf_8a49142d-682).
+  /** Coded group headers opened in the current section: code -> how many accounts preceded the header. */
+  const codedGroups = new Map<string, number>();
+  /** Coded Total rows read as a stated income total that equal their own group's accounts; `closed` = section they closed. */
+  const groupSubtotals: Array<{ stated: number; closed: SectionAcc | null }> = [];
+  /** totalIncome was last written by one of those rows. */
+  let totalIncomeIsGroupSubtotal = false;
+  /** First bare "TOTAL | INCOME" row, and how many group subtotals preceded it. */
+  let incomeFileTotal: { stated: number; subtotalsBefore: number } | null = null;
+  const sumOf = (rows: RawAccountLine[]): number => rows.reduce((sum, a) => sum + (a.total ?? 0), 0);
 
   // Pre-pass: find a column-header row (≥2 cells matching the header vocabulary) and
   // pick the dollar value column — LAST "Year to Date"/YTD/Total/Annual column, else
@@ -301,6 +320,9 @@ function parseWorksheet(ws: ExcelJS.Worksheet): RawStatement {
         if (valueWord && (section === 'TOTAL' || words.some((w) => /^TOTAL$/i.test(w)))) {
           const side = /^INCOME$/i.test(valueWord) ? ('income' as const) : ('expense' as const);
           fileTotals[side] ??= { stated, scopedLeafSum: sideLeafSum(side) };
+          if (side === 'income') {
+            incomeFileTotal ??= { stated, subtotalsBefore: groupSubtotals.length };
+          }
         }
       }
     }
@@ -315,7 +337,7 @@ function parseWorksheet(ws: ExcelJS.Worksheet): RawStatement {
           // (QB "TOTAL → INCOME 113333.33" footer) that row IS the report's stated
           // top-level total: record it while skipping.
           if (section === 'TOTAL' && rowNum !== null) {
-            if (/^INCOME$/i.test(trimmed)) totalIncome = rowNum;
+            if (/^INCOME$/i.test(trimmed)) { totalIncome = rowNum; totalIncomeIsGroupSubtotal = false; }
             else if (/^EXPENSE$/i.test(trimmed)) totalExpense = rowNum;
           }
           return;
@@ -323,6 +345,7 @@ function parseWorksheet(ws: ExcelJS.Worksheet): RawStatement {
         section = trimmed.toUpperCase();
         parent = null; // a new section starts a new group context
         parentCol = null;
+        codedGroups.clear();
         if (section === 'TOTAL') {
           current = null; // bare-TOTAL block: the previous section is done accumulating
         } else {
@@ -365,7 +388,11 @@ function parseWorksheet(ws: ExcelJS.Worksheet): RawStatement {
       // amount, but a TOP-LEVEL stated total ("Total Income" / "Total Operating
       // Expense") is captured for the ingest foot-mismatch check on the way out.
       if (rowNum !== null) {
-        if (STATED_TOTAL_INCOME_RE.test(name)) totalIncome = rowNum;
+        const opened = code !== null && sectionSide(section) === 'income' ? codedGroups.get(code) : undefined;
+        const isGroupSubtotal = STATED_TOTAL_INCOME_RE.test(name) && opened !== undefined && accounts.length > opened
+          && Math.abs(sumOf(accounts.slice(opened)) - rowNum) <= GROUP_SUBTOTAL_TOLERANCE;
+        let closedByRow: SectionAcc | null = null;
+        if (STATED_TOTAL_INCOME_RE.test(name)) { totalIncome = rowNum; totalIncomeIsGroupSubtotal = isGroupSubtotal; }
         else if (STATED_TOTAL_EXPENSE_RE.test(name)) totalExpense = rowNum;
         // A top-level Total row CLOSES the open section it concludes, recording its
         // stated total at that section's scope: the stated forms (gated on side
@@ -382,8 +409,10 @@ function parseWorksheet(ws: ExcelJS.Worksheet): RawStatement {
           if (closes) {
             current.statedTotal = rowNum;
             current.closed = true;
+            closedByRow = current;
           }
         }
+        if (isGroupSubtotal) groupSubtotals.push({ stated: rowNum, closed: closedByRow });
       }
       return;
     }
@@ -394,6 +423,7 @@ function parseWorksheet(ws: ExcelJS.Worksheet): RawStatement {
       // this group as parent; a new group at the same/shallower column replaces it.
       parent = name;
       parentCol = columnIndented ? acctCell.col : null;
+      if (code !== null) codedGroups.set(code, accounts.length);
       return;
     }
     if (parentCol !== null && acctCell.col <= parentCol) {
@@ -446,6 +476,24 @@ function parseWorksheet(ws: ExcelJS.Worksheet): RawStatement {
   // (helper defeats TS narrowing — periodEnd is assigned inside the eachRow callback)
   const endsMidYear = (end: string | null): boolean => end !== null && end.slice(5) !== '12-31';
   const grain: RawStatement['grain'] = endsMidYear(periodEnd) ? 'ytd' : 'year';
+
+  // Apply the group-named income correction only when the file proves it: its bare TOTAL | INCOME row comes after every
+  // group subtotal and ties to EVERY income account in the finished parse. That is the same sum ingest foots totalIncome
+  // against, so the correction can only remove an income warning, never add one (refute wf_907f6921-520). Any proof
+  // missing: nothing changes and ingest still warns. Income side only.
+  // (the cast defeats TS narrowing — it is assigned inside the eachRow callback)
+  const file = incomeFileTotal as { stated: number; subtotalsBefore: number } | null;
+  if (file && groupSubtotals.length > 0 && file.subtotalsBefore === groupSubtotals.length) {
+    const incomeSum = sumOf(accounts.filter((a) => sectionSide(a.section) === 'income'));
+    if (Math.abs(file.stated - incomeSum) <= FILE_TOTAL_TOLERANCE) {
+      for (const g of groupSubtotals) {
+        // a group that IS the whole income side states the file total itself: leave it
+        if (g.closed && Math.abs(g.stated - file.stated) > FILE_TOTAL_TOLERANCE) g.closed.statedTotal = null;
+      }
+      if (totalIncomeIsGroupSubtotal) totalIncome = file.stated;
+      fileTotals.income = { stated: file.stated, scopedLeafSum: incomeSum };
+    }
+  }
 
   // Bare-TOTAL block stated values become synthetic "<SIDE> (file total)" sections,
   // footed against the side leaf sums snapshotted at capture time — emitted ONLY when
