@@ -6,12 +6,17 @@
 // Runs over the committed synthetic snapshot + PF dataset (fixtures/synthetic); findings are forced by
 // editing a cloned copy, so no assertion depends on the synthetic values themselves.
 import { readFileSync } from 'node:fs';
+import ExcelJS from 'exceljs';
 import { describe, expect, it, vi } from 'vitest';
+import type { DataQualityFlag } from '@contracts/index';
 import { parsePropertyFinancialsDataset, type PfDataset } from '@contracts/property-financials';
 import type { PfLoadResult } from '../../server/property-financials/loader';
 import { pfCrosscheckInsights } from '../../server/property-financials/crosscheck-insights';
 import { policyEntityResolver } from '../../server/property-financials/insurance-ledger';
 import { ENTITY_TO_CANONICAL } from '../../server/property-financials/mapping';
+import { CANON_PROPERTIES } from '../../server/warehouse/property-master';
+import { parseProperties } from '../../server/workbook/sheets/properties';
+import { OWNERSHIP_BLANK_FIELD } from '../../src/analytics/property-basis';
 
 const TAX = 'Real estate & property tax';
 const baseDs = parsePropertyFinancialsDataset(JSON.parse(readFileSync('fixtures/synthetic/data/property-financials/dataset.json', 'utf8')));
@@ -138,6 +143,102 @@ describe('pfCrosscheckInsights', () => {
     const out = await run(loaded({}, withTaxDrop(half!.entity)));
     const t = out.find((i) => i.id === `pf-tax-drop-${half!.id}-ytd${YEAR}`)!;
     expect(t.detail).toMatch(/ORA share/);
+  });
+
+  // 1851 S Club Solar has P&L in the PF dataset but no workbook row, so the snapshot cannot supply its share.
+  describe('an entity with no usable workbook ownership takes the property-master share, never 100%', () => {
+    const SOLAR = '1851 South Club Solar';
+    const solarId = ENTITY_TO_CANONICAL[SOLAR]!.id;
+    const master = CANON_PROPERTIES.find((p) => p.id === solarId)!.ownershipPct;
+    /** Solar tax YTD forced from $100,000 to $40,000: a $60,000 gap at 100%. */
+    const solarDrop = (): PfDataset => {
+      const ds = structuredClone(baseDs);
+      const h = ds.history[SOLAR as keyof typeof ds.history]!;
+      h.ytd[PRIOR]!.cats[TAX] = 100_000;
+      h.ytd[YEAR]!.cats[TAX] = 40_000;
+      return ds;
+    };
+    const taxDetail = async (id: string, ds: PfDataset, snap = snapshot) =>
+      (await run(loaded({}, ds), snap)).find((i) => i.id === `pf-tax-drop-${id}-ytd${YEAR}`)?.detail;
+    const withOwn = (id: string, oxfordOwnPct: number) => ({
+      ...snapshot,
+      properties: [...props.filter((p) => p.id !== id), { ...props.find((p) => p.id !== id)!, id, name: id, oxfordOwnPct }],
+    });
+
+    it('absent from the workbook: tax alert quotes the master share', async () => {
+      expect(props.some((p) => p.id === solarId)).toBe(false);
+      expect(master).toBe(0.25);
+      const detail = await taxDetail(solarId, solarDrop());
+      expect(detail).toContain('flattered by about $15,000 (ORA share, 25% of the 100%-basis figure)');
+    });
+
+    /** One Property NOI row (ownership is column 9) through the real workbook reader. */
+    const readRow = (name: string, ownership: number | string | null) => {
+      const ws = new ExcelJS.Workbook().addWorksheet('Property NOI');
+      ws.addRow([1, name, 'Industrial', 10_000, 1, 1, new Date('2020-01-01'), 2_000_000, ownership, 1_000_000, 300_000, 100_000, 200_000, 200_000, null, 200_000]);
+      const flags: DataQualityFlag[] = [];
+      const [property] = parseProperties(ws, flags).properties;
+      return { property: property!, flags };
+    };
+    const RED_BRANCH = '9050 Red Branch';
+    const redBranchId = ENTITY_TO_CANONICAL[RED_BRANCH]!.id;
+    const redBranchName = CANON_PROPERTIES.find((p) => p.id === redBranchId)!.name;
+    const redBranchDrop = (): PfDataset => {
+      const ds = structuredClone(baseDs);
+      const h = ds.history[RED_BRANCH as keyof typeof ds.history]!;
+      h.ytd[PRIOR]!.cats[TAX] = 100_000;
+      h.ytd[YEAR]!.cats[TAX] = 40_000;
+      return ds;
+    };
+    const withRow = (ownership: number | string | null) => {
+      const { property } = readRow(redBranchName, ownership);
+      expect(property.id).toBe(redBranchId);
+      return { ...snapshot, properties: [...props.filter((p) => p.id !== redBranchId), property] };
+    };
+
+    it.each([null, '', 'TBD'])('ownership cell %j: the reader flags it and the alert takes the master share', async (cell) => {
+      const { property, flags } = readRow(redBranchName, cell);
+      expect(property.oxfordOwnPct).toBe(1); // unchanged for every other consumer
+      expect(property.flags.filter((f) => f.field === OWNERSHIP_BLANK_FIELD)).toMatchObject([{ entity: redBranchId, severity: 'warn' }]);
+      expect(flags).toEqual(property.flags);
+      expect(await taxDetail(redBranchId, redBranchDrop(), withRow(cell))).toContain('about $30,000 (ORA share, 50%');
+    });
+
+    it.each([[1, 'about $60,000;'], [0.9, 'about $54,000 (ORA share, 90%']] as const)(
+      'typed ownership %j is never flagged as blank', async (cell, text) => {
+        const { property } = readRow(redBranchName, cell);
+        expect(property.flags.some((f) => f.field === OWNERSHIP_BLANK_FIELD)).toBe(false);
+        expect(await taxDetail(redBranchId, redBranchDrop(), withRow(cell))).toContain(text);
+      },
+    );
+
+    it('a workbook share still wins over the master', async () => {
+      expect(await taxDetail(solarId, solarDrop(), withOwn(solarId, 0.5))).toContain('about $30,000 (ORA share, 50%');
+    });
+
+    it('insurance alert uses the same share', async () => {
+      const resolve = policyEntityResolver();
+      const policy = (snapshot.insurance as { id: string }[]).find((p) => ENTITY_TO_CANONICAL[resolve(p.id) ?? '']?.id === half!.id);
+      expect(policy).toBeDefined();
+      const ds = structuredClone(baseDs);
+      const cube = (ds.monthly as unknown as Record<string, Record<string, { opex_by: { Insurance: number } }>>)[half!.entity]!;
+      const ms = Object.keys(cube).sort();
+      const premium = (snapshot.insurance as { id: string; premium: number | null }[])
+        .filter((p) => resolve(p.id) === half!.entity).reduce((n, p) => n + (p.premium ?? 0), 0);
+      ms.forEach((m) => { cube[m]!.opex_by.Insurance = 0; });
+      for (const back of [10, 9, 8]) cube[ms[ms.length - back]!]!.opex_by.Insurance = premium;
+      const find = async (snap: typeof snapshot) => (await run(loaded({}, ds), snap)).find((i) => i.id === `pf-ins-ledger-excess-${half!.id}`);
+      const present = await find(snapshot);
+      const without = await find({ ...snapshot, properties: props.filter((p) => p.id !== half!.id) });
+      expect(present).toBeDefined();
+      expect(without?.impactAnnualUsd).toBe(present!.impactAnnualUsd);
+      expect(without?.detail).toBe(present!.detail);
+    });
+
+    it('every mapped PF entity has a property-master share to fall back on', () => {
+      const ids = new Set(CANON_PROPERTIES.map((p) => p.id));
+      expect(Object.values(ENTITY_TO_CANONICAL).filter((e) => !ids.has(e.id))).toEqual([]);
+    });
   });
 
   it('a forced double premium posting surfaces as a ledger-excess warning for that property', async () => {

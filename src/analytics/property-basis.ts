@@ -34,3 +34,12 @@ export const LANDLORD_COSTS_NOT_SOURCED_FIELD = 'landlordCosts';
 
 export const landlordCostsNotSourced = (p: { readonly flags: readonly { readonly field: string }[] }): boolean =>
   p.flags.some((f) => f.field === LANDLORD_COSTS_NOT_SOURCED_FIELD);
+
+/** `DataQualityFlag.field` (warn) set by the workbook parser on a Property NOI row whose ownership cell is
+ *  blank or not a number. `oxfordOwnPct` still reads 1 on such a row, so a consumer that can source the share
+ *  elsewhere must check this first: that 1 is a placeholder, not a typed 100%. */
+export const OWNERSHIP_BLANK_FIELD = 'oxfordOwnPctBlank';
+
+/** `flags` is optional: a legacy payload or hand-built fixture may carry none. */
+export const hasBlankOwnership = (p: { readonly flags?: readonly { readonly field: string }[] }): boolean =>
+  (p.flags ?? []).some((f) => f.field === OWNERSHIP_BLANK_FIELD);

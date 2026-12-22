@@ -9,10 +9,12 @@
 //   - dataset unreadable / invalid / stale / loader throws: ONE warning insight naming the reason, and NO
 //     findings. Findings computed from an old or unparseable dataset would read as current fact.
 // All emitted insights are warning/info, so none reaches the per-critical alert email path.
+import { hasBlankOwnership } from '../../src/analytics/property-basis';
 import type { Insight } from '../../src/analytics/types';
 import type { PortfolioSnapshot } from '../../src/contracts/index';
 import { insuranceLedgerInsights, insuranceLedgerRows, policyEntityResolver, type LedgerPolicy } from './insurance-ledger';
 import { loadPropertyFinancials, type PfLoadResult } from './loader';
+import { CANON_PROPERTIES } from '../warehouse/property-master';
 import { propertyFinancialsDir } from './config';
 import { ENTITY_TO_CANONICAL } from './mapping';
 import { taxTimingInsights, taxTimingRows } from './tax-timing';
@@ -62,9 +64,16 @@ export async function pfCrosscheckInsights(
     const toCanonical = (entity: string): string | null => ENTITY_TO_CANONICAL[entity]?.id ?? null;
     const names = new Map(snapshot.properties.map((p) => [p.id, p.name] as const));
     const nameOf = (id: string, entity: string): string => names.get(id) ?? entity;
-    // PF is a 100%-basis dataset: alert dollars are the ORA share (oxfordOwnPct from the snapshot).
-    const owns = new Map(snapshot.properties.map((p) => [p.id, p.oxfordOwnPct ?? 1] as const));
-    const ownOf = (id: string): number => owns.get(id) ?? 1;
+    // PF is a 100%-basis dataset: alert dollars are the ORA share. The workbook's share wins; an entity with no
+    // workbook row (1851 S Club Solar, held at 25%), or whose ownership cell is blank (the reader flags it and
+    // stores a placeholder 1), takes the ratified property-master share.
+    const owns = new Map(CANON_PROPERTIES.map((p) => [p.id, p.ownershipPct] as const));
+    for (const p of snapshot.properties) if (typeof p.oxfordOwnPct === 'number' && !hasBlankOwnership(p)) owns.set(p.id, p.oxfordOwnPct);
+    const ownOf = (id: string): number => {
+      const own = owns.get(id);
+      if (own === undefined) throw new Error(`no ownership share on file for ${id}`);
+      return own;
+    };
 
     const year = ds.meta.as_of.slice(0, 4);
     const ytdMonths = Number(ds.meta.as_of.slice(5, 7));
