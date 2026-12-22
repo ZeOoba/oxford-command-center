@@ -68,7 +68,7 @@ flowchart TB
     PARSE["Spine A<br/>workbook parser"]
     BRAIN["Spine A<br/>live snapshot"]
     ING["Spine B<br/>P&L ingest"]
-    DB[("Spine B<br/>SQLite warehouse")]
+    DB[("Spine B: SQLite warehouse<br/>42 migration files (001-041)")]
     ENG["Spine B<br/>analytics engines"]
     BAKE["Mirror bake"]
     PAGES["Cloudflare Pages<br/>behind Access"]
@@ -298,13 +298,13 @@ hourly run. Details: [CI and gates](docs/diagrams/README.md#ci-and-gates).
 | Path | Contents |
 |---|---|
 | [`src/`](src/) | React client: `contracts/` (Zod, the typed boundary), `analytics/` (pure derivations), `data/` (Query hooks, SSE wiring, seed fixtures), `brain/` (command palette, drawers, AI panel), `modules/` (destination and panel folders), `shell/` (app shell and module registry), `primitives/`, `charts/`, `tokens/`, `lib/` |
-| [`server/`](server/) | Hono backend: `workbook/` (Excel parser), `warehouse/` (Spine B: ingest, engines, numbered SQL migrations in `warehouse/migrations/`), `ai/`, `sources/` (Notion, M365, QuickBooks, document index), `macro/` (FRED + seeded fallback), `reconcile/`, `brief/` and `briefing/`, `edge/` (Oxford Edge), `property-financials/` (read-only dataset loader and tax timing), `notion/` (capital write-back), `ar/`, `alerts/`, `insights/`, plus the request-boundary files `host-guard.ts`, `cors-policy.ts`, `access-authz.ts`, `rate-limit.ts` |
+| [`server/`](server/) | Hono backend: `workbook/` (Excel parser), `warehouse/` (Spine B: ingest, engines; 42 SQL migration files in `warehouse/migrations/`, numbered 001-041), `ai/`, `sources/` (Notion, M365, QuickBooks, document index), `macro/` (FRED + seeded fallback), `reconcile/`, `brief/` and `briefing/`, `edge/` (Oxford Edge), `property-financials/` (read-only dataset loader and tax timing), `notion/` (capital write-back), `ar/`, `alerts/`, `insights/`, plus the request-boundary files `host-guard.ts`, `cors-policy.ts`, `access-authz.ts`, `rate-limit.ts` |
 | [`functions/`](functions/) | Cloudflare Pages Functions: `api/ai.ts`, `api/whoami.ts`, `api/warehouse/acquisition/score.ts`, shared Access JWT verification in `_shared/` |
 | [`scripts/`](scripts/) | Extraction, reconciliation, warehouse backfill/verify/drift/backup, importers, mirror bake and deploy, governance and drift gates, git-hook installers, Windows scheduled-task registration and their PowerShell smoke tests |
 | [`architecture/`](architecture/) | Architecture-lock docs plus `ownership.json` / `status.json`, enforced by `scripts/governance-check.ts` |
 | [`contracts/`](contracts/) | The ORA shared cross-repo contract (owner: ora-skills; byte-identical copies here and in ora-pm), its schema, stamp and a synthetic crosswalk example. Checked by `npm run check:shared-contract`; real ids live only under `~/.ora-private/`, never here |
 | [`config/`](config/) | Ratified, versioned rule files (acquisition ruleset, liquidity policy, lease-market). The replacement-cost table (`replacement-cost.v3.json`) is local-only and gitignored, pinned by keyed HMAC: [docs/ops/rct-runtime-config.md](docs/ops/rct-runtime-config.md) |
-| [`tests/`](tests/) | `unit/` (Vitest), `e2e/` (Playwright smoke + axe a11y), `py/`, `fixtures/`, `support/` |
+| [`tests/`](tests/) | `unit/` (700+ Vitest test files), `e2e/` (Playwright smoke + axe a11y), `py/`, `fixtures/`, `support/` |
 | [`docs/`](docs/) | `adr/`, `constitution/`, `diagrams/`, `ops/` runbooks, `roadmap/`, `scheduled-tasks/`, `superpowers/` specs and plans, design notes |
 | [`.claude/`](.claude/) | Agent guardrails: PreToolUse hooks (see [`.claude/hooks/README.md`](.claude/hooks/README.md)) and the `refute-financial-change` workflow |
 | [`.github/workflows/`](.github/workflows/) | `ci.yml`, `e2e.yml`, `order-fragility.yml`, `full-gate-selfhosted.yml` |
