@@ -6,6 +6,7 @@ import type ExcelJS from 'exceljs';
 import { slug, type Property, type DataQualityFlag } from '../../../src/contracts/index';
 import { DEBT_SERVICE_SIGN_FIELD, DSCR_DISAGREEMENT, GOVERNOR_INPUT_BLANK_FIELD, GOVERNOR_INPUT_LABEL, GOVERNOR_LENDER_NO_FIGURES_FIELD, LOAN_BALANCE_ISSUE_WORD, LOAN_BALANCE_UNUSABLE_FIELD, type GovernorInputField } from '../../../src/analytics/governor-inputs';
 import { loanBalanceIssue, namesAffiliateLender } from '../../../src/analytics/debt-basis';
+import { OWNERSHIP_BLANK_FIELD } from '../../../src/analytics/property-basis';
 import { IMPLAUSIBLE_BALANCE_RULE_TEXT } from '../../../src/contracts/loan-plausibility';
 import { inferMarket, inferType, isoOrNull, num, row, str } from './cells';
 import { disambiguatePropertyIds } from './ids';
@@ -32,6 +33,7 @@ export function parseProperties(ws: Worksheet, flags: DataQualityFlag[]): Proper
   const pendingBlanks: { prop: Property; blanks: GovernorInputField[] }[] = [];
   const pendingSignFlips: { prop: Property; typed: number; sheetDscr: number | null; dscrFromNoi: number | null }[] = [];
   const pendingLenderNotes: Property[] = [];
+  const pendingOwnershipBlanks: Property[] = [];
   for (let r = 1; r <= ws.rowCount; r++) {
     const idx = num(row(ws, r, 1));
     const name = str(row(ws, r, 2));
@@ -57,6 +59,7 @@ export function parseProperties(ws: Worksheet, flags: DataQualityFlag[]): Proper
     const debtServiceTyped = num(row(ws, r, 15));
     const debtServiceCell = debtServiceTyped === null ? null : Math.abs(debtServiceTyped);
     const loanCell = num(row(ws, r, 20));
+    const ownCell = num(row(ws, r, 9));
     const lender = str(row(ws, r, 19));
     const dscrCell = num(row(ws, r, 18));
     const ltvCell = num(row(ws, r, 21));
@@ -122,7 +125,7 @@ export function parseProperties(ws: Worksheet, flags: DataQualityFlag[]): Proper
       occPct: Math.min(occ, 1),
       acqDate: isoOrNull(row(ws, r, 7), flags, id, 'acqDate'),
       estValue100: num(row(ws, r, 8)) ?? 0,
-      oxfordOwnPct: num(row(ws, r, 9)) ?? 1,
+      oxfordOwnPct: ownCell ?? 1,
       oxfordValue: num(row(ws, r, 10)) ?? 0,
       grossIncome: num(row(ws, r, 11)) ?? 0,
       expenses: num(row(ws, r, 12)) ?? 0,
@@ -148,6 +151,7 @@ export function parseProperties(ws: Worksheet, flags: DataQualityFlag[]): Proper
     if (blanks.length > 0) pendingBlanks.push({ prop: out[out.length - 1]!, blanks });
     if (dsFlipped) pendingSignFlips.push({ prop: out[out.length - 1]!, typed: debtServiceTyped, sheetDscr: dscrCell, dscrFromNoi });
     if (lenderWithoutFigures) pendingLenderNotes.push(out[out.length - 1]!);
+    if (ownCell === null) pendingOwnershipBlanks.push(out[out.length - 1]!);
   }
   // Guarantee distinct property ids before leases/counterparties resolve against them.
   const properties = disambiguatePropertyIds(out, flags);
@@ -217,6 +221,16 @@ export function parseProperties(ws: Worksheet, flags: DataQualityFlag[]): Proper
       field: GOVERNOR_LENDER_NO_FIGURES_FIELD,
       issue: 'the Lender column names a lender but Debt Service, Loan Balance, DSCR and LTV are all blank: treated as free and clear for the DSCR/LTV governors; fill the debt figures if the property carries a loan, or clear the lender cell',
       severity: 'info',
+    };
+    prop.flags.push(flag);
+    flags.push(flag);
+  }
+  for (const prop of pendingOwnershipBlanks) {
+    const flag: DataQualityFlag = {
+      entity: prop.id,
+      field: OWNERSHIP_BLANK_FIELD,
+      issue: 'ownership share is blank or not a number: read as 100%, so Oxford-share figures worked out from it may be overstated until the workbook cell is filled. Property Financials tax and insurance alerts use the property-master share instead',
+      severity: 'warn',
     };
     prop.flags.push(flag);
     flags.push(flag);
