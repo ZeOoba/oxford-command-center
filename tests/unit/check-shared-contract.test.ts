@@ -140,7 +140,8 @@ describe('drift paths fail', () => {
     try {
       seed(other);
       const p = join(other, CONTRACT_REL);
-      writeFileSync(p, readFileSync(p, 'utf-8').replace(/\n/g, '\r\n'), 'utf-8');
+      // Windows checks the contract out with CRLF already: normalise first, or this writes \r\r\n.
+      writeFileSync(p, readFileSync(p, 'utf-8').replace(/\r?\n/g, '\r\n'), 'utf-8');
       expect(checkParity(dir, other)).toEqual([]);
       expect(checkSelf(other)).toEqual([]);
     } finally {
@@ -256,7 +257,7 @@ describe('drift paths fail', () => {
   });
 
   it('a top-level key containing a dot cannot alias a nested governor path', () => {
-    const text = readFileSync(join(REPO, CONTRACT_REL), 'utf-8').replace('{\n', '{\n  "governors.dscr_floor": 1.25,\n');
+    const text = readFileSync(join(REPO, CONTRACT_REL), 'utf-8').replace(/^\{\r?\n/, '{\n  "governors.dscr_floor": 1.25,\n');
     expect(scanJson(text).dottedKey).toBe('governors.dscr_floor');
     expect(checkGovernorNumerals(text).join(' ')).toContain('ambiguous');
     writeFileSync(join(dir, CONTRACT_REL), text, 'utf-8');

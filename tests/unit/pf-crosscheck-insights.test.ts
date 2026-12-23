@@ -198,10 +198,30 @@ describe('pfCrosscheckInsights', () => {
 
     it.each([null, '', 'TBD'])('ownership cell %j: the reader flags it and the alert takes the master share', async (cell) => {
       const { property, flags } = readRow(redBranchName, cell);
-      expect(property.oxfordOwnPct).toBe(1); // unchanged for every other consumer
+      expect(property.oxfordOwnPct).toBe(0.5); // every reader of the snapshot gets the master share
       expect(property.flags.filter((f) => f.field === OWNERSHIP_BLANK_FIELD)).toMatchObject([{ entity: redBranchId, severity: 'warn' }]);
       expect(flags).toEqual(property.flags);
       expect(await taxDetail(redBranchId, redBranchDrop(), withRow(cell))).toContain('about $30,000 (ORA share, 50%');
+    });
+
+    it('a blank share on a property the master does not list stays 100% and says so', () => {
+      const { property } = readRow('1 Unlisted Way, Nowhere OH', null);
+      expect(property.oxfordOwnPct).toBe(1);
+      expect(property.flags.find((f) => f.field === OWNERSHIP_BLANK_FIELD)?.issue).toContain('does not list this property: read as 100%');
+    });
+
+    it.each(CANON_PROPERTIES.map((m) => [m.name, m.ownershipPct] as const))('a blank share on %s takes the master share', (name, share) => {
+      const { property } = readRow(name, null);
+      expect(property.oxfordOwnPct).toBe(share);
+      expect(property.flags.find((f) => f.field === OWNERSHIP_BLANK_FIELD)?.issue).toContain(`the property-master share (${+(share * 100).toFixed(2)}%) is used`);
+    });
+
+    it('two blank rows for one address both take the master share, whichever is listed first', () => {
+      for (const names of [[redBranchName, `${redBranchName}.`], [`${redBranchName}.`, redBranchName]]) {
+        const ws = new ExcelJS.Workbook().addWorksheet('Property NOI');
+        for (const n of names) ws.addRow([1, n, 'Industrial', 10_000, 1, 1, new Date('2020-01-01'), 2_000_000, null, 1_000_000, 300_000, 100_000, 200_000, 200_000, null, 200_000]);
+        expect(parseProperties(ws, []).properties.map((p) => p.oxfordOwnPct)).toEqual([0.5, 0.5]);
+      }
     });
 
     it.each([[1, 'about $60,000;'], [0.9, 'about $54,000 (ORA share, 90%']] as const)(
