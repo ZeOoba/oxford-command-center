@@ -156,7 +156,7 @@ describe('Evaluation matrix = calc-lib outputs', () => {
     expect(nw.cells.contraRevenue.status).toBe('n');
     expect(nw.cells.contraRevenue.result.reason).toMatch(/no contra-revenue line/);
     for (const row of m) {
-      const res = evaluationResults(D.properties[row.id] as PfMonthlyProperty, D.monthly[row.id]);
+      const res = evaluationResults(D.properties[row.id] as PfMonthlyProperty, D.meta.periods, D.monthly[row.id]);
       for (const t of EVALUATION_TEST_IDS) {
         expect(row.cells[t].result).toEqual(res[t]);
         expect(row.cells[t].status).toBe(ragStatus(t, res[t].value));

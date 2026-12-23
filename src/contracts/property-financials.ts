@@ -495,7 +495,7 @@ export const PfHistoryEntity = z
     yr: z.record(Year, PfHistoryYear),
     ytd: z.record(Year, PfHistoryYtd),
     months: PfHistoryMonths.nullable(),
-    /** Keyed by year ("2025" = 2025 vs 2024) or "YTD26" (Jan-Sep 2026 vs 2025). */
+    /** Keyed by year ("2025" = 2025 vs 2024) or "YTD26" (year to date 2026 vs 2025). */
     drv: z.record(z.string().regex(/^(\d{4}|YTD26)$/), z.array(PfDriver)),
     ev: z.array(PfRentStepEvent),
   })

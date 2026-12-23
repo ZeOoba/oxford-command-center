@@ -47,7 +47,7 @@ function completeMembers(w: Window): string[] {
   return PF_MONTHLY_ENTITY_IDS.filter((id) => {
     const f = figures(id);
     if (!f || !ss.includes(id)) return false;
-    return partialReason(cur, f[cur]!.n_months) === null && partialReason(prior, f[prior]!.n_months) === null;
+    return partialReason(cur, f[cur]!.n_months, D.meta.periods) === null && partialReason(prior, f[prior]!.n_months, D.meta.periods) === null;
   });
 }
 

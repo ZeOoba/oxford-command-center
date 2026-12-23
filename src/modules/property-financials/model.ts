@@ -26,7 +26,7 @@ import {
   type PfPortfolioView,
   type PfProperty,
 } from '@contracts/property-financials';
-import { COMPARISONS, notMeaningful, ok, partialReason, periodLabel, type MetricResult } from '@analytics/property-financials/periods';
+import { COMPARISONS, notMeaningful, ok, partialReason, periodLabel, type MetricResult, type PeriodWindows } from '@analytics/property-financials/periods';
 import { evaluationResults, pctChange, q3RunRate, ratio, recoveryRatio, runRateQ3Table } from '@analytics/property-financials/metrics';
 import { EVALUATION_TEST_IDS, THRESHOLDS, ragStatus, type EvaluationTestId, type EvaluationThreshold, type RagStatus } from '@analytics/property-financials/thresholds';
 import { pctLevel } from '@analytics/property-financials/format';
@@ -267,7 +267,7 @@ export function portfolioViewPartial(d: PfDataset, key: PfPortfolioViewKey): str
     const periods = (d.properties as Record<string, { periods: Record<string, PfPeriodFigures | undefined> }>)[member]?.periods;
     for (const per of [current, prior]) {
       const f = periods?.[per];
-      const reason = f === undefined ? `no ${per} figures` : partialReason(per, f.n_months);
+      const reason = f === undefined ? `no ${per} figures` : partialReason(per, f.n_months, d.meta.periods);
       if (reason !== null) return `${member}: ${reason}`;
     }
   }
@@ -367,8 +367,8 @@ export interface ScorecardRow {
 const ANNUAL_ONLY = 'annual statements only: no monthly detail';
 
 /** A period figure, or n/m with the partial-period reason. */
-function periodValue(periodId: string, f: PfPeriodFigures, pick: (f: PfPeriodFigures) => number | null, nullReason: string): MetricResult {
-  const partial = partialReason(periodId, f.n_months);
+function periodValue(periodId: string, windows: PeriodWindows, f: PfPeriodFigures, pick: (f: PfPeriodFigures) => number | null, nullReason: string): MetricResult {
+  const partial = partialReason(periodId, f.n_months, windows);
   if (partial !== null) return notMeaningful(partial);
   const v = pick(f);
   return v === null ? notMeaningful(nullReason) : ok(v);
@@ -383,8 +383,8 @@ type RatioPeriod = keyof typeof RATIO_PERIOD_LABEL;
  * period becomes n/m '<period>: partial period ...'; a ratio that is already n/m (no revenue, no pool)
  * keeps its own reason. Scorecard and Evaluation therefore agree on value AND reason.
  */
-function refusePartial(periodId: RatioPeriod, f: PfPeriodFigures, r: MetricResult): MetricResult {
-  const partial = partialReason(periodId, f.n_months);
+function refusePartial(periodId: RatioPeriod, windows: PeriodWindows, f: PfPeriodFigures, r: MetricResult): MetricResult {
+  const partial = partialReason(periodId, f.n_months, windows);
   return partial !== null && r.value !== null ? notMeaningful(`${RATIO_PERIOD_LABEL[periodId]}: ${partial}`) : r;
 }
 
@@ -393,14 +393,14 @@ function refusePartial(periodId: RatioPeriod, f: PfPeriodFigures, r: MetricResul
  * opex_ratio / mgmt_fee_pct / recovery_ratio are summary fields and are never displayed: the Scorecard
  * must agree with the Evaluation matrix to the last digit (pinned in tests/unit/property-financials-model.test.ts).
  */
-function periodRatio(periodId: RatioPeriod, f: PfPeriodFigures, num: (f: PfPeriodFigures) => number, den: (f: PfPeriodFigures) => number, reason: string): MetricResult {
-  return refusePartial(periodId, f, ratio(num(f), den(f), reason));
+function periodRatio(periodId: RatioPeriod, windows: PeriodWindows, f: PfPeriodFigures, num: (f: PfPeriodFigures) => number, den: (f: PfPeriodFigures) => number, reason: string): MetricResult {
+  return refusePartial(periodId, windows, f, ratio(num(f), den(f), reason));
 }
 
 const NO_REVENUE = 'no revenue in the period';
-const noiMarginOf = (periodId: RatioPeriod, f: PfPeriodFigures) => periodRatio(periodId, f, (x) => x.noi, (x) => x.revenue, NO_REVENUE);
-const opexRatioOf = (periodId: RatioPeriod, f: PfPeriodFigures) => periodRatio(periodId, f, (x) => x.opex, (x) => x.revenue, NO_REVENUE);
-const mgmtFeeOf = (periodId: RatioPeriod, f: PfPeriodFigures) => periodRatio(periodId, f, (x) => x.opex_by['Management fees'], (x) => x.revenue, NO_REVENUE);
+const noiMarginOf = (periodId: RatioPeriod, windows: PeriodWindows, f: PfPeriodFigures) => periodRatio(periodId, windows, f, (x) => x.noi, (x) => x.revenue, NO_REVENUE);
+const opexRatioOf = (periodId: RatioPeriod, windows: PeriodWindows, f: PfPeriodFigures) => periodRatio(periodId, windows, f, (x) => x.opex, (x) => x.revenue, NO_REVENUE);
+const mgmtFeeOf = (periodId: RatioPeriod, windows: PeriodWindows, f: PfPeriodFigures) => periodRatio(periodId, windows, f, (x) => x.opex_by['Management fees'], (x) => x.revenue, NO_REVENUE);
 
 /**
  * Whether the entity is a leased building (has building SF). The solar entity (monthly since v07) is
@@ -415,11 +415,12 @@ export const NO_BUILDING_LINES = 'no building SF (not a leased building), so no 
 
 /** Scorecard table rows in dataset order (PM monthly entities, then annual entity statements). */
 export function scorecardRows(d: PfDataset): ScorecardRow[] {
+  const w = d.meta.periods;
   const noLine = (id: PfEntityId): MetricResult | null => (hasBuilding(d, id) ? null : notMeaningful(NO_BUILDING_LINES));
   return (Object.keys(d.properties) as PfEntityId[]).map((id) => {
     const p = d.properties[id];
     const flags = insightsForEntity(d.insights, id).length;
-    const noi = (per: 'FY2024' | 'FY2025') => periodValue(per, p.periods[per], (f) => f.noi, 'no figure');
+    const noi = (per: 'FY2024' | 'FY2025') => periodValue(per, w, p.periods[per], (f) => f.noi, 'no figure');
     if (p.kind === 'monthly') {
       const t = p.periods.TTM26;
       return {
@@ -430,14 +431,14 @@ export function scorecardRows(d: PfDataset): ScorecardRow[] {
         sourceNote: `${/transcribed/i.test(p.source) ? 'QuickBooks monthly (transcribed)' : 'PM monthly'}, ${fmtMonth(p.first_month)} to ${fmtMonth(p.last_month)}`,
         noiFy24: noi('FY2024'),
         noiFy25: noi('FY2025'),
-        noiTtm: periodValue('TTM26', t, (f) => f.noi, 'no figure'),
-        margin: noiMarginOf('TTM26', t),
+        noiTtm: periodValue('TTM26', w, t, (f) => f.noi, 'no figure'),
+        margin: noiMarginOf('TTM26', w, t),
         runRateYoy: runRateQ3Table(d.monthly[p.id]).yoy_2026,
-        opexRatio: opexRatioOf('TTM26', t),
+        opexRatio: opexRatioOf('TTM26', w, t),
         // The solar entity (no building SF) has no management-fee or recovery line: a $0 there is
         // absence, not a measured 0%. Northwood's transcribed series does carry both lines.
-        mgmtFee: noLine(id) ?? mgmtFeeOf('TTM26', t),
-        recovery: noLine(id) ?? refusePartial('TTM26', t, recoveryRatio(t)),
+        mgmtFee: noLine(id) ?? mgmtFeeOf('TTM26', w, t),
+        recovery: noLine(id) ?? refusePartial('TTM26', w, t, recoveryRatio(t)),
         flags,
         ratioPeriod: 'TTM26',
       };
@@ -451,10 +452,10 @@ export function scorecardRows(d: PfDataset): ScorecardRow[] {
       noiFy24: noi('FY2024'),
       noiFy25: noi('FY2025'),
       noiTtm: notMeaningful(`${ANNUAL_ONLY}, so no trailing-twelve-month figure`),
-      margin: noiMarginOf('FY2025', fy),
+      margin: noiMarginOf('FY2025', w, fy),
       runRateYoy: notMeaningful(`${ANNUAL_ONLY}, so no Q3 run-rate`),
-      opexRatio: opexRatioOf('FY2025', fy),
-      mgmtFee: mgmtFeeOf('FY2025', fy),
+      opexRatio: opexRatioOf('FY2025', w, fy),
+      mgmtFee: mgmtFeeOf('FY2025', w, fy),
       recovery: notMeaningful(`${ANNUAL_ONLY}, so no recovery split`),
       flags,
       ratioPeriod: 'FY2025',
@@ -556,8 +557,8 @@ export function moverComparisonPartial(d: PfDataset, entity: PfMonthlyEntityId, 
   const p = d.properties[entity];
   const { current, prior } = COMPARISONS[comparison];
   for (const per of [current, prior]) {
-    const reason = partialReason(per, p.periods[per].n_months);
-    if (reason !== null) return `${reason} (${periodLabel(per)})`;
+    const reason = partialReason(per, p.periods[per].n_months, d.meta.periods);
+    if (reason !== null) return `${reason} (${periodLabel(per, d.meta.periods)})`;
   }
   return null;
 }
@@ -625,7 +626,7 @@ export function evaluationMatrix(d: PfDataset, thresholds: Readonly<Record<Evalu
   return PF_MONTHLY_ENTITY_IDS.filter((id) => hasBuilding(d, id)).map((id) => {
     const p = d.properties[id];
     if (p.kind !== 'monthly') throw new Error(`${id} is not a monthly entity`);
-    const res = evaluationResults(p, d.monthly[id], thresholds);
+    const res = evaluationResults(p, d.meta.periods, d.monthly[id], thresholds);
     const cells = Object.fromEntries(EVALUATION_TEST_IDS.map((t) => [t, { result: res[t], status: ragStatus(t, res[t].value, thresholds) }])) as Record<EvaluationTestId, EvaluationCell>;
     return { id, label: p.label, cells };
   });

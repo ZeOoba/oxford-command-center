@@ -157,11 +157,11 @@ export const EXPLORER_CATEGORY_ACTION: Readonly<Record<OpexCategory, string>> = 
 export type PeriodRow = PfHistoryYtd;
 
 export interface PeriodGroup {
-  /** '2024', or 'S25' / 'S26' for the Jan-Sep pair. */
+  /** '2024', or 'S25' / 'S26' for the year-to-date pair. */
   readonly key: string;
   readonly label: string;
   readonly row: PeriodRow;
-  /** 'year' = calendar year (or annual statement); 'ytd' = the Jan-Sep pair. */
+  /** 'year' = calendar year (or annual statement); 'ytd' = the year-to-date pair. */
   readonly family: 'year' | 'ytd';
   readonly year: number;
   readonly partial: boolean;
@@ -182,7 +182,7 @@ interface MutableGroup {
   change: (pick: (r: PeriodRow) => number) => MetricResult;
 }
 
-/** The dataset's current calendar year (as_of year) and the Jan-Sep window. */
+/** The dataset's current calendar year (as_of year) and the year-to-date window. */
 function calendar(d: PfDataset) {
   const year = Number(d.meta.as_of.slice(0, 4));
   const ytdMonths = d.meta.periods.YTD26.months;
@@ -209,7 +209,7 @@ function annualPartialLabel(year: string): string {
 /**
  * The explorer's comparison periods (artifact groups()): monthly entities show each calendar year
  * with at least minMonthsForYear months (partial years labelled with their month count) except the
- * current year, then the Jan-Sep pair when both sides are complete, else the current year as a
+ * current year, then the year-to-date pair when both sides are complete, else the current year as a
  * partial; annual entities show every statement year. Each COMPLETE group's prior is the previous
  * year of the same family when that one is complete too; a partial group never has a prior.
  */
@@ -716,7 +716,7 @@ interface ComparisonPair {
 }
 
 /**
- * The two COMPLETE periods behind a drv key ('YTD26' = the Jan-Sep pair, '2025' = 2025 vs 2024), or
+ * The two COMPLETE periods behind a drv key ('YTD26' = the year-to-date pair, '2025' = 2025 vs 2024), or
  * null when either side is missing or partial — the same guard periodGroups applies (rule 1: a partial
  * period is never compared year over year). Monthly entities need every month of the window on both
  * sides; annual statements need both years non-partial. The dataset may still carry drv[] for a
@@ -948,7 +948,7 @@ function recoverySensitivity(d: PfDataset, id: PfEntityId, pool: number, label: 
   if (def && def.base.kind === 'recoveryPool') {
     const lv = computeLevers(d, [def])[0]!;
     if (lv.value.value !== null && lv.base !== null) {
-      return `Each ${describeLeverRate(def)} recovered is worth ${money(lv.value.value)} a year on the ${periodLabel(def.base.period)} pool (${money(lv.base)}), the Rent & NOI levers figure.`;
+      return `Each ${describeLeverRate(def)} recovered is worth ${money(lv.value.value)} a year on the ${periodLabel(def.base.period, d.meta.periods)} pool (${money(lv.base)}), the Rent & NOI levers figure.`;
     }
   }
   return `Each ${Math.round(rules.recovery.stepPoints * 100)} points recovered is worth ${money(pool * rules.recovery.stepPoints)} a year on the ${label} pool.`;
@@ -1209,7 +1209,7 @@ export function buildExplorer(d: PfDataset, id: PfEntityId, rules: ExplorerRules
     openItems: insightsForEntity(d.insights, id),
     annualOnlyNote: h.monthly
       ? null
-      : `Entity-level annual statements only (no monthly detail), so there is no monthly series, rent-step detection or Jan-Sep comparison here${
+      : `Entity-level annual statements only (no monthly detail), so there is no monthly series, rent-step detection or ${monthRangeLabel(d.meta.periods.YTD26.months).split(' ')[0]} comparison here${
           partialEnd ? `; the latest year runs to ${partialEnd} and is partial` : ''
         }.`,
     missingMonthsNote: missing.length

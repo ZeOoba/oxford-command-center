@@ -16,7 +16,7 @@ import {
   type PfPeriodFigures,
   type StandardPeriodId,
 } from '@contracts/property-financials';
-import { partialReason, periodLabel, type MetricResult } from '@analytics/property-financials/periods';
+import { partialReason, periodLabel, type MetricResult, type PeriodWindows } from '@analytics/property-financials/periods';
 import { DASH, pct, pctLevel, usd } from '@analytics/property-financials/format';
 import { linePath, linearScale } from '@/charts/kit/geometry';
 import { MetricCell, NotMeaningful, SeverityPill } from './components';
@@ -41,31 +41,33 @@ const level1 = (v: number) => pctLevel(v, 1);
  * the latest full year): the header names TTM, each cell's title names its own period and an
  * annual-only cell shows its period beside the value.
  */
-const HEADER_RATIO_PERIOD = periodLabel('TTM26');
-
-const COLUMNS: readonly Column[] = [
-  { key: 'noiFy24', label: `NOI ${periodLabel('FY2024')}`, pick: (r) => r.noiFy24, format: (v) => usd(v) },
-  { key: 'noiFy25', label: `NOI ${periodLabel('FY2025')}`, pick: (r) => r.noiFy25, format: (v) => usd(v) },
-  { key: 'noiTtm', label: `NOI ${periodLabel('TTM26')}`, pick: (r) => r.noiTtm, format: (v) => usd(v) },
-  { key: 'margin', name: 'NOI margin', label: `NOI margin, ${HEADER_RATIO_PERIOD}`, pick: (r) => r.margin, format: level0 },
-  { key: 'runRateYoy', label: 'Base rent run-rate YoY', pick: (r) => r.runRateYoy, format: (v) => pct(v), tone: (v) => toneClass(v) },
-  { key: 'opexRatio', name: 'Opex / revenue', label: `Opex / revenue, ${HEADER_RATIO_PERIOD}`, pick: (r) => r.opexRatio, format: level0 },
-  { key: 'mgmtFee', name: 'Mgmt fee', label: `Mgmt fee, ${HEADER_RATIO_PERIOD}`, pick: (r) => r.mgmtFee, format: level1 },
-  { key: 'recovery', name: 'Recovery', label: `Recovery, ${HEADER_RATIO_PERIOD}`, pick: (r) => r.recovery, format: level0 },
-  { key: 'flags', label: 'Flags', pick: (r) => r.flags, format: (v) => (v ? String(v) : '') },
-];
+function scorecardColumns(windows: PeriodWindows): readonly Column[] {
+  const ratioPeriod = periodLabel('TTM26', windows);
+  return [
+    { key: 'noiFy24', label: `NOI ${periodLabel('FY2024', windows)}`, pick: (r) => r.noiFy24, format: (v) => usd(v) },
+    { key: 'noiFy25', label: `NOI ${periodLabel('FY2025', windows)}`, pick: (r) => r.noiFy25, format: (v) => usd(v) },
+    { key: 'noiTtm', label: `NOI ${periodLabel('TTM26', windows)}`, pick: (r) => r.noiTtm, format: (v) => usd(v) },
+    { key: 'margin', name: 'NOI margin', label: `NOI margin, ${ratioPeriod}`, pick: (r) => r.margin, format: level0 },
+    { key: 'runRateYoy', label: 'Base rent run-rate YoY', pick: (r) => r.runRateYoy, format: (v) => pct(v), tone: (v) => toneClass(v) },
+    { key: 'opexRatio', name: 'Opex / revenue', label: `Opex / revenue, ${ratioPeriod}`, pick: (r) => r.opexRatio, format: level0 },
+    { key: 'mgmtFee', name: 'Mgmt fee', label: `Mgmt fee, ${ratioPeriod}`, pick: (r) => r.mgmtFee, format: level1 },
+    { key: 'recovery', name: 'Recovery', label: `Recovery, ${ratioPeriod}`, pick: (r) => r.recovery, format: level0 },
+    { key: 'flags', label: 'Flags', pick: (r) => r.flags, format: (v) => (v ? String(v) : '') },
+  ];
+}
 
 const valueOf = (x: MetricResult | number): number | null => (typeof x === 'number' ? x : x.value);
 
 export function ScorecardView({ dataset: d, onOpenProperty }: { dataset: PfDataset; onOpenProperty: (entity: PfEntityId) => void }) {
   const rows = useMemo(() => scorecardRows(d), [d]);
+  const columns = useMemo(() => scorecardColumns(d.meta.periods), [d.meta.periods]);
   const [sort, setSort] = useState<{ key: string; asc: boolean } | null>(null);
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const baseId = useId();
 
   const sorted = useMemo(() => {
     if (!sort) return rows;
-    const col = COLUMNS.find((c) => c.key === sort.key)!;
+    const col = columns.find((c) => c.key === sort.key)!;
     return [...rows].sort((a, b) => {
       const x = valueOf(col.pick(a));
       const y = valueOf(col.pick(b));
@@ -73,7 +75,7 @@ export function ScorecardView({ dataset: d, onOpenProperty }: { dataset: PfDatas
       if (y === null) return -1;
       return sort.asc ? x - y : y - x;
     });
-  }, [rows, sort]);
+  }, [rows, columns, sort]);
 
   const toggleSort = (key: string) => setSort((s) => (s && s.key === key ? { key, asc: !s.asc } : { key, asc: false }));
   const toggleRow = (id: string) =>
@@ -96,7 +98,7 @@ export function ScorecardView({ dataset: d, onOpenProperty }: { dataset: PfDatas
           <thead>
             <tr>
               <th scope="col">Property</th>
-              {COLUMNS.map((c) => {
+              {columns.map((c) => {
                 const active = sort?.key === c.key;
                 return (
                   <th key={c.key} scope="col" aria-sort={active ? (sort!.asc ? 'ascending' : 'descending') : 'none'}>
@@ -136,13 +138,13 @@ export function ScorecardView({ dataset: d, onOpenProperty }: { dataset: PfDatas
                         </span>
                       </button>
                     </td>
-                    {COLUMNS.map((c) => {
+                    {columns.map((c) => {
                       const x = c.pick(r);
-                      const per = c.name ? periodLabel(r.ratioPeriod) : null;
+                      const per = c.name ? periodLabel(r.ratioPeriod, d.meta.periods) : null;
                       return (
                         <td key={c.key} data-col={c.key} title={c.name ? `${c.name}, ${per}` : undefined}>
                           {typeof x === 'number' ? c.format(x) : <MetricCell result={x} format={c.format} className={c.tone} />}
-                          {per && per !== HEADER_RATIO_PERIOD ? (
+                          {per && per !== periodLabel('TTM26', d.meta.periods) ? (
                             <>
                               {' '}
                               <small className="pf-mut">{per}</small>
@@ -153,7 +155,7 @@ export function ScorecardView({ dataset: d, onOpenProperty }: { dataset: PfDatas
                     })}
                   </tr>
                   <tr className="pf-det" id={detId} hidden={!isOpen}>
-                    <td colSpan={COLUMNS.length + 1}>{isOpen && <PropertyDetail dataset={d} id={r.id} onOpenProperty={onOpenProperty} />}</td>
+                    <td colSpan={columns.length + 1}>{isOpen && <PropertyDetail dataset={d} id={r.id} onOpenProperty={onOpenProperty} />}</td>
                   </tr>
                 </Fragment>
               );
@@ -203,7 +205,7 @@ function CategoryTable({ dataset: d, id }: { dataset: PfDataset; id: PfEntityId 
             <th scope="col">USD</th>
             {MONTHLY_DETAIL_PERIODS.map((per) => (
               <th scope="col" key={per}>
-                {periodLabel(per)}
+                {periodLabel(per, d.meta.periods)}
               </th>
             ))}
           </tr>
@@ -214,7 +216,7 @@ function CategoryTable({ dataset: d, id }: { dataset: PfDataset; id: PfEntityId 
               <td>{row.bold ? <b>{row.label}</b> : row.label}</td>
               {MONTHLY_DETAIL_PERIODS.map((per) => {
                 const f = p.periods[per];
-                const reason = partialReason(per, f.n_months);
+                const reason = partialReason(per, f.n_months, d.meta.periods);
                 if (reason) return <td key={per}>{<NotMeaningful reason={reason} />}</td>;
                 const text = usd(row.pick(f));
                 return <td key={per}>{row.bold ? <b>{text}</b> : text}</td>;
@@ -232,8 +234,8 @@ function CategoryTable({ dataset: d, id }: { dataset: PfDataset; id: PfEntityId 
           <tr>
             <th scope="col">USD</th>
             {ANNUAL_PERIODS.map((per) => (
-              <th scope="col" key={per} title={partialReason(per, p.periods[per].n_months) ?? undefined}>
-                {periodLabel(per)}
+              <th scope="col" key={per} title={partialReason(per, p.periods[per].n_months, d.meta.periods) ?? undefined}>
+                {periodLabel(per, d.meta.periods)}
               </th>
             ))}
           </tr>
@@ -245,7 +247,7 @@ function CategoryTable({ dataset: d, id }: { dataset: PfDataset; id: PfEntityId 
               {ANNUAL_PERIODS.map((per) => {
                 const f = p.periods[per];
                 const v = row.pick(f);
-                const reason = partialReason(per, f.n_months);
+                const reason = partialReason(per, f.n_months, d.meta.periods);
                 // A partial annual statement is displayed (muted, reason on hover) but never compared.
                 return (
                   <td key={per} className={reason ? 'pf-mut' : undefined} title={reason ?? undefined}>
@@ -346,7 +348,7 @@ function PropertyDetail({ dataset: d, id, onOpenProperty }: { dataset: PfDataset
   const p = d.properties[id];
   const lease = leaseForEntity(d.leases, id);
   const items = sortInsights(insightsForEntity(d.insights, id));
-  const ytdLabel = `${periodLabel('YTD26')} vs ${periodLabel('YTD25')}`;
+  const ytdLabel = `${periodLabel('YTD26', d.meta.periods)} vs ${periodLabel('YTD25', d.meta.periods)}`;
   return (
     <div data-testid={`pf-detail-${id}`}>
       <div style={{ marginBottom: 10 }}>
@@ -403,7 +405,7 @@ function PropertyDetail({ dataset: d, id, onOpenProperty }: { dataset: PfDataset
           {p.kind === 'monthly' ? (
             <>
               <MoverTable title={`Largest account movers, ${ytdLabel}`} movers={d.account_movers[p.id].YTD26_vs_YTD25} partial={moverComparisonPartial(d, p.id, 'YTD26_vs_YTD25')} />
-              <MoverTable title={`Largest account movers, ${periodLabel('FY2025')} vs ${periodLabel('FY2024')}`} movers={d.account_movers[p.id].FY2025_vs_FY2024} partial={moverComparisonPartial(d, p.id, 'FY2025_vs_FY2024')} />
+              <MoverTable title={`Largest account movers, ${periodLabel('FY2025', d.meta.periods)} vs ${periodLabel('FY2024', d.meta.periods)}`} movers={d.account_movers[p.id].FY2025_vs_FY2024} partial={moverComparisonPartial(d, p.id, 'FY2025_vs_FY2024')} />
             </>
           ) : (
             <div className="pf-note">Account movers need monthly exports; entity statements are annual only.</div>

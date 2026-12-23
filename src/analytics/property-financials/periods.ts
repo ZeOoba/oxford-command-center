@@ -9,41 +9,28 @@
 // renders "n/m" with a why instead of a blank.
 //
 // Pure TypeScript: no React, no fs, no dataset import.
-import type { PfComparisonId, PfPeriodId, StandardPeriodId } from '@contracts/property-financials';
+import type { PfComparisonId, StandardPeriodId } from '@contracts/property-financials';
 
 export type PeriodFamily = 'FY' | 'TTM' | 'YTD' | 'ANNUAL_PARTIAL';
 
-export interface PeriodDef {
-  readonly id: PfPeriodId;
-  readonly family: PeriodFamily;
-  /** Month count of a complete period; n_months below this = partial. */
-  readonly expectedMonths: number;
-  /** Column label as the reference artifact prints it. */
-  readonly label: string;
-}
+/**
+ * The month list behind each standard period: the dataset's own `meta.periods`, which build-dataset
+ * derives from `as_of`. The year-to-date length (9 months at a Sep-30 as-of, 11 at Nov-30) and the
+ * YTD / TTM labels come from here and nowhere else. With a length hard-coded in this file, a later as-of
+ * date would pass a property holding 9 of 11 months as complete and print "Jan-Sep" over Jan-Nov.
+ */
+export type PeriodWindows = Readonly<Record<StandardPeriodId, { readonly months: readonly string[] }>>;
 
-export const EXPECTED_MONTHS: Readonly<Record<PeriodFamily, number>> = {
+/** Month count of a complete period where the family fixes it. YTD has none: it depends on the as-of date. */
+const FAMILY_MONTHS: Readonly<Record<PeriodFamily, number | null>> = {
   FY: 12,
   TTM: 12,
-  YTD: 9,
+  YTD: null,
   // Calendar 2026 through the last QuickBooks statement date: partial by construction.
   ANNUAL_PARTIAL: 12,
 };
 
-export const PERIOD_DEFS: Readonly<Record<PfPeriodId, PeriodDef>> = {
-  FY2024: { id: 'FY2024', family: 'FY', expectedMonths: 12, label: 'FY24' },
-  FY2025: { id: 'FY2025', family: 'FY', expectedMonths: 12, label: 'FY25' },
-  YTD25: { id: 'YTD25', family: 'YTD', expectedMonths: 9, label: 'Jan-Sep 25' },
-  YTD26: { id: 'YTD26', family: 'YTD', expectedMonths: 9, label: 'Jan-Sep 26' },
-  TTM25: { id: 'TTM25', family: 'TTM', expectedMonths: 12, label: 'TTM Sep-25' },
-  TTM26: { id: 'TTM26', family: 'TTM', expectedMonths: 12, label: 'TTM Sep-26' },
-  'YTD26_partial_thru_2026-06-12': {
-    id: 'YTD26_partial_thru_2026-06-12',
-    family: 'ANNUAL_PARTIAL',
-    expectedMonths: 12,
-    label: '2026 YTD to 6/12',
-  },
-};
+const MONTH_ABBR = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
 
 /** The three comparisons the dataset carries for monthly entities. */
 export const COMPARISONS: Readonly<Record<PfComparisonId, { current: StandardPeriodId; prior: StandardPeriodId }>> = {
@@ -54,8 +41,6 @@ export const COMPARISONS: Readonly<Record<PfComparisonId, { current: StandardPer
 
 /** Family of an arbitrary period id, by prefix convention; null when unrecognised. */
 export function periodFamily(id: string): PeriodFamily | null {
-  const def = (PERIOD_DEFS as Record<string, PeriodDef | undefined>)[id];
-  if (def) return def.family;
   if (/^FY\d{4}$/.test(id)) return 'FY';
   if (/^TTM\d{2}$/.test(id)) return 'TTM';
   if (/^YTD\d{2}_partial/.test(id)) return 'ANNUAL_PARTIAL';
@@ -63,26 +48,52 @@ export function periodFamily(id: string): PeriodFamily | null {
   return null;
 }
 
-export function expectedMonths(id: string): number | null {
+function windowMonths(id: string, windows: PeriodWindows): readonly string[] | null {
+  const months = (windows as Readonly<Record<string, { readonly months: readonly string[] } | undefined>>)[id]?.months;
+  return months && months.length > 0 ? months : null;
+}
+
+/** Months in a complete period, or null when unknown (unrecognised id, or a YTD id the dataset does not carry). */
+export function expectedMonths(id: string, windows: PeriodWindows): number | null {
   const fam = periodFamily(id);
-  return fam === null ? null : EXPECTED_MONTHS[fam];
+  if (fam === null) return null;
+  return FAMILY_MONTHS[fam] ?? windowMonths(id, windows)?.length ?? null;
 }
 
-export function periodLabel(id: string): string {
-  return (PERIOD_DEFS as Record<string, PeriodDef | undefined>)[id]?.label ?? id;
+/** `2026-09` -> { mon: 'Sep', yy: '26' }; null when it is not a month. */
+function monthParts(ym: string | undefined): { mon: string; yy: string } | null {
+  const m = /^\d{2}(\d{2})-(\d{2})$/.exec(ym ?? '');
+  const mon = m ? MONTH_ABBR[Number(m[2]) - 1] : undefined;
+  return m && mon ? { mon, yy: m[1]! } : null;
 }
 
-/** True when the window has fewer months of data than the period length (unknown period = partial). */
-export function isPartialPeriod(id: string, nMonths: number): boolean {
-  const expected = expectedMonths(id);
+/** Column label as the reference artifact prints it: 'FY25', 'Jan-Sep 26', 'TTM Sep-26', '2026 YTD to 6/12'. */
+export function periodLabel(id: string, windows: PeriodWindows): string {
+  const fam = periodFamily(id);
+  if (fam === 'FY') return `FY${id.slice(4)}`;
+  if (fam === 'ANNUAL_PARTIAL') {
+    const m = /_thru_(\d{4})-(\d{2})-(\d{2})$/.exec(id);
+    return m ? `${m[1]} YTD to ${Number(m[2])}/${Number(m[3])}` : id;
+  }
+  const months = fam === null ? null : windowMonths(id, windows);
+  const first = monthParts(months?.[0]);
+  const last = monthParts(months?.[months.length - 1]);
+  if (!first || !last) return id;
+  if (fam === 'TTM') return `TTM ${last.mon}-${last.yy}`;
+  return `${first.mon === last.mon ? last.mon : `${first.mon}-${last.mon}`} ${last.yy}`;
+}
+
+/** True when the window has fewer months of data than the period length (unknown length = partial). */
+export function isPartialPeriod(id: string, nMonths: number, windows: PeriodWindows): boolean {
+  const expected = expectedMonths(id, windows);
   if (expected === null) return true;
   return nMonths < expected - 1e-9;
 }
 
 /** Tooltip text for a partial period, or null when the period is complete. */
-export function partialReason(id: string, nMonths: number): string | null {
-  if (!isPartialPeriod(id, nMonths)) return null;
-  const expected = expectedMonths(id);
+export function partialReason(id: string, nMonths: number, windows: PeriodWindows): string | null {
+  if (!isPartialPeriod(id, nMonths, windows)) return null;
+  const expected = expectedMonths(id, windows);
   return expected === null
     ? `unrecognised period ${id}`
     : `partial period: ${formatMonths(nMonths)} of ${expected} months`;

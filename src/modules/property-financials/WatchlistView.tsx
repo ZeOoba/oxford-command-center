@@ -70,8 +70,8 @@ export function WatchlistView({ dataset: d, onOpenProperty }: { dataset: PfDatas
               <tr>
                 <th scope="col">Property</th>
                 <th scope="col">Account</th>
-                <th scope="col">{periodLabel('YTD25')}</th>
-                <th scope="col">{periodLabel('YTD26')}</th>
+                <th scope="col">{periodLabel('YTD25', d.meta.periods)}</th>
+                <th scope="col">{periodLabel('YTD26', d.meta.periods)}</th>
                 <th scope="col">Change</th>
               </tr>
             </thead>
