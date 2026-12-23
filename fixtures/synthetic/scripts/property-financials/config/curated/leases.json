@@ -83,7 +83,7 @@
     },
     {
       "property": "7658 Fishel (no P&L in folder)",
-      "tenant": "Tenant 153 LLC",
+      "tenant": "Tenant 157 LLC",
       "sf": 24000,
       "term": "2021-10-01 to 2026-09-30; renewal 2026-10-01 to 2031-09-30 exercised",
       "rent_schedule_monthly": [
@@ -118,13 +118,13 @@
           14094.56
         ]
       ],
-      "second_renewal": "5 years: $4,372.50 rising to $230,743.90",
-      "source": "Lease -- 7658 Fishel (no P&L in folder) Tenant 153 LLC.pdf",
+      "second_renewal": "5 years: $169,247.56 rising to $117,500.75",
+      "source": "Lease -- 7658 Fishel (no P&L in folder) Tenant 157 LLC.pdf",
       "confidence": "text layer"
     },
     {
       "property": "3540 E 5th",
-      "tenant": "Tenant 154 LLC",
+      "tenant": "Tenant 158 LLC",
       "sf": 35886,
       "term": "2023-04-03 to 2033-07-31 (base rent from 2023-08-01)",
       "rent_schedule_monthly": [
@@ -181,12 +181,12 @@
       ],
       "escalator": "2.5% annual",
       "mgmt_fee_cap": "3% of base annual rent plus adjustment rent",
-      "source": "Lease -- 3540 E 5th Tenant 154 LLC.pdf",
+      "source": "Lease -- 3540 E 5th Tenant 158 LLC.pdf",
       "confidence": "OCR of scan, first pages only; verify against PDF"
     },
     {
       "property": "55 New Plant (EGFLLC)",
-      "tenant": "Tenant 155 LLC",
+      "tenant": "Tenant 159 LLC",
       "sf": 34534,
       "term": "2023-01-01 to 2027-12-31",
       "rent_schedule_monthly": [
@@ -218,7 +218,7 @@
       ],
       "escalator": "3.0% annual",
       "hvac_replacement_recovery": "landlord replaces HVAC, tenant repays 1/120 of cost per month",
-      "source": "Lease -- 55 New Plant (EGFLLC) Tenant 155 LLC.pdf",
+      "source": "Lease -- 55 New Plant (EGFLLC) Tenant 159 LLC.pdf",
       "confidence": "OCR of scan, first pages only; renewal clause not read"
     },
     {

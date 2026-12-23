@@ -21,7 +21,7 @@ import { OWNERSHIP_BLANK_FIELD } from '../../src/analytics/property-basis';
 const TAX = 'Real estate & property tax';
 const baseDs = parsePropertyFinancialsDataset(JSON.parse(readFileSync('fixtures/synthetic/data/property-financials/dataset.json', 'utf8')));
 const snapshot = JSON.parse(readFileSync('fixtures/synthetic/data/snapshots/portfolio.json', 'utf8'));
-const NOW = new Date('2026-10-07T12:00:00Z');
+const NOW = new Date('2026-12-07T12:00:00Z');
 const YEAR = baseDs.meta.as_of.slice(0, 4);
 const PRIOR = String(Number(YEAR) - 1);
 const FULL = Number(baseDs.meta.as_of.slice(5, 7));
@@ -53,7 +53,7 @@ function withTaxDrop(entity: string): PfDataset {
 }
 
 const meta = (staleness: 'fresh' | 'stale') => ({
-  version: 'v03', generated: '2026-10-05', as_of: baseDs.meta.as_of, basis: 'cash', sha256: 'x', csvSha256: null, csvError: null,
+  version: 'v03', generated: '2026-12-05', as_of: baseDs.meta.as_of, basis: 'cash', sha256: 'x', csvSha256: null, csvError: null,
   ageDays: staleness === 'fresh' ? 7 : 90, staleness, stalenessReason: staleness === 'fresh' ? null : 'as-of date is 90 days old (> 45)',
 });
 const loaded = (over: Partial<PfLoadResult>, ds: PfDataset = baseDs): PfLoadResult =>
@@ -150,10 +150,13 @@ describe('pfCrosscheckInsights', () => {
     const SOLAR = '1851 South Club Solar';
     const solarId = ENTITY_TO_CANONICAL[SOLAR]!.id;
     const master = CANON_PROPERTIES.find((p) => p.id === solarId)!.ownershipPct;
-    /** Solar tax YTD forced from $100,000 to $40,000: a $60,000 gap at 100%. */
+    /** Solar tax YTD forced from $100,000 to $40,000: a $60,000 gap at 100%. Its file ends in Sep 2026, and a
+     *  short year raises no alert, so both years are marked complete here. */
     const solarDrop = (): PfDataset => {
       const ds = structuredClone(baseDs);
       const h = ds.history[SOLAR as keyof typeof ds.history]!;
+      h.ytd[PRIOR]!.n = FULL;
+      h.ytd[YEAR]!.n = FULL;
       h.ytd[PRIOR]!.cats[TAX] = 100_000;
       h.ytd[YEAR]!.cats[TAX] = 40_000;
       return ds;

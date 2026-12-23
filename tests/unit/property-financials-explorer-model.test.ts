@@ -74,21 +74,21 @@ describe('cagr (calc lib)', () => {
 });
 
 describe('periodGroups', () => {
-  it('monthly entity: full years, partial early years labelled, Jan-Sep pair from the dataset periods', () => {
+  it('monthly entity: full years, partial early years labelled, Jan-Nov pair from the dataset periods', () => {
     const g = periodGroups(D, 'FVC');
-    expect(g.map((x) => x.label)).toEqual(['2022 (8 mo)', '2023 (10 mo)', '2024', '2025', 'Jan-Sep 25', 'Jan-Sep 26']);
+    expect(g.map((x) => x.label)).toEqual(['2022 (8 mo)', '2023 (10 mo)', '2024', '2025', 'Jan-Nov 25', 'Jan-Nov 26']);
     expect(g.filter((x) => x.partial).map((x) => x.key)).toEqual(['2022', '2023']);
   });
 
-  it('years with fewer than the minimum months are dropped; the current calendar year only appears as Jan-Sep', () => {
+  it('years with fewer than the minimum months are dropped; the current calendar year only appears as Jan-Nov', () => {
     const g = periodGroups(D, '3034 Westerville');
     expect(g.map((x) => x.key)).toEqual(['2025', 'S25', 'S26']);
     expect(EXPLORER_RULES.minMonthsForYear).toBe(4);
   });
 
-  it('no Jan-Sep pair (Livingston has 3 months of 2025) → current year shown as a partial year', () => {
+  it('no Jan-Nov pair (Livingston has 5 months of its year to date) → current year shown as a partial year', () => {
     const g = periodGroups(D, '3883 Livingston');
-    expect(g.map((x) => x.label)).toEqual(['2025 (6 mo)', '2026 (9 mo)']);
+    expect(g.map((x) => x.label)).toEqual(['2025 (6 mo)', '2026 (11 mo)']);
     expect(g.every((x) => x.partial)).toBe(true);
   });
 
@@ -125,7 +125,7 @@ describe('periodGroups', () => {
     expect(c.reason).toMatch(/zero or negative/);
   });
 
-  it('Jan-Sep 26 compares only with Jan-Sep 25', () => {
+  it('Jan-Nov 26 compares only with Jan-Nov 25', () => {
     const g = periodGroups(D, '1100 Rarig');
     const s26 = g.find((x) => x.key === 'S26')!;
     expect(s26.prev?.key).toBe('S25');
@@ -144,14 +144,14 @@ describe('property cards', () => {
     // Latest FULL year per entity (Livingston has only a partial 2026); the NOI is that year's.
     const latest: Record<PfEntityId, string> = {
       '1100 Rarig': '2025', '1900 Broadway': '2025', '29000 Info Lane': '2025', '3034 Westerville': '2025', '3540 E 5th': '2025',
-      '3883 Livingston': '2026 (9 mo)', '9050 Red Branch': '2025', '9620 State 350': '2025', FVC: '2025',
+      '3883 Livingston': '2026 (11 mo)', '9050 Red Branch': '2025', '9620 State 350': '2025', FVC: '2025',
       '2203-2207 Northwood': '2025', '1851 South Club Solar': '2025', '55 New Plant (EGFLLC)': '2025',
     };
     for (const c of cards) {
       const label = latest[c.id];
       expect(c.periodLabel, c.id).toBe(label);
       // against the ratified value lock, not the dataset's own history block (that would be circular)
-      const noi = label === '2026 (9 mo)' ? G.latestNoi[c.id]!.noi : G.noi[c.id]!.FY2025;
+      const noi = label === '2026 (11 mo)' ? G.latestNoi[c.id]!.noi : G.noi[c.id]!.FY2025;
       expect(Math.round(c.noi!), c.id).toBe(noi);
     }
   });
@@ -221,7 +221,7 @@ describe('buildExplorer: every property', () => {
     const s26 = y.columns.findIndex((c) => c.key === 'S26');
     const row = y.perSf.find((r) => r.label === 'NOI per SF')!;
     expect(row.cells[s26]!.value.value).toBeCloseTo(D.history['1100 Rarig'].ytd['2026']!.noi / 21_000, 10);
-    expect(row.cells[s26]!.note).toBe('9 mo');
+    expect(row.cells[s26]!.note).toBe('11 mo');
   });
 
   it('no per-SF anything for the solar entity', () => {
@@ -468,10 +468,10 @@ describe('rent schedule normalization (lease panel)', () => {
 });
 
 describe('What changed and why', () => {
-  it('pairs: Jan-Sep first, then years newest first; labels from the data', () => {
+  it('pairs: Jan-Nov first, then years newest first; labels from the data', () => {
     const w = whyView(D, '9050 Red Branch');
     expect(w.pairs[0]!.key).toBe('YTD26');
-    expect(w.pairs[0]!.label).toBe('Jan-Sep 2026 vs Jan-Sep 2025');
+    expect(w.pairs[0]!.label).toBe('Jan-Nov 2026 vs Jan-Nov 2025');
     expect(w.pairs[1]!.key).toBe('2025');
     expect(w.pairs[1]!.label).toBe('2025 vs 2024');
   });
@@ -499,8 +499,8 @@ describe('What changed and why', () => {
     expect(tax.helps).toBe(false);
   });
 
-  it('a partial period never forms a pair (same guard as periodGroups): Livingston Jan-Sep 2025 has 3 of 9 months', () => {
-    expect(D.history['3883 Livingston'].ytd['2025']!.n).toBe(3);
+  it('a partial period never forms a pair (same guard as periodGroups): Livingston Jan-Nov 2025 has 5 of 11 months', () => {
+    expect(D.history['3883 Livingston'].ytd['2025']!.n).toBe(5);
     expect(D.history['3883 Livingston'].drv.YTD26).toBeDefined(); // the dataset carries the drivers; the view must still refuse
     const w = whyView(D, '3883 Livingston');
     expect(w.pairs).toEqual([]);
@@ -509,14 +509,14 @@ describe('What changed and why', () => {
     const short = { ...D, history: { ...D.history, '1100 Rarig': { ...h, yr: { ...h.yr, '2024': { ...h.yr['2024']!, n: 11 } } } } };
     expect(whyView(short, '1100 Rarig').pairs.map((p) => p.key)).toEqual(['YTD26']);
     expect(whyView(D, '1100 Rarig').pairs.map((p) => p.key)).toEqual(['YTD26', '2025']);
-    // A short current Jan-Sep window drops the YTD pair.
+    // A short current Jan-Nov window drops the YTD pair.
     const shortYtd = { ...D, history: { ...D.history, '1100 Rarig': { ...h, ytd: { ...h.ytd, '2026': { ...h.ytd['2026']!, n: 8 } } } } };
     expect(whyView(shortYtd, '1100 Rarig').pairs.map((p) => p.key)).toEqual(['2025']);
     // Every pair that IS shown compares complete windows.
     for (const id of PF_ENTITY_IDS) {
       for (const p of whyView(D, id).pairs) {
         const hh = D.history[id];
-        if (p.key === 'YTD26') expect([hh.ytd['2025']!.n, hh.ytd['2026']!.n]).toEqual([9, 9]);
+        if (p.key === 'YTD26') expect([hh.ytd['2025']!.n, hh.ytd['2026']!.n]).toEqual([11, 11]);
         else if (hh.monthly) expect([hh.yr[String(Number(p.key) - 1)]!.n, hh.yr[p.key]!.n]).toEqual([12, 12]);
         else expect([hh.yr[String(Number(p.key) - 1)]!.partial, hh.yr[p.key]!.partial]).toEqual([false, false]);
       }
@@ -604,14 +604,14 @@ describe('computed insights (rules from the artifact, thresholds in EXPLORER_RUL
     expect(heads('3883 Livingston')).toContain('Short history');
   });
 
-  it('driver insights never quote a partial comparison: Livingston (Jan-Sep 2025 = 3 months) has none; Rarig keeps its YTD26 drivers', () => {
+  it('driver insights never quote a partial comparison: Livingston (Jan-Nov 2025 = 5 months) has none; Rarig keeps its YTD26 drivers', () => {
     expect(heads('3883 Livingston').some((x) => x.startsWith('Driver: '))).toBe(false);
     expect(heads('1100 Rarig').some((x) => x.startsWith('Driver: '))).toBe(true);
-    // Shortening Rarig's current Jan-Sep window to 8 months removes its YTD26 driver insights too.
+    // Shortening Rarig's current Jan-Nov window to 8 months removes its YTD26 driver insights too.
     const h = D.history['1100 Rarig'];
     const shortYtd = { ...D, history: { ...D.history, '1100 Rarig': { ...h, ytd: { ...h.ytd, '2026': { ...h.ytd['2026']!, n: 8 } } } } };
     const after = explorerInsights(shortYtd, '1100 Rarig').filter((i) => i.heading.startsWith('Driver: '));
-    for (const i of after) expect(i.text).not.toMatch(/Jan-Sep 2026/);
+    for (const i of after) expect(i.text).not.toMatch(/Jan-Nov 2026/);
   });
 
   it('a threshold edit moves the rule (vacancy threshold 0.8 drops Rarig)', () => {
@@ -689,7 +689,7 @@ describe('L1: recovery "+10 points" sensitivity is ONE number per entity', () =>
   // synthetic copy), so these tests force the low branch and check WHAT is quoted.
   const lowRules = { ...EXPLORER_RULES, recovery: { ...EXPLORER_RULES.recovery, lowRatio: Number.POSITIVE_INFINITY } };
 
-  it('entities with a recovery lever quote the lever value and its period (9620: the TTM Sep-26 lever, not its own-period figure)', () => {
+  it('entities with a recovery lever quote the lever value and its period (9620: the TTM Nov-26 lever, not its own-period figure)', () => {
     const levers = computeLevers(D);
     let seen = 0;
     for (const def of LEVERS) {

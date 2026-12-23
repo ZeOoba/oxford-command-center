@@ -103,7 +103,7 @@ describe('property-financials contract: the committed dataset', () => {
     expect(Object.keys(parsed.account_movers).sort()).toEqual([...PF_MONTHLY_ENTITY_IDS].sort());
     expect(Object.keys(parsed.history).sort()).toEqual([...PF_ENTITY_IDS].sort());
     expect(Object.keys(parsed.sf).sort()).toEqual([...PF_ENTITY_IDS].sort());
-    expect(parsed.meta.version).toBe('v07');
+    expect(parsed.meta.version).toBe('v08');
     expect(parsed.insights.length).toBeGreaterThan(0);
     expect(parsed.leases.length).toBeGreaterThan(0);
     expect(parsed.data_quality.length).toBeGreaterThan(0);

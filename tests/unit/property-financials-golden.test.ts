@@ -108,7 +108,7 @@ describe('golden normalized NOI (USD, rounded)', () => {
       expect(per[lock.period], `${id}/${lock.period}`).toBeDefined();
       expect(Math.round(per[lock.period]!.noi), `${id}/${lock.period}`).toBe(lock.noi);
     }
-    // monthly entities: the history Jan-Sep 2026 block agrees with the locked YTD26 figure
+    // monthly entities: the history Jan-Nov 2026 block agrees with the locked YTD26 figure
     for (const id of PF_MONTHLY_ENTITY_IDS) {
       expect(G.latestNoi[id]!.period, id).toBe('YTD26');
       expect(Math.round(D.history[id].ytd['2026']!.noi), `${id} history ytd 2026`).toBe(G.latestNoi[id]!.noi);
@@ -147,7 +147,7 @@ describe('golden normalized NOI (USD, rounded)', () => {
 
   // v03.2 prepaid-rent ruling (2026-10-06): base rent and opex do not touch the excluded rows; only the
   // same-store NOI change moved.
-  it('same-store Jan-Sep 2026 vs Jan-Sep 2025: base rent, opex excl. RE tax and NOI changes equal the value lock', () => {
+  it('same-store Jan-Nov 2026 vs Jan-Nov 2025: base rent, opex excl. RE tax and NOI changes equal the value lock', () => {
     const sum = (per: 'YTD25' | 'YTD26', f: (x: PfMonthlyProperty['periods']['YTD25']) => number) =>
       SAME_STORE.reduce((a, id) => a + f(monthlyProp(id).periods[per]), 0);
     const baseRent = pctChange(sum('YTD25', (x) => x.base_rent), sum('YTD26', (x) => x.base_rent));
@@ -180,7 +180,8 @@ describe('period rules', () => {
   it('flags partial periods from the dataset (Westerville FY2024 = 3 months, annual 2026 = 5.4 months)', () => {
     expect(isPartialPeriod('FY2024', monthlyProp('3034 Westerville').periods.FY2024.n_months, D.meta.periods)).toBe(true);
     expect(isPartialPeriod('FY2025', monthlyProp('3034 Westerville').periods.FY2025.n_months, D.meta.periods)).toBe(false);
-    expect(isPartialPeriod('TTM25', monthlyProp('3034 Westerville').periods.TTM25.n_months, D.meta.periods)).toBe(true); // 11 of 12
+    expect(isPartialPeriod('TTM25', monthlyProp('3034 Westerville').periods.TTM25.n_months, D.meta.periods)).toBe(false); // complete since Nov 2026
+    expect(isPartialPeriod('TTM25', monthlyProp('3883 Livingston').periods.TTM25.n_months, D.meta.periods)).toBe(true); // 5 of 12
     expect(isPartialPeriod('YTD26_partial_thru_2026-06-12', 5.4, D.meta.periods)).toBe(true);
     expect(partialReason('FY2024', 3, D.meta.periods)).toBe('partial period: 3 of 12 months');
     expect(partialReason('FY2024', 12, D.meta.periods)).toBeNull();
@@ -206,9 +207,9 @@ describe('period rules', () => {
     // The dataset agrees: it carries null for that comparison.
     expect(w.yoy.FY2025_vs_FY2024).toBeNull();
     // Reversed roles (current partial) also refuse.
-    const r2 = yoy({ current: 1, prior: 1, currentPeriod: { id: 'YTD26', n_months: 8 }, priorPeriod: { id: 'YTD25', n_months: 9 }, windows: D.meta.periods });
+    const r2 = yoy({ current: 1, prior: 1, currentPeriod: { id: 'YTD26', n_months: 8 }, priorPeriod: { id: 'YTD25', n_months: 11 }, windows: D.meta.periods });
     expect(r2.value).toBeNull();
-    expect(r2.reason).toMatch(/8 of 9 months/);
+    expect(r2.reason).toMatch(/8 of 11 months/);
   });
 
   it('a zero or negative base NEVER produces a percent', () => {
@@ -226,12 +227,11 @@ describe('period rules', () => {
   });
 
   /**
-   * Known dataset deviation from the rule: 9620 State 350 TTM26 vs TTM25 NOI carries a percent in the
-   * file although TTM25 NOI is negative. A percent on a negative base is meaningless; the module
-   * shows n/m there. Pinned so a refreshed dataset that drops the figure makes this list shrink
-   * visibly rather than silently.
+   * A percent on a negative base is meaningless; the module shows n/m there even if the file carries
+   * one. 9620 State 350 TTM26 vs TTM25 NOI was such a case through Sep 2026; its TTM25 NOI is positive
+   * from Nov 2026, so the list is empty. Pinned so a refresh that brings one back is noticed.
    */
-  const NEGATIVE_BASE_YOY_IN_DATASET = ['9620 State 350/TTM26_vs_TTM25/noi'];
+  const NEGATIVE_BASE_YOY_IN_DATASET: string[] = [];
   const negativeBaseCarried: string[] = [];
 
   it('full-period YoY matches the dataset yoy block to its 2-dp rounding for every monthly entity', () => {
@@ -265,7 +265,7 @@ describe('period rules', () => {
     }
   });
 
-  it('the only dataset percent on a non-positive base is the pinned 9620 TTM NOI case', () => {
+  it('no dataset percent sits on a non-positive base', () => {
     expect(negativeBaseCarried).toEqual(NEGATIVE_BASE_YOY_IN_DATASET);
   });
 
@@ -280,15 +280,16 @@ describe('period rules', () => {
 // -------------------------------------------------------------------------------------------------
 
 describe('per-SF', () => {
-  it('divides by CURRENT total SF and never annualizes a 9-month period', () => {
+  it('divides by CURRENT total SF and never annualizes a part-year period', () => {
     const r = monthlyProp('1100 Rarig');
     const ytd = perSf(r.periods.YTD26.base_rent, r.sf);
     expect(ytd.value).toBeCloseTo(r.periods.YTD26.base_rent / 21_000, 10);
     const fy = perSf(r.periods.FY2025.base_rent, r.sf);
     expect(r.periods.FY2025.base_rent).toBeCloseTo(pfGolden().locks.rarigBaseRentFy2025, 2); // value lock
     expect(fy.value).toBeCloseTo(pfGolden().locks.rarigBaseRentFy2025 / 21_000, 6);
-    // 9-month figure is ~3/4 of the annual, not scaled up to it.
-    expect((ytd.value ?? 0) < (fy.value ?? 0)).toBe(true);
+    // The 11-month figure is not scaled up to 12 months.
+    expect(r.periods.YTD26.n_months).toBe(11);
+    expect(Math.abs(ytd.value! - (r.periods.YTD26.base_rent * (12 / 11)) / 21_000)).toBeGreaterThan(0.01);
   });
 
   it('is n/m without square footage', () => {
@@ -549,22 +550,22 @@ describe('THRESHOLDS + ragStatus', () => {
     expect(evaluationInputs(r, D.meta.periods).rentRunRateGrowth).toBe(r.base_rent_runrate_q3.yoy_2026);
     expect(v.utilityGrowth).toBeCloseTo(r.periods.YTD26.opex_by.Utilities / r.periods.YTD25.opex_by.Utilities - 1, 10);
     expect(v.repairsGrowth).toBeCloseTo(r.periods.YTD26.opex_by['Repairs & maintenance'] / r.periods.YTD25.opex_by['Repairs & maintenance'] - 1, 10);
-    // Livingston: no Q3-2025 -> run-rate n/m. Its Jan-Sep 2025 window holds only 3 of 9 months, so the
+    // Livingston: no Q3-2025 -> run-rate n/m. Its Jan-Nov 2025 window holds only 5 of 11 months, so the
     // utility / repairs growth is n/m for the PARTIAL PERIOD — not the $1,000 floor, which the repairs
-    // prior base clears. A 3-month vs 9-month comparison would read as a huge swing; the partial rule
+    // prior base clears. A 5-month vs 11-month comparison would read as a huge swing; the partial rule
     // refuses before any arithmetic.
     const liv = monthlyProp('3883 Livingston');
     const l = evaluationInputs(liv, D.meta.periods, D.monthly['3883 Livingston']);
     expect(l.rentRunRateGrowth).toBeNull();
     const ly = liv.periods.YTD25.opex_by;
-    expect(liv.periods.YTD25.n_months).toBe(3);
+    expect(liv.periods.YTD25.n_months).toBe(5);
     expect(ly.Utilities).toBeGreaterThan(0);
     expect(ly['Repairs & maintenance']).toBeGreaterThan(THRESHOLDS.repairsGrowth.minPriorBase ?? 0);
     expect(l.utilityGrowth).toBeNull();
     expect(l.repairsGrowth).toBeNull();
     const lr = evaluationResults(liv, D.meta.periods, D.monthly['3883 Livingston']);
-    expect(lr.utilityGrowth.reason).toBe('YTD25: partial period: 3 of 9 months');
-    expect(lr.repairsGrowth.reason).toBe('YTD25: partial period: 3 of 9 months');
+    expect(lr.utilityGrowth.reason).toBe('YTD25: partial period: 5 of 11 months');
+    expect(lr.repairsGrowth.reason).toBe('YTD25: partial period: 5 of 11 months');
   });
 
   it('changing ONE threshold flips exactly the cells it governs and nothing else', () => {

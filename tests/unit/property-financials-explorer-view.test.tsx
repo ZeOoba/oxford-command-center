@@ -187,7 +187,7 @@ describe('rules on the page', () => {
     expect(screen.getByTestId('pf-missing-months').textContent).toMatch(/Oct 2024/);
   });
 
-  it('YoY table: partial columns are n/m, Jan-Sep $/SF marked "9 mo", SF note cites current total SF', () => {
+  it('YoY table: partial columns are n/m, Jan-Nov $/SF marked "11 mo", SF note cites current total SF', () => {
     renderExplorer(`?view=explorer&p=FVC`);
     const t = screen.getByTestId('pf-yoy');
     const head = [...t.querySelectorAll('thead th')].map((th) => th.textContent);
@@ -195,16 +195,16 @@ describe('rules on the page', () => {
     expect(col).toBeGreaterThan(0);
     const noiRow = [...t.querySelectorAll('tbody tr')].find((r) => r.firstElementChild!.textContent === 'NOI')!;
     expect(noiRow.children[col]!.querySelector('.pf-nm')).not.toBeNull();
-    expect(t.textContent).toContain('9 mo');
+    expect(t.textContent).toContain('11 mo');
     expect(screen.getByText(/divide each period by current total building SF \(109,657 SF/)).toBeTruthy();
   });
 });
 
 describe('M1: stacked opex total is signed', () => {
-  it('9620 State 350 Jan-Sep 26: label and data-table Total show the opex NET of the tax credit, not the gross stack', () => {
+  it('9620 State 350 Jan-Nov 26: label and data-table Total show the opex NET of the tax credit, not the gross stack', () => {
     renderExplorer(`?view=explorer&p=${encodeURIComponent('9620 State 350')}`);
     const chart = screen.getByTestId('pf-stacked-bars');
-    const row = [...chart.querySelectorAll('details tbody tr')].find((r) => r.firstElementChild!.textContent === 'Jan-Sep 26')!;
+    const row = [...chart.querySelectorAll('details tbody tr')].find((r) => r.firstElementChild!.textContent === 'Jan-Nov 26')!;
     // Figures come from the dataset (synthetic in CI, real where present: ruling 2026-11-10).
     const y = D.history['9620 State 350'].ytd['2026']!;
     const credit = y.cats['Real estate & property tax']!;
@@ -255,7 +255,7 @@ describe('interaction', () => {
   it('"What changed and why": period selector switches the comparison; nature tags carry [INFERRED]', () => {
     renderExplorer(`?view=explorer&p=${encodeURIComponent('1100 Rarig')}`);
     const why = screen.getByTestId('pf-why');
-    expect(within(why).getByText(/Effect on NOI by line, Jan-Sep 2026 vs Jan-Sep 2025/)).toBeTruthy();
+    expect(within(why).getByText(/Effect on NOI by line, Jan-Nov 2026 vs Jan-Nov 2025/)).toBeTruthy();
     expect(within(why).getAllByText('[INFERRED] from monthly timing').length).toBeGreaterThan(0);
     fireEvent.change(within(why).getByLabelText('Comparison'), { target: { value: '2025' } });
     expect(within(why).getByText(/Effect on NOI by line, 2025 vs 2024/)).toBeTruthy();
@@ -289,7 +289,7 @@ describe('interaction', () => {
     const group = tl.querySelector('.ck-chart-focus') as HTMLElement;
     fireEvent.focus(group);
     const tip = within(tl).getByRole('status');
-    expect(tip.textContent).toMatch(/Sep 2026/);
+    expect(tip.textContent).toMatch(/Nov 2026/);
     expect(tip.textContent).toMatch(/Base rent \$/);
     expect(tip.textContent).toMatch(/Opex excl. tax/);
   });

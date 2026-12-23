@@ -68,16 +68,16 @@ describe('masthead + view strip', () => {
     renderModule();
     expect(screen.getByRole('heading', { level: 1, name: 'Property Financials' })).toBeTruthy();
     const meta = screen.getByTestId('pf-meta');
-    expect(within(meta).getByText('Cash basis · data through 30 Sep 2026')).toBeTruthy();
-    expect(within(meta).queryByText(/excluded/)).toBeNull(); // v07 excludes nothing
-    expect(within(meta).getByText('Prepared 30 Nov 2026')).toBeTruthy();
+    expect(within(meta).getByText('Cash basis · data through 30 Nov 2026')).toBeTruthy();
+    expect(within(meta).queryByText(/excluded/)).toBeNull(); // nothing is excluded
+    expect(within(meta).getByText('Prepared 22 Dec 2026')).toBeTruthy();
     expect(within(meta).getByText(/Normalized NOI/)).toBeTruthy();
     expect(within(meta).queryByText(/STALE/)).toBeNull();
   });
 
   it('a stale dataset says so in the masthead', () => {
     renderModule('', { data: response({ meta: { ...response().meta!, ageDays: 12, staleness: 'stale' } }) });
-    expect(screen.getByText(/STALE · 12 days since 30 Sep 2026/)).toBeTruthy();
+    expect(screen.getByText(/STALE · 12 days since 30 Nov 2026/)).toBeTruthy();
   });
 
   it('six views in a role=tablist; ?view= selects; arrow keys move the selection into the URL', () => {
@@ -132,7 +132,7 @@ describe('Overview (real dataset)', () => {
     expect(within(tile(/^Base rent,/)).queryByText(pfGolden().sameStoreYtd.baseRent)).toBeNull();
     expect(within(tile(/^Opex excl\. RE tax,/)).queryByText(pfGolden().sameStoreYtd.opexExTax)).toBeNull();
     expect(screen.getByTestId('pf-partial-note').textContent).toBe(
-      'Percent changes are n/m: 1100 Rarig: partial period: 8 of 9 months. The dollar bars compare unequal month counts; read them as indicative only.',
+      'Percent changes are n/m: 1100 Rarig: partial period: 8 of 11 months. The dollar bars compare unequal month counts; read them as indicative only.',
     );
   });
 
@@ -160,7 +160,7 @@ describe('Overview (real dataset)', () => {
     fireEvent.focus(group);
     fireEvent.keyDown(group, { key: 'ArrowLeft' });
     const tip = within(group).getByRole('status');
-    expect(tip.textContent).toMatch(/^Aug 2026Base rent \$[\d,]+\/mo/);
+    expect(tip.textContent).toMatch(/^Oct 2026Base rent \$[\d,]+\/mo/);
     expect(screen.getByTestId('ck-crosshair')).toBeTruthy();
     expect(screen.getAllByText('Data table').length).toBeGreaterThanOrEqual(2);
     // diverging bars: every bar is a focusable mark with a tooltip; both directions in the legend
@@ -277,8 +277,8 @@ describe('Scorecard (real dataset)', () => {
     expect(toggle.getAttribute('aria-expanded')).toBe('true');
     const detail = screen.getByTestId('pf-detail-FVC');
     expect(within(detail).getByText('NOI (normalized)')).toBeTruthy();
-    expect(within(detail).getByText(/Largest account movers, Jan-Sep 26 vs Jan-Sep 25/)).toBeTruthy();
-    expect(within(detail).getByText(/Monthly base rent, Jan 2024 to Sep 2026/)).toBeTruthy();
+    expect(within(detail).getByText(/Largest account movers, Jan-Nov 26 vs Jan-Nov 25/)).toBeTruthy();
+    expect(within(detail).getByText(/Monthly base rent, Jan 2024 to Nov 2026/)).toBeTruthy();
     expect(within(detail).getAllByText('High').length).toBeGreaterThan(0);
     fireEvent.click(within(detail).getByRole('button', { name: 'Open full property view' }));
     const q = new URLSearchParams(lastSearch);
@@ -292,7 +292,7 @@ describe('Scorecard (real dataset)', () => {
     const detail = screen.getByTestId('pf-detail-3883 Livingston');
     const notes = within(detail).getAllByTestId('pf-movers-nm');
     expect(notes.map((n) => n.textContent)).toEqual([
-      'Largest account movers, Jan-Sep 26 vs Jan-Sep 25: n/m (partial period: 3 of 9 months (Jan-Sep 25)); a year-over-year account comparison needs both periods complete.',
+      'Largest account movers, Jan-Nov 26 vs Jan-Nov 25: n/m (partial period: 5 of 11 months (Jan-Nov 25)); a year-over-year account comparison needs both periods complete.',
       'Largest account movers, FY25 vs FY24: n/m (partial period: 6 of 12 months (FY25)); a year-over-year account comparison needs both periods complete.',
     ]);
     // a complete entity still lists its movers, no n/m note
@@ -302,10 +302,10 @@ describe('Scorecard (real dataset)', () => {
 
   it('M3: margin / opex ratio / fee columns name their period; an annual-only row marks its different period', () => {
     const { container } = renderModule('?view=scorecard');
-    for (const name of ['NOI margin, TTM Sep-26', 'Opex / revenue, TTM Sep-26', 'Mgmt fee, TTM Sep-26']) expect(screen.getByRole('button', { name })).toBeTruthy();
+    for (const name of ['NOI margin, TTM Nov-26', 'Opex / revenue, TTM Nov-26', 'Mgmt fee, TTM Nov-26']) expect(screen.getByRole('button', { name })).toBeTruthy();
     const cell = (id: string, col: string) => rowFor(container, id).querySelector(`td[data-col="${col}"]`) as HTMLElement;
-    expect(cell('FVC', 'margin').getAttribute('title')).toBe('NOI margin, TTM Sep-26');
-    expect(cell('FVC', 'opexRatio').getAttribute('title')).toBe('Opex / revenue, TTM Sep-26');
+    expect(cell('FVC', 'margin').getAttribute('title')).toBe('NOI margin, TTM Nov-26');
+    expect(cell('FVC', 'opexRatio').getAttribute('title')).toBe('Opex / revenue, TTM Nov-26');
     expect(cell('FVC', 'margin').querySelector('small')).toBeNull();
     const annual = cell('55 New Plant (EGFLLC)', 'margin');
     expect(annual.getAttribute('title')).toBe('NOI margin, FY25');

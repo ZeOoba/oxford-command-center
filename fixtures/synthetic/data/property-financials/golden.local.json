@@ -2,48 +2,48 @@
   "note": "Value lock: written only by `npm run golden:ratify` from the data in place. Never edit by hand.",
   "noi": {
     "1100 Rarig": {
-      "FY2024": 124817,
-      "FY2025": 131818
+      "FY2024": 120208,
+      "FY2025": 118945
     },
     "1900 Broadway": {
-      "FY2024": 234746,
+      "FY2024": 223089,
       "FY2025": 223501
     },
     "29000 Info Lane": {
-      "FY2024": 363914,
-      "FY2025": 361298
+      "FY2024": 436864,
+      "FY2025": 429983
     },
     "3034 Westerville": {
       "FY2024": 6892,
-      "FY2025": 124148
+      "FY2025": 91623
     },
     "3540 E 5th": {
       "FY2024": 318335,
-      "FY2025": 292081
+      "FY2025": 321790
     },
     "3883 Livingston": {
       "FY2024": 0,
-      "FY2025": -15836
+      "FY2025": 3767
     },
     "9050 Red Branch": {
       "FY2024": 1878624,
       "FY2025": 2375878
     },
     "9620 State 350": {
-      "FY2024": -165609,
-      "FY2025": 91863
+      "FY2024": -59236,
+      "FY2025": 228139
     },
     "FVC": {
       "FY2024": 1090641,
       "FY2025": 1548539
     },
     "2203-2207 Northwood": {
-      "FY2024": 29555,
+      "FY2024": 106902,
       "FY2025": 328021
     },
     "1851 South Club Solar": {
       "FY2024": 100638,
-      "FY2025": 145374
+      "FY2025": 110492
     },
     "55 New Plant (EGFLLC)": {
       "FY2024": 248145,
@@ -51,54 +51,54 @@
     }
   },
   "mgmtFeeTtm26": {
-    "1100 Rarig": 0.035504592464245865,
-    "1900 Broadway": 0.03620946346950812,
-    "29000 Info Lane": 0.029324941333335054,
-    "3034 Westerville": 0.053845410532100846,
-    "3540 E 5th": 0.03857551898432047,
-    "3883 Livingston": 0.0703582897971284,
-    "9050 Red Branch": 0.018317461535437972,
-    "9620 State 350": 0.03944388531051275,
-    "FVC": 0.01915370826417326,
-    "2203-2207 Northwood": 0.05254481492944968,
+    "1100 Rarig": 0.037503128122315155,
+    "1900 Broadway": 0.04579565676182739,
+    "29000 Info Lane": 0.025289658744887332,
+    "3034 Westerville": 0.05012859056883217,
+    "3540 E 5th": 0.03412943434695623,
+    "3883 Livingston": 0.034751363398935683,
+    "9050 Red Branch": 0.015536427323131485,
+    "9620 State 350": 0.03122542347280594,
+    "FVC": 0.01616294231884954,
+    "2203-2207 Northwood": 0.05341764741956302,
     "1851 South Club Solar": 0
   },
   "latestNoi": {
     "1100 Rarig": {
       "period": "YTD26",
-      "noi": 106303
+      "noi": 132994
     },
     "1900 Broadway": {
       "period": "YTD26",
-      "noi": 128932
+      "noi": 186577
     },
     "29000 Info Lane": {
       "period": "YTD26",
-      "noi": 274504
+      "noi": 417762
     },
     "3034 Westerville": {
       "period": "YTD26",
-      "noi": 134262
+      "noi": 186500
     },
     "3540 E 5th": {
       "period": "YTD26",
-      "noi": 231111
+      "noi": 285205
     },
     "3883 Livingston": {
       "period": "YTD26",
-      "noi": 60428
+      "noi": 90615
     },
     "9050 Red Branch": {
       "period": "YTD26",
-      "noi": 2293743
+      "noi": 2876887
     },
     "9620 State 350": {
       "period": "YTD26",
-      "noi": 303184
+      "noi": 362076
     },
     "FVC": {
       "period": "YTD26",
-      "noi": 1299377
+      "noi": 1796755
     },
     "2203-2207 Northwood": {
       "period": "YTD26",
@@ -114,12 +114,12 @@
     }
   },
   "locks": {
-    "rentStepEvents": 66,
-    "rarigOpex2025": 78369.13,
+    "rentStepEvents": 69,
+    "rarigOpex2025": 91241.62,
     "rarigBaseRentFy2025": 164436.36,
     "rarigRunRateQ3": {
       "q3_2025": 160824.12,
-      "q3_2026": 201182.76
+      "q3_2026": 210012.88
     },
     "credit9620ReTaxS26": -51646.23,
     "credit3540Grounds2024": -15504.15,
@@ -127,10 +127,10 @@
       "current": 16946.86,
       "next": 17540
     },
-    "recovery9620Lever": 20208.653000000002,
-    "pool29000TenPoints": 17332.938000000002,
+    "recovery9620Lever": 6406.4890000000005,
+    "pool29000TenPoints": 10620.901,
     "rev09Impact": 2058,
-    "exp07Lever": 41887.30555
+    "exp07Lever": 41972.9617
   },
   "leaseRun": {
     "401-sunburst-hwy-cambridge-md": {
@@ -347,8 +347,8 @@
     }
   },
   "sameStoreYtd": {
-    "baseRent": "+23.0%",
-    "opexExTax": "+28.3%",
-    "noi": "+22.8%"
+    "baseRent": "+21.1%",
+    "opexExTax": "+13.3%",
+    "noi": "+23.8%"
   }
 }

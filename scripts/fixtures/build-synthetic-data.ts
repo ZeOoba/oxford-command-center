@@ -195,7 +195,8 @@ const GENERIC = new Set(
     'blvd boulevard route way place circle north south east west northeast northwest southeast southwest suite unit units building ' +
     'buildings portfolio jr sr ii iii iv mr mrs ms dr st rd ln ct pkwy loan loans note notes share borrower lender ' +
     'internal oxford financial finance funding fund funds bancorp savings federal credit union county city state ' +
-    'township twp common pleas case foreclosure'
+    'township twp common pleas case foreclosure ' +
+    'all off paid balance contract removal exterior floor basement insulation conditioning carpet clear community limited full'
   ).split(/\s+/),
 );
 
@@ -1362,7 +1363,8 @@ class PfModel {
         const cat = String(row['c'] ?? '');
         const line = `acct:|${pfLine(cat)}|${String(row['a'] ?? '')}`;
         const year = pfYear(y);
-        const nm = /^\d{4}$/.test(y) ? 12 : 9;
+        // months of the year-to-date row itself; a prior-year base spans the same window
+        const nm = /^\d{4}$/.test(y) ? 12 : (num(this.obj('history', id, 'ytd', `20${y.slice(3)}`)?.['n']) ?? 12);
         if (field === 'p') return this.annual(key, id, line, year - 1, nm, sign, 0);
         return this.annual(key, id, line, year, nm, sign, 0);
       }
@@ -1738,9 +1740,11 @@ function opexToSign(cats: Obj, revenue: number, realNoi: number | null, key: str
 
 /**
  * Monthly entities: a period's NOI is the sum of its months, so its sign is restored at month level.
- * The months whose real NOI was negative (the loss months, a sign) get their drawn opex scaled by one
- * multiplier per entity, searched upward from 1 until every month-derived period NOI has its real
- * sign. Only signs are read from the real file.
+ * First every month gets its own real NOI sign (opexToSign), so the loss months read back from the
+ * synthetic file are the real ones and the file rebuilds to itself.
+ * The loss months (real NOI negative) then get their drawn opex scaled up by one multiplier per entity,
+ * and the other months' scaled down only if needed, until every month-derived period NOI has its real
+ * sign; it throws if none does. Only signs are read from the real file.
  */
 function retainMonthlyNoiSigns(real: Obj, syn: Obj): void {
   const periodsMeta = ((real['meta'] as Obj | undefined)?.['periods'] as Obj | undefined) ?? {};
@@ -1749,9 +1753,17 @@ function retainMonthlyNoiSigns(real: Obj, syn: Obj): void {
     if ((pv as Obj)['kind'] !== 'monthly') continue;
     const rm = (((real['monthly'] as Obj | undefined) ?? {})[id] as Obj | undefined) ?? {};
     const sm = (((syn['monthly'] as Obj | undefined) ?? {})[id] as Obj | undefined) ?? {};
+    const rev = (m: string): number => {
+      const row = (sm[m] as Obj | undefined) ?? {};
+      // A transcribed entity's month carries revenue with no component split.
+      return REV.some((f) => num(row[f])) ? REV.reduce((a, f) => a + (num(row[f]) ?? 0), 0) : (num(row['revenue']) ?? 0);
+    };
+    for (const m of Object.keys(rm)) {
+      const ob = (sm[m] as Obj | undefined)?.['opex_by'] as Obj | undefined;
+      if (ob) opexToSign(ob, rev(m), num((rm[m] as Obj)['noi']), `pf/${id}/${m}/noi-sign`);
+    }
     const loss = new Set(Object.keys(rm).filter((m) => (num((rm[m] as Obj)['noi']) ?? 0) < 0));
     if (!loss.size) continue;
-    const rev = (m: string): number => REV.reduce((a, f) => a + (num((sm[m] as Obj | undefined)?.[f]) ?? 0), 0);
     const opex = (m: string): number => Object.values(((sm[m] as Obj | undefined)?.['opex_by'] as Obj | undefined) ?? {}).reduce<number>((a, v) => a + (num(v) ?? 0), 0);
     const checks: Array<{ months: string[]; sign: number }> = [];
     for (const [per, rp] of Object.entries(((pv as Obj)['periods'] as Obj | undefined) ?? {})) {
@@ -1760,19 +1772,56 @@ function retainMonthlyNoiSigns(real: Obj, syn: Obj): void {
       const sumReal = months.reduce((a, m) => a + (num((rm[m] as Obj | undefined)?.['noi']) ?? 0), 0);
       if (rn !== null && rn !== 0 && months.length && held(rn, sumReal, 0.006 * months.length + 0.01)) checks.push({ months, sign: Math.sign(rn) });
     }
-    const ok = (mult: number): boolean =>
-      checks.every(({ months, sign }) => Math.sign(months.reduce((a, m) => a + rev(m) - opex(m) * (loss.has(m) ? mult : 1), 0)) === sign);
-    let mult = 1;
-    for (let k = 0; k <= 400; k++) {
-      if (ok(1 + 0.05 * k)) {
-        mult = 1 + 0.05 * k;
-        break;
-      }
-    }
-    if (mult === 1) continue;
-    for (const m of loss) {
+    const ok = (mult: number, profitMult: number): boolean =>
+      checks.every(({ months, sign }) => Math.sign(roundTo(months.reduce((a, m) => a + rev(m) - opex(m) * (loss.has(m) ? mult : profitMult), 0), 2)) === sign);
+    const scaleMonth = (m: string, f: number): void => {
       const ob = ((sm[m] as Obj | undefined)?.['opex_by'] as Obj | undefined) ?? {};
-      for (const c of Object.keys(ob)) if (num(ob[c]) !== null) ob[c] = roundTo(num(ob[c])! * mult, 2);
+      for (const c of Object.keys(ob)) if (num(ob[c]) !== null) ob[c] = roundTo(num(ob[c])! * f, 2);
+    };
+    // Raise the loss months' opex and, only if that alone cannot work (a profitable period dragged below
+    // zero by its loss months), also lower the profit months'. Fail rather than ship a flipped sign.
+    let found: [number, number] | null = null;
+    for (let j = 0; j < 20 && !found; j++) {
+      for (let k = 0; k <= 400 && !found; k++) if (ok(1 + 0.05 * k, 1 - 0.05 * j)) found = [1 + 0.05 * k, 1 - 0.05 * j];
+    }
+    if (!found) throw new Error(`[synthetic] ${id}: no opex scaling gives every period its real NOI sign`);
+    for (const m of Object.keys(sm)) {
+      const f = loss.has(m) ? found[0] : found[1];
+      if (f !== 1) scaleMonth(m, f);
+    }
+  }
+}
+
+/** A history month's revenue, opex, tax and base rent = the same month's monthly row, in whole dollars.
+ *  Checks first that every month kept its real NOI sign. History years with no matching period stay independent draws. */
+function fixHistoryMonths(real: Obj, syn: Obj): void {
+  const at = (o: Obj, ...path: string[]): Obj => path.reduce<Obj>((a, k) => (a[k] as Obj | undefined) ?? {}, o);
+  const LINES: Record<string, (row: Obj) => number | null> = {
+    rv: (row) => num(row['revenue']),
+    ox: (row) => num(row['opex']),
+    br: (row) => num(row['base_rent']),
+    tx: (row) => num(at(row, 'opex_by')['Real estate & property tax']),
+  };
+  for (const [id, rows] of Object.entries(at(real, 'monthly'))) {
+    for (const [m, r] of Object.entries(rows as Obj)) {
+      const want = Math.sign(num((r as Obj)['noi']) ?? 0);
+      const got = Math.sign(num(at(syn, 'monthly', id, m)['noi']) ?? 0);
+      if (want !== got) throw new Error(`[synthetic] ${id} ${m}: the synthetic NOI does not keep the real sign`);
+    }
+  }
+  for (const id of Object.keys(at(real, 'history'))) {
+    const rh = at(real, 'history', id, 'months');
+    const sh = at(syn, 'history', id, 'months');
+    const months = ((rh['g'] as Json[] | undefined) ?? []).map(String);
+    for (const [key, line] of Object.entries(LINES)) {
+      const rs = rh[key] as Json[] | undefined;
+      const ss = sh[key] as Json[] | undefined;
+      if (!rs || !ss) continue;
+      months.forEach((m, i) => {
+        const sv = line(at(syn, 'monthly', id, m));
+        // structure only (never a comparison of real amounts): the builder writes these series as the rounded monthly row
+        if (num(rs[i] ?? null) !== null && sv !== null) ss[i] = roundTo(sv, 0);
+      });
     }
   }
 }
@@ -1981,6 +2030,7 @@ function transformDataset(ctx: Ctx, d: Obj): Obj {
   retainMonthlyNoiSigns(d, out);
   fixPfIdentities(d, out);
   fixPfSums(d, out);
+  fixHistoryMonths(d, out);
   fixPfDetail(d, out);
   fixPortfolioViews(d, out);
   // Rent-step events carry an absolute $ threshold (RENT_STEP_RULES.minDollars): recompute them from

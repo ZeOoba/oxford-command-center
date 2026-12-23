@@ -67,7 +67,7 @@ const PORTFOLIO_YOY: ReadonlyArray<{ id: string; quote: (p: string) => string; w
 ];
 
 /** Signed percentages in Portfolio insights that are about ONE asset (not a portfolio YoY). */
-const SINGLE_ASSET = ['Info Lane is +20% YTD', 'Red Branch +13% in FY2025', 'Red Branch snow +55% YTD', 'Broadway snow contract +53% in FY2025'];
+const SINGLE_ASSET = ['Info Lane is +20% Jan-Sep 2026', 'Red Branch +13% in FY2025', 'Red Branch snow +55% Jan-Sep 2026', 'Broadway snow contract +53% in FY2025'];
 
 describe('curated insights: portfolio YoY recomputed from complete members', () => {
   it('the complete-member sets exclude partial windows (Livingston, Westerville) and lease-up (9620)', () => {
@@ -89,8 +89,8 @@ describe('curated insights: portfolio YoY recomputed from complete members', () 
   it.skipIf(NARRATIVE_SYNTHETIC)('EXP-10 restated: no +21.0% TTM figure summed over partial members; the excluded assets are named', () => {
     const f = curated('EXP-10').finding;
     expect(f).not.toContain('+21.0%');
-    expect(f).toMatch(/Livingston \(3 of 12 months in TTM25\)/);
-    expect(f).toMatch(/Westerville \(11 of 12\)/);
+    expect(f).toMatch(/Livingston \(5 of 12 months in TTM25\)/);
+    expect(f).toMatch(/Westerville and 9620 State 350 \(lease-up\) are outside/);
   });
 
   it.skipIf(NARRATIVE_SYNTHETIC)('every signed percentage in a Portfolio insight is registered (portfolio YoY) or allowlisted (single asset)', () => {

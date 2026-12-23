@@ -85,7 +85,7 @@ describe('lever arithmetic (independent spot-checks from the raw dataset)', () =
 
   it('rent: +1 point on TTM base rent of the nine PM assets', () => {
     expect(r.get('rentGrowth')!.value.value).toBeCloseTo(sumField('TTM26', 'base_rent') * 0.01, 6);
-    expect(r.get('rentGrowth')!.basis).toBe(`Base rent TTM Sep-26 ${usd(sumField('TTM26', 'base_rent'))}`);
+    expect(r.get('rentGrowth')!.basis).toBe(`Base rent TTM Nov-26 ${usd(sumField('TTM26', 'base_rent'))}`);
   });
 
   it('Fishel: $1.00/SF x the lease SF from the dataset leases, with its source cited', () => {
@@ -123,7 +123,7 @@ describe('lever arithmetic (independent spot-checks from the raw dataset)', () =
     const rev = sumField('TTM26', 'revenue');
     const fees = sumOpex('TTM26', 'Management fees');
     expect(r.get('mgmtFee')!.value.value).toBeCloseTo(rev * 0.005, 6);
-    expect(r.get('mgmtFee')!.basis).toBe(`Fees TTM Sep-26 ${usd(fees)} (${((fees / rev) * 100).toFixed(1)}% of revenue)`);
+    expect(r.get('mgmtFee')!.basis).toBe(`Fees TTM Nov-26 ${usd(fees)} (${((fees / rev) * 100).toFixed(1)}% of revenue)`);
   });
 
   it('a partial-period member is EXCLUDED from the sum and named in the basis (FY2025: 3883 Livingston has 6 months)', () => {

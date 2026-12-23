@@ -25,7 +25,7 @@ const REPO_ROOT = resolve(__dirname, '..', '..');
 // PF_DATA_DIR honours PROPERTY_FINANCIALS_DIR (helpers). The CSV written into each temp dir is synthetic:
 // monthly-long.csv is local-only (Gabriel ruling 2026-10-06) and the API only surfaces its hash.
 const DATA_DIR = PF_DATA_DIR;
-const NOW = new Date(2026, 9, 5, 12, 0, 0);
+const NOW = new Date(2026, 11, 5, 12, 0, 0);
 
 /** An insight of the committed dataset, as the router reads it. */
 const datasetInsight = (id: string) =>
@@ -71,9 +71,9 @@ describe('GET /dataset liveSf (T9b part 2 — additive, dataset shape unchanged)
     }) as unknown as LiveSfSnapshot;
 
   it('with a fresh Spine A snapshot: liveSf is spine-a, fresh, carries live SF per entity; the dataset itself is byte-identical to the committed file', async () => {
-    const { app } = setup({ snapshot: async () => snap('2026-10-04') });
+    const { app } = setup({ snapshot: async () => snap('2026-12-04') });
     const body = (await (await app.request('/dataset')).json()) as { dataset: unknown; liveSf: { source: string; stale: boolean; asOf: string; ageDays: number; entries: Record<string, { sf: number | null; leasedSf: number | null; fields: { sf: string } }> } };
-    expect(body.liveSf).toMatchObject({ source: 'spine-a', stale: false, asOf: '2026-10-04', ageDays: 1, staleDays: 7 });
+    expect(body.liveSf).toMatchObject({ source: 'spine-a', stale: false, asOf: '2026-12-04', ageDays: 1, staleDays: 7 });
     expect(body.liveSf.entries['1100 Rarig']).toMatchObject({ sf: 21000, leasedSf: 18900, fields: { sf: 'live', leasedSf: 'live', occupancy: 'live' } });
     expect(body.liveSf.entries['3540 E 5th']!.fields.sf).toBe('static');
     // Structural compare after a JSON round-trip: the committed file holds three Python `-0.0` literals that
@@ -83,10 +83,10 @@ describe('GET /dataset liveSf (T9b part 2 — additive, dataset shape unchanged)
   });
 
   it('with a stale snapshot (> 7 days) the block says STALE and why', async () => {
-    const { app } = setup({ snapshot: async () => snap('2026-09-20') });
+    const { app } = setup({ snapshot: async () => snap('2026-11-20') });
     const body = (await (await app.request('/dataset')).json()) as { liveSf: { stale: boolean; staleReason: string; ageDays: number } };
     expect(body.liveSf).toMatchObject({ stale: true, ageDays: 15 });
-    expect(body.liveSf.staleReason).toMatch(/2026-09-20 is 15 day\(s\) old/);
+    expect(body.liveSf.staleReason).toMatch(/2026-11-20 is 15 day\(s\) old/);
   });
 
   it('with no snapshot it falls back to the dataset and labels it "static dataset (2026-10-02)"; the route never fails on a snapshot error', async () => {
@@ -94,7 +94,7 @@ describe('GET /dataset liveSf (T9b part 2 — additive, dataset shape unchanged)
     const body = (await (await app.request('/dataset')).json()) as { liveSf: { source: string; label: string; staleReason: string } };
     expect(body.liveSf).toMatchObject({ source: 'static-dataset', label: 'static dataset (2026-10-02)' });
     expect(body.liveSf.staleReason).toMatch(/no snapshot/);
-    const { app: missing } = setup({ dataset: false, snapshot: async () => snap('2026-10-05') });
+    const { app: missing } = setup({ dataset: false, snapshot: async () => snap('2026-12-05') });
     const res = await missing.request('/dataset');
     expect(res.status).toBe(200);
     expect(((await res.json()) as { liveSf: { source: string } }).liveSf.source).toBe('spine-a');
@@ -109,7 +109,7 @@ describe('GET /dataset', () => {
     const body = (await res.json()) as Record<string, unknown> & { dataset: { insights: unknown[] }; meta: Record<string, unknown> };
     expect(body.availability).toBe('ok');
     expect(body.dataset.insights).toHaveLength(57);
-    expect(body.meta).toMatchObject({ version: 'v07', as_of: '2026-09-30', basis: 'cash', ageDays: 5, staleness: 'fresh' });
+    expect(body.meta).toMatchObject({ version: 'v08', as_of: '2026-11-30', basis: 'cash', ageDays: 5, staleness: 'fresh' });
     expect(body.meta.sha256).toMatch(/^[0-9a-f]{64}$/);
     expect(body.meta.csvSha256).toMatch(/^[0-9a-f]{64}$/);
   });
