@@ -126,7 +126,7 @@ function pmSum(d: PfDataset, period: StandardPeriodId, pick: (f: PfPeriodFigures
     const p = d.properties[id];
     if (p.kind !== 'monthly') continue;
     const f = p.periods[period];
-    const partial = partialReason(period, f.n_months);
+    const partial = partialReason(period, f.n_months, d.meta.periods);
     if (partial !== null) {
       excluded.push(`${id} (${partial})`);
       continue;
@@ -157,7 +157,7 @@ function uniformStep(lease: PfLease): number | null {
 
 function leverValue(def: LeverDef, d: PfDataset): { base: number | null; value: MetricResult; basis: string; sf: number | null } {
   const b = def.base;
-  const per = (p: StandardPeriodId) => periodLabel(p);
+  const per = (p: StandardPeriodId) => periodLabel(p, d.meta.periods);
   switch (b.kind) {
     case 'pmField': {
       const { total, excluded } = pmSum(d, b.period, (f) => f[b.field]);
@@ -181,7 +181,7 @@ function leverValue(def: LeverDef, d: PfDataset): { base: number | null; value: 
       const f = (p.periods as Record<StandardPeriodId, PfPeriodFigures>)[b.period];
       const pool = recoveryPool(f.opex_by);
       const basis = `${per(b.period)} pool ${usd(pool)}`;
-      const partial = partialReason(b.period, f.n_months);
+      const partial = partialReason(b.period, f.n_months, d.meta.periods);
       if (partial !== null) return { base: pool, value: notMeaningful(partial), basis, sf: null };
       return { base: pool, value: ok(pool * def.rate), basis, sf: null };
     }

@@ -169,25 +169,25 @@ describe('golden normalized NOI (USD, rounded)', () => {
 
 describe('period rules', () => {
   it('knows the expected month count of every period family', () => {
-    expect(expectedMonths('FY2024')).toBe(12);
-    expect(expectedMonths('TTM26')).toBe(12);
-    expect(expectedMonths('YTD25')).toBe(9);
-    expect(expectedMonths('YTD26_partial_thru_2026-06-12')).toBe(12);
-    expect(expectedMonths('Q3-2026')).toBeNull();
+    expect(expectedMonths('FY2024', D.meta.periods)).toBe(12);
+    expect(expectedMonths('TTM26', D.meta.periods)).toBe(12);
+    expect(expectedMonths('YTD25', D.meta.periods)).toBe(D.meta.periods.YTD25.months.length);
+    expect(expectedMonths('YTD26_partial_thru_2026-06-12', D.meta.periods)).toBe(12);
+    expect(expectedMonths('Q3-2026', D.meta.periods)).toBeNull();
     expect(periodFamily('YTD26_partial_thru_2026-06-12')).toBe('ANNUAL_PARTIAL');
   });
 
   it('flags partial periods from the dataset (Westerville FY2024 = 3 months, annual 2026 = 5.4 months)', () => {
-    expect(isPartialPeriod('FY2024', monthlyProp('3034 Westerville').periods.FY2024.n_months)).toBe(true);
-    expect(isPartialPeriod('FY2025', monthlyProp('3034 Westerville').periods.FY2025.n_months)).toBe(false);
-    expect(isPartialPeriod('TTM25', monthlyProp('3034 Westerville').periods.TTM25.n_months)).toBe(true); // 11 of 12
-    expect(isPartialPeriod('YTD26_partial_thru_2026-06-12', 5.4)).toBe(true);
-    expect(partialReason('FY2024', 3)).toBe('partial period: 3 of 12 months');
-    expect(partialReason('FY2024', 12)).toBeNull();
+    expect(isPartialPeriod('FY2024', monthlyProp('3034 Westerville').periods.FY2024.n_months, D.meta.periods)).toBe(true);
+    expect(isPartialPeriod('FY2025', monthlyProp('3034 Westerville').periods.FY2025.n_months, D.meta.periods)).toBe(false);
+    expect(isPartialPeriod('TTM25', monthlyProp('3034 Westerville').periods.TTM25.n_months, D.meta.periods)).toBe(true); // 11 of 12
+    expect(isPartialPeriod('YTD26_partial_thru_2026-06-12', 5.4, D.meta.periods)).toBe(true);
+    expect(partialReason('FY2024', 3, D.meta.periods)).toBe('partial period: 3 of 12 months');
+    expect(partialReason('FY2024', 12, D.meta.periods)).toBeNull();
     for (const id of PF_MONTHLY_ENTITY_IDS) {
       for (const per of STANDARD_PERIODS) {
         const n = monthlyProp(id).periods[per].n_months;
-        expect(isPartialPeriod(per, n)).toBe(n < (expectedMonths(per) ?? 0));
+        expect(isPartialPeriod(per, n, D.meta.periods)).toBe(n < (expectedMonths(per, D.meta.periods) ?? 0));
       }
     }
   });
@@ -199,13 +199,14 @@ describe('period rules', () => {
       prior: w.periods.FY2024.noi,
       currentPeriod: { id: 'FY2025', n_months: w.periods.FY2025.n_months },
       priorPeriod: { id: 'FY2024', n_months: w.periods.FY2024.n_months },
+      windows: D.meta.periods,
     });
     expect(r.value).toBeNull();
     expect(r.reason).toMatch(/partial period: 3 of 12 months/);
     // The dataset agrees: it carries null for that comparison.
     expect(w.yoy.FY2025_vs_FY2024).toBeNull();
     // Reversed roles (current partial) also refuse.
-    const r2 = yoy({ current: 1, prior: 1, currentPeriod: { id: 'YTD26', n_months: 8 }, priorPeriod: { id: 'YTD25', n_months: 9 } });
+    const r2 = yoy({ current: 1, prior: 1, currentPeriod: { id: 'YTD26', n_months: 8 }, priorPeriod: { id: 'YTD25', n_months: 9 }, windows: D.meta.periods });
     expect(r2.value).toBeNull();
     expect(r2.reason).toMatch(/8 of 9 months/);
   });
@@ -240,7 +241,7 @@ describe('period rules', () => {
         const row = p.yoy[cmp as keyof typeof p.yoy];
         const cur = p.periods[current];
         const pri = p.periods[prior];
-        const partial = isPartialPeriod(current, cur.n_months) || isPartialPeriod(prior, pri.n_months);
+        const partial = isPartialPeriod(current, cur.n_months, D.meta.periods) || isPartialPeriod(prior, pri.n_months, D.meta.periods);
         if (row === null) {
           // The dataset only nulls a comparison when a side is partial or has no revenue base.
           expect(partial || pri.revenue <= 0, `${id}/${cmp} null without a reason`).toBe(true);
@@ -248,7 +249,7 @@ describe('period rules', () => {
         }
         expect(partial, `${id}/${cmp} has a yoy but a partial side`).toBe(false);
         for (const k of ['base_rent', 'revenue', 'opex', 'noi'] as const) {
-          const r = yoy({ current: cur[k], prior: pri[k], currentPeriod: { id: current, n_months: cur.n_months }, priorPeriod: { id: prior, n_months: pri.n_months } });
+          const r = yoy({ current: cur[k], prior: pri[k], currentPeriod: { id: current, n_months: cur.n_months }, priorPeriod: { id: prior, n_months: pri.n_months }, windows: D.meta.periods });
           const exp = row[k];
           if (pri[k] <= 0) {
             // Rule beats dataset: a non-positive base never yields a percent, even where the
@@ -532,7 +533,7 @@ describe('THRESHOLDS + ragStatus', () => {
 
   it('evaluationInputs reproduces the artifact scorecard inputs (TTM26 ratios, Q3 run-rate, YTD growth with the $1,000 prior guard)', () => {
     const r = monthlyProp('1100 Rarig');
-    const v = evaluationInputs(r, D.monthly['1100 Rarig']);
+    const v = evaluationInputs(r, D.meta.periods, D.monthly['1100 Rarig']);
     const t = r.periods.TTM26;
     expect(v.noiMargin).toBeCloseTo(t.noi / t.revenue, 10);
     expect(v.opexExTaxRatio).toBeCloseTo((t.opex - t.opex_by[RE_TAX]) / t.revenue, 10);
@@ -545,7 +546,7 @@ describe('THRESHOLDS + ragStatus', () => {
     expect(r.base_rent_runrate_q3.q3_2026!).toBeCloseTo(rr.q3_2026, 2);
     expect(v.rentRunRateGrowth).toBeCloseTo(rr.q3_2026 / rr.q3_2025 - 1, 6);
     // Without the cube the artifact's displayed (2-dp) run-rate growth is used.
-    expect(evaluationInputs(r).rentRunRateGrowth).toBe(r.base_rent_runrate_q3.yoy_2026);
+    expect(evaluationInputs(r, D.meta.periods).rentRunRateGrowth).toBe(r.base_rent_runrate_q3.yoy_2026);
     expect(v.utilityGrowth).toBeCloseTo(r.periods.YTD26.opex_by.Utilities / r.periods.YTD25.opex_by.Utilities - 1, 10);
     expect(v.repairsGrowth).toBeCloseTo(r.periods.YTD26.opex_by['Repairs & maintenance'] / r.periods.YTD25.opex_by['Repairs & maintenance'] - 1, 10);
     // Livingston: no Q3-2025 -> run-rate n/m. Its Jan-Sep 2025 window holds only 3 of 9 months, so the
@@ -553,7 +554,7 @@ describe('THRESHOLDS + ragStatus', () => {
     // prior base clears. A 3-month vs 9-month comparison would read as a huge swing; the partial rule
     // refuses before any arithmetic.
     const liv = monthlyProp('3883 Livingston');
-    const l = evaluationInputs(liv, D.monthly['3883 Livingston']);
+    const l = evaluationInputs(liv, D.meta.periods, D.monthly['3883 Livingston']);
     expect(l.rentRunRateGrowth).toBeNull();
     const ly = liv.periods.YTD25.opex_by;
     expect(liv.periods.YTD25.n_months).toBe(3);
@@ -561,13 +562,13 @@ describe('THRESHOLDS + ragStatus', () => {
     expect(ly['Repairs & maintenance']).toBeGreaterThan(THRESHOLDS.repairsGrowth.minPriorBase ?? 0);
     expect(l.utilityGrowth).toBeNull();
     expect(l.repairsGrowth).toBeNull();
-    const lr = evaluationResults(liv, D.monthly['3883 Livingston']);
+    const lr = evaluationResults(liv, D.meta.periods, D.monthly['3883 Livingston']);
     expect(lr.utilityGrowth.reason).toBe('YTD25: partial period: 3 of 9 months');
     expect(lr.repairsGrowth.reason).toBe('YTD25: partial period: 3 of 9 months');
   });
 
   it('changing ONE threshold flips exactly the cells it governs and nothing else', () => {
-    const inputs = Object.fromEntries(PF_MONTHLY_ENTITY_IDS.map((id) => [id, evaluationInputs(monthlyProp(id), D.monthly[id])]));
+    const inputs = Object.fromEntries(PF_MONTHLY_ENTITY_IDS.map((id) => [id, evaluationInputs(monthlyProp(id), D.meta.periods, D.monthly[id])]));
     const before = Object.fromEntries(PF_MONTHLY_ENTITY_IDS.map((id) => [id, ragMatrix(inputs[id]!, THRESHOLDS)])) as Record<string, Record<string, RagStatus>>;
     // Raise the NOI-margin green floor from 65% to just above the smallest green margin in THIS
     // dataset (real or synthetic, whose margins are its own draws), so the

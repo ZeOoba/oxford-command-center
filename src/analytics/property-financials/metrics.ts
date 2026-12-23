@@ -15,7 +15,7 @@ import type {
   PfRentStepEvent,
   PfSfEntry,
 } from '@contracts/property-financials';
-import { notMeaningful, ok, partialReason, type MetricResult } from './periods';
+import { notMeaningful, ok, partialReason, type MetricResult, type PeriodWindows } from './periods';
 import { THRESHOLDS, type EvaluationTestId, type EvaluationThreshold } from './thresholds';
 
 const RE_TAX: OpexCategory = 'Real estate & property tax';
@@ -61,9 +61,12 @@ export function yoy(args: {
   prior: number | null | undefined;
   currentPeriod: PeriodWindow;
   priorPeriod: PeriodWindow;
+  /** The dataset's meta.periods. */
+  windows: PeriodWindows;
 }): MetricResult {
+  const { windows } = args;
   for (const side of [args.currentPeriod, args.priorPeriod]) {
-    const reason = partialReason(side.id, side.n_months);
+    const reason = partialReason(side.id, side.n_months, windows);
     if (reason !== null) return notMeaningful(`${side.id}: ${reason}`);
   }
   return pctChange(args.prior, args.current);
@@ -74,7 +77,7 @@ export function yoy(args: {
 // -------------------------------------------------------------------------------------------------
 
 /**
- * amount / CURRENT total SF. Never annualizes: a Jan-Sep amount yields a 9-month $/SF
+ * amount / CURRENT total SF. Never annualizes: a year-to-date amount yields a part-year $/SF
  * (data-dictionary.md v03 "Rules").
  */
 export function perSf(amount: number | null | undefined, totalSf: number | null | undefined): MetricResult {
@@ -339,13 +342,13 @@ export function rentStepEvents(
 // -------------------------------------------------------------------------------------------------
 
 /**
- * Jan-Sep growth: rule 1 first (a partial period on EITHER side never produces a YoY — periods.ts),
+ * Year-to-date growth: rule 1 first (a partial period on EITHER side never produces a YoY — periods.ts),
  * then the test's prior-base floor. The order matters for the reason shown: Livingston's 3-month 2025
  * window is refused as partial, not as a small base.
  */
-function growthWithFloor(prior: PeriodWindow & { amount: number }, current: PeriodWindow & { amount: number }, floor: number): MetricResult {
+function growthWithFloor(prior: PeriodWindow & { amount: number }, current: PeriodWindow & { amount: number }, floor: number, windows: PeriodWindows): MetricResult {
   for (const side of [current, prior]) {
-    const reason = partialReason(side.id, side.n_months);
+    const reason = partialReason(side.id, side.n_months, windows);
     if (reason !== null) return notMeaningful(`${side.id}: ${reason}`);
   }
   if (!(prior.amount > floor)) return notMeaningful(`prior-period base is $${Math.round(floor).toLocaleString('en-US')} or less`);
@@ -361,14 +364,16 @@ type ThresholdConfig = Readonly<Record<EvaluationTestId, EvaluationThreshold>>;
 /**
  * The eight evaluation-test inputs for one monthly property, exactly as the reference artifact
  * computes them, each as a MetricResult so an n/m carries its reason: ratios on TTM26, run-rate
- * Q3-26 vs Q3-25, utility / repairs growth Jan-Sep vs Jan-Sep — n/m when either Jan-Sep window is
+ * Q3-26 vs Q3-25, utility / repairs growth year to date vs year to date — n/m when either window is
  * partial (rule 1), then gated on a prior base above the test's minPriorBase (read from the
  * `thresholds` passed in, so the guard and the RAG boundaries come from one config).
+ *
+ * `windows` is the dataset's meta.periods: what a complete year to date means.
  *
  * Pass the property's monthly cube to compute the run-rate growth exactly; without it the
  * dataset's 2-dp `base_rent_runrate_q3.yoy_2026` is used (what the artifact displays).
  */
-export function evaluationResults(p: PfMonthlyProperty, monthly?: MonthlyBaseRent, thresholds: ThresholdConfig = THRESHOLDS): Record<EvaluationTestId, MetricResult> {
+export function evaluationResults(p: PfMonthlyProperty, windows: PeriodWindows, monthly?: MonthlyBaseRent, thresholds: ThresholdConfig = THRESHOLDS): Record<EvaluationTestId, MetricResult> {
   const t = p.periods.TTM26;
   const y25 = p.periods.YTD25;
   const y26 = p.periods.YTD26;
@@ -377,7 +382,7 @@ export function evaluationResults(p: PfMonthlyProperty, monthly?: MonthlyBaseRen
     { id: 'YTD26', n_months: y26.n_months, amount: y26.opex_by[c] },
   ] as const;
   const noRevenue = 'no revenue in the period';
-  const ttmPartial = partialReason('TTM26', t.n_months);
+  const ttmPartial = partialReason('TTM26', t.n_months, windows);
   const onTtm = (r: MetricResult): MetricResult => (ttmPartial !== null && r.value !== null ? notMeaningful(`TTM: ${ttmPartial}`) : r);
   const runRate: MetricResult = monthly
     ? runRateQ3Table(monthly).yoy_2026
@@ -396,14 +401,14 @@ export function evaluationResults(p: PfMonthlyProperty, monthly?: MonthlyBaseRen
         ? notMeaningful('transcribed category-level series carries no contra-revenue line')
         : onTtm(ratioOf(Math.abs(t.vacancy_waivers), t.base_rent, 'no base rent in the period')),
     rentRunRateGrowth: runRate,
-    utilityGrowth: growthWithFloor(...ytd('Utilities'), thresholds.utilityGrowth.minPriorBase ?? 0),
-    repairsGrowth: growthWithFloor(...ytd('Repairs & maintenance'), thresholds.repairsGrowth.minPriorBase ?? 0),
+    utilityGrowth: growthWithFloor(...ytd('Utilities'), thresholds.utilityGrowth.minPriorBase ?? 0, windows),
+    repairsGrowth: growthWithFloor(...ytd('Repairs & maintenance'), thresholds.repairsGrowth.minPriorBase ?? 0, windows),
   };
 }
 
 /** evaluationResults without the reasons (null = n/m). */
-export function evaluationInputs(p: PfMonthlyProperty, monthly?: MonthlyBaseRent, thresholds: ThresholdConfig = THRESHOLDS): Record<EvaluationTestId, number | null> {
-  const r = evaluationResults(p, monthly, thresholds);
+export function evaluationInputs(p: PfMonthlyProperty, windows: PeriodWindows, monthly?: MonthlyBaseRent, thresholds: ThresholdConfig = THRESHOLDS): Record<EvaluationTestId, number | null> {
+  const r = evaluationResults(p, windows, monthly, thresholds);
   return Object.fromEntries(Object.entries(r).map(([k, v]) => [k, v.value])) as Record<EvaluationTestId, number | null>;
 }
 

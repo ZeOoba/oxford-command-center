@@ -106,7 +106,7 @@ export const THRESHOLDS: Readonly<Record<EvaluationTestId, EvaluationThreshold>>
   utilityGrowth: {
     id: 'utilityGrowth',
     label: 'Utility cost growth',
-    definition: 'Jan-Sep 2026 vs 2025',
+    definition: 'Year to date 2026 vs 2025',
     direction: 'lower-is-better',
     green: 0.05,
     amber: 0.15,
@@ -116,7 +116,7 @@ export const THRESHOLDS: Readonly<Record<EvaluationTestId, EvaluationThreshold>>
   repairsGrowth: {
     id: 'repairsGrowth',
     label: 'Repairs growth',
-    definition: 'Jan-Sep 2026 vs 2025',
+    definition: 'Year to date 2026 vs 2025',
     direction: 'lower-is-better',
     green: 0.1,
     amber: 0.3,

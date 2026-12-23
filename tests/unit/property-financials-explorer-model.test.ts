@@ -266,6 +266,17 @@ describe('buildExplorer: every property', () => {
     expect(models['1100 Rarig'].annualOnlyNote).toBeNull();
   });
 
+  it('the annual-only note names the year-to-date months of the dataset, not a fixed Jan-Sep', () => {
+    const months = (y: number) => Array.from({ length: 11 }, (_, i) => `${y}-${String(i + 1).padStart(2, '0')}`);
+    const nov = structuredClone(D);
+    nov.meta.as_of = '2026-11-30';
+    nov.meta.periods.YTD25.months = months(2025);
+    nov.meta.periods.YTD26.months = months(2026);
+    const note = buildExplorer(nov, '55 New Plant (EGFLLC)').annualOnlyNote;
+    expect(note).toContain('rent-step detection or Jan-Nov comparison here');
+    expect(note).not.toContain('Jan-Sep');
+  });
+
   it('missing-months note from missing_months_since_2024', () => {
     expect(models['3034 Westerville'].missingMonthsNote).toMatch(/Oct 2024/);
     expect(models['3883 Livingston'].missingMonthsNote).toMatch(/Jul 2025/);
@@ -686,7 +697,7 @@ describe('L1: recovery "+10 points" sensitivity is ONE number per entity', () =>
       const lv = levers.find((l) => l.id === def.id)!;
       const text = explorerInsights(D, def.base.entity, lowRules).find((i) => i.heading === 'Recovery')!.text;
       expect(text, def.id).toContain(
-        `Each ${describeLeverRate(def)} recovered is worth ${usd(lv.value.value!, 'f')} a year on the ${periodLabel(def.base.period)} pool (${usd(lv.base!, 'f')}), the Rent & NOI levers figure.`,
+        `Each ${describeLeverRate(def)} recovered is worth ${usd(lv.value.value!, 'f')} a year on the ${periodLabel(def.base.period, D.meta.periods)} pool (${usd(lv.base!, 'f')}), the Rent & NOI levers figure.`,
       );
       seen++;
     }

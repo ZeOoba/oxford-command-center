@@ -37,7 +37,7 @@ describe('generated threshold text', () => {
   });
 
   it('the growth tests state their prior-base guard in the definition, generated from minPriorBase', () => {
-    expect(thresholdDefinition(THRESHOLDS.utilityGrowth)).toBe('Jan-Sep 2026 vs 2025; n/m when either period is partial or the prior-period base is $1,000 or less');
+    expect(thresholdDefinition(THRESHOLDS.utilityGrowth)).toBe('Year to date 2026 vs 2025; n/m when either period is partial or the prior-period base is $1,000 or less');
     expect(thresholdDefinition(THRESHOLDS.noiMargin)).toBe('TTM NOI / revenue');
     expect(thresholdDefinition({ ...THRESHOLDS.repairsGrowth, minPriorBase: 2500 })).toMatch(/\$2,500 or less/);
   });
@@ -70,18 +70,18 @@ describe('generated threshold text', () => {
 describe('evaluationResults (value + n/m reason)', () => {
   it('values equal evaluationInputs for every PM property', () => {
     for (const id of PF_MONTHLY_ENTITY_IDS) {
-      const r = evaluationResults(monthly(id), D.monthly[id]);
-      const v = evaluationInputs(monthly(id), D.monthly[id]);
+      const r = evaluationResults(monthly(id), D.meta.periods, D.monthly[id]);
+      const v = evaluationInputs(monthly(id), D.meta.periods, D.monthly[id]);
       for (const t of EVALUATION_TEST_IDS) expect(r[t].value, `${id}/${t}`).toBe(v[t]);
     }
   });
 
   it('every n/m carries a reason', () => {
-    const l = evaluationResults(monthly('3883 Livingston'), D.monthly['3883 Livingston']);
+    const l = evaluationResults(monthly('3883 Livingston'), D.meta.periods, D.monthly['3883 Livingston']);
     expect(l.rentRunRateGrowth.value).toBeNull();
     expect(l.rentRunRateGrowth.reason).toMatch(/Jul-Sep/);
     for (const id of PF_MONTHLY_ENTITY_IDS) {
-      const r = evaluationResults(monthly(id), D.monthly[id]);
+      const r = evaluationResults(monthly(id), D.meta.periods, D.monthly[id]);
       for (const t of EVALUATION_TEST_IDS) if (r[t].value === null) expect(r[t].reason, `${id}/${t}`).toBeTruthy();
     }
   });
@@ -95,22 +95,22 @@ describe('evaluationResults (value + n/m reason)', () => {
     expect(liv.periods.YTD25.n_months).toBe(3);
     expect(liv.periods.YTD25.opex_by.Utilities).toBeGreaterThan(1000);
     expect(liv.periods.YTD25.opex_by['Repairs & maintenance']).toBeGreaterThan(1000);
-    const r = evaluationResults(liv, D.monthly['3883 Livingston']);
+    const r = evaluationResults(liv, D.meta.periods, D.monthly['3883 Livingston']);
     expect(r.utilityGrowth).toEqual({ value: null, reason: 'YTD25: partial period: 3 of 9 months' });
     expect(r.repairsGrowth).toEqual({ value: null, reason: 'YTD25: partial period: 3 of 9 months' });
     expect(ragStatus('utilityGrowth', r.utilityGrowth.value)).toBe('n');
     expect(ragStatus('repairsGrowth', r.repairsGrowth.value)).toBe('n');
     // A partial CURRENT side refuses too, and the partial reason wins over the floor reason.
     const cur = { ...liv, periods: { ...liv.periods, YTD26: { ...liv.periods.YTD26, n_months: 4 }, YTD25: { ...liv.periods.YTD25, n_months: 9 } } };
-    const c = evaluationResults(cur, D.monthly['3883 Livingston']);
+    const c = evaluationResults(cur, D.meta.periods, D.monthly['3883 Livingston']);
     expect(c.utilityGrowth).toEqual({ value: null, reason: 'YTD26: partial period: 4 of 9 months' });
     const both = { ...liv, periods: { ...liv.periods, YTD25: { ...liv.periods.YTD25, n_months: 3, opex_by: { ...liv.periods.YTD25.opex_by, Utilities: 500 } } } };
-    expect(evaluationResults(both, D.monthly['3883 Livingston']).utilityGrowth.reason).toMatch(/partial period/);
+    expect(evaluationResults(both, D.meta.periods, D.monthly['3883 Livingston']).utilityGrowth.reason).toMatch(/partial period/);
     // Every complete Jan-Sep pair still produces the growth figure (the floor is the only other refusal).
     for (const id of PF_MONTHLY_ENTITY_IDS) {
       const p = monthly(id);
       if (p.periods.YTD25.n_months !== 9 || p.periods.YTD26.n_months !== 9) continue;
-      const u = evaluationResults(p, D.monthly[id]).utilityGrowth;
+      const u = evaluationResults(p, D.meta.periods, D.monthly[id]).utilityGrowth;
       if (p.periods.YTD25.opex_by.Utilities > 1000) expect(u.value, `${id}/utilityGrowth`).toBeCloseTo(p.periods.YTD26.opex_by.Utilities / p.periods.YTD25.opex_by.Utilities - 1, 10);
     }
   });
@@ -120,7 +120,7 @@ describe('evaluationResults (value + n/m reason)', () => {
     const prior = r.periods.YTD25.opex_by.Utilities;
     expect(prior).toBeGreaterThan(1000);
     const raised = { ...THRESHOLDS, utilityGrowth: { ...THRESHOLDS.utilityGrowth, minPriorBase: prior + 1 } };
-    const res = evaluationResults(r, D.monthly['1100 Rarig'], raised).utilityGrowth;
+    const res = evaluationResults(r, D.meta.periods, D.monthly['1100 Rarig'], raised).utilityGrowth;
     expect(res.value).toBeNull();
     expect(res.reason).toMatch(/prior-period base/);
   });
@@ -134,14 +134,14 @@ describe.skipIf(isSynthetic('data/property-financials/dataset.json'))('pinned st
   // figures, and so does the Scorecard table (scorecardRows via ratio(); Scorecard == Evaluation parity
   // is pinned in property-financials-model.test.ts). These three cells therefore differ from the artifact.
   it('the three cells where exact math departs from the artifact', () => {
-    const st = (id: (typeof PF_MONTHLY_ENTITY_IDS)[number], t: EvaluationTestId) => ragStatus(t, evaluationResults(monthly(id), D.monthly[id])[t].value);
+    const st = (id: (typeof PF_MONTHLY_ENTITY_IDS)[number], t: EvaluationTestId) => ragStatus(t, evaluationResults(monthly(id), D.meta.periods, D.monthly[id])[t].value);
     expect(st('3540 E 5th', 'rentRunRateGrowth')).toBe('r'); // just below 0; artifact amber on a rounded 0
     expect(st('3883 Livingston', 'mgmtFeePct')).toBe('a'); // just above 4%; artifact green on a rounded 4%
     expect(st('9620 State 350', 'mgmtFeePct')).toBe('r'); // just above 5%; artifact amber on a rounded 5%
   });
 
   it('a sample of cells that match the artifact', () => {
-    const st = (id: (typeof PF_MONTHLY_ENTITY_IDS)[number], t: EvaluationTestId) => ragStatus(t, evaluationResults(monthly(id), D.monthly[id])[t].value);
+    const st = (id: (typeof PF_MONTHLY_ENTITY_IDS)[number], t: EvaluationTestId) => ragStatus(t, evaluationResults(monthly(id), D.meta.periods, D.monthly[id])[t].value);
     expect(st('1100 Rarig', 'noiMargin')).toBe('g');
     expect(st('1900 Broadway', 'noiMargin')).toBe('a');
     expect(st('9620 State 350', 'noiMargin')).toBe('r');
@@ -161,7 +161,7 @@ describe('mutating a cloned config flips exactly the right cells AND rewrites th
     expect(thresholdText(THRESHOLDS.mgmtFeePct)).toBe('Green ≤ 4.0%, amber 4.0-5.0%, red > 5.0%');
     // The same exactness for a boundary placed just below the largest green fee in THIS dataset, so a
     // flip is observed on any dataset (real or synthetic), never vacuously.
-    const fees = PF_MONTHLY_ENTITY_IDS.map((id) => evaluationResults(monthly(id), D.monthly[id]).mgmtFeePct.value).filter(
+    const fees = PF_MONTHLY_ENTITY_IDS.map((id) => evaluationResults(monthly(id), D.meta.periods, D.monthly[id]).mgmtFeePct.value).filter(
       (v): v is number => v !== null && v > 0 && v <= THRESHOLDS.mgmtFeePct.green,
     );
     expect(fees.length).toBeGreaterThan(0);
@@ -170,7 +170,7 @@ describe('mutating a cloned config flips exactly the right cells AND rewrites th
     const flips = (cfg: Record<EvaluationTestId, EvaluationThreshold>): number => {
       let flipped = 0;
       for (const id of PF_MONTHLY_ENTITY_IDS) {
-        const res = evaluationResults(monthly(id), D.monthly[id], cfg);
+        const res = evaluationResults(monthly(id), D.meta.periods, D.monthly[id], cfg);
         for (const t of EVALUATION_TEST_IDS) {
           const before = ragStatus(t, res[t].value, THRESHOLDS);
           const after = ragStatus(t, res[t].value, cfg);
