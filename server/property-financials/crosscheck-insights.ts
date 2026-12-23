@@ -65,8 +65,8 @@ export async function pfCrosscheckInsights(
     const names = new Map(snapshot.properties.map((p) => [p.id, p.name] as const));
     const nameOf = (id: string, entity: string): string => names.get(id) ?? entity;
     // PF is a 100%-basis dataset: alert dollars are the ORA share. The workbook's share wins; an entity with no
-    // workbook row (1851 S Club Solar, held at 25%), or whose ownership cell is blank (the reader flags it and
-    // stores a placeholder 1), takes the ratified property-master share.
+    // workbook row (1851 S Club Solar, held at 25%), or whose ownership cell is blank (flagged by
+    // the reader; an older snapshot stores a placeholder 1 there), takes the ratified property-master share.
     const owns = new Map(CANON_PROPERTIES.map((p) => [p.id, p.ownershipPct] as const));
     for (const p of snapshot.properties) if (typeof p.oxfordOwnPct === 'number' && !hasBlankOwnership(p)) owns.set(p.id, p.oxfordOwnPct);
     const ownOf = (id: string): number => {

@@ -6,8 +6,10 @@ import type ExcelJS from 'exceljs';
 import { slug, type Property, type DataQualityFlag } from '../../../src/contracts/index';
 import { DEBT_SERVICE_SIGN_FIELD, DSCR_DISAGREEMENT, GOVERNOR_INPUT_BLANK_FIELD, GOVERNOR_INPUT_LABEL, GOVERNOR_LENDER_NO_FIGURES_FIELD, LOAN_BALANCE_ISSUE_WORD, LOAN_BALANCE_UNUSABLE_FIELD, type GovernorInputField } from '../../../src/analytics/governor-inputs';
 import { loanBalanceIssue, namesAffiliateLender } from '../../../src/analytics/debt-basis';
+import { canonicalPropertyId } from '../../../src/analytics/property-aliases';
 import { OWNERSHIP_BLANK_FIELD } from '../../../src/analytics/property-basis';
 import { IMPLAUSIBLE_BALANCE_RULE_TEXT } from '../../../src/contracts/loan-plausibility';
+import { CANON_PROPERTIES } from '../../warehouse/property-master';
 import { inferMarket, inferType, isoOrNull, num, row, str } from './cells';
 import { disambiguatePropertyIds } from './ids';
 type Worksheet = ExcelJS.Worksheet;
@@ -225,11 +227,20 @@ export function parseProperties(ws: Worksheet, flags: DataQualityFlag[]): Proper
     prop.flags.push(flag);
     flags.push(flag);
   }
+  // A blank share is filled from the ratified property master here, once, so every reader of oxfordOwnPct
+  // (tax savings, capital allocation, NOI reconcile, tie-out, property page) gets the same share. Looked up by
+  // the name's id through the alias map, not by the disambiguated id, so two rows for one address get the same
+  // share in either order. A property the built-in master does not list keeps the 1.
   for (const prop of pendingOwnershipBlanks) {
+    const master = CANON_PROPERTIES.find((m) => m.id === canonicalPropertyId(slug(prop.name)))?.ownershipPct ?? null;
+    if (master !== null) prop.oxfordOwnPct = master;
     const flag: DataQualityFlag = {
       entity: prop.id,
       field: OWNERSHIP_BLANK_FIELD,
-      issue: 'ownership share is blank or not a number: read as 100%, so Oxford-share figures worked out from it may be overstated until the workbook cell is filled. Property Financials tax and insurance alerts use the property-master share instead',
+      issue:
+        master !== null
+          ? `ownership share is blank or not a number: the property-master share (${+(master * 100).toFixed(2)}%) is used instead. The sheet's own Oxford-share income, NOI and value for this row are worked out from the blank cell and may read $0 until it is filled`
+          : 'ownership share is blank or not a number and the built-in property master does not list this property: read as 100%, so Oxford-share figures worked out from it may be overstated until the workbook cell is filled',
       severity: 'warn',
     };
     prop.flags.push(flag);

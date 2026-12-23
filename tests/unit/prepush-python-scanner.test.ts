@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -39,6 +39,38 @@ const VENDORED = {
   'scripts/hooks/pre-push': '785c91047c2b6aa3bf16e007385366d7d0926abd',
 } as const;
 
+/** Runs every Nth test of the vendored suite from offset i, printing how many the suite holds. The suite file is
+ *  pinned byte-identical, so the split lives here. */
+const PART = [
+  'import sys, unittest',
+  'sys.path.insert(0, sys.argv[1])',
+  'i, n = int(sys.argv[2]), int(sys.argv[3])',
+  'def flat(s):',
+  '    for t in s:',
+  '        if isinstance(t, unittest.TestSuite): yield from flat(t)',
+  '        else: yield t',
+  "tests = list(flat(unittest.defaultTestLoader.loadTestsFromName('test_prepush_confidential_scan')))",
+  "print('discovered', len(tests), flush=True)",
+  'r = unittest.TextTestRunner(verbosity=2).run(unittest.TestSuite(tests[i::n]))',
+  'sys.exit(0 if r.wasSuccessful() else 1)',
+].join('\n');
+const PARTS = 4;
+
+function runPart(py: string, i: number): Promise<{ status: number | null; out: string }> {
+  return new Promise((resolve, reject) => {
+    // No scripts/__pycache__ left in the (often shared) checkout.
+    const child = spawn(py, ['-c', PART, join(ROOT, 'scripts'), String(i), String(PARTS)], {
+      cwd: ROOT,
+      env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' },
+    });
+    let out = '';
+    child.stdout.setEncoding('utf8').on('data', (d: string) => (out += d));
+    child.stderr.setEncoding('utf8').on('data', (d: string) => (out += d));
+    child.on('error', reject);
+    child.on('close', (status) => resolve({ status, out }));
+  });
+}
+
 describe('vendored Python confidential-term scanner', () => {
   it('is byte-identical to the pinned ora-skills copy', () => {
     for (const [path, blob] of Object.entries(VENDORED)) {
@@ -55,21 +87,21 @@ describe('vendored Python confidential-term scanner', () => {
 
   it(
     'passes its own end-to-end suite (real pushes against a synthetic roster)',
-    () => {
+    async () => {
       const py = findPython();
       expect(py, 'no Python 3.8+ on PATH: the pre-push hook blocks every push without one').not.toBeNull();
-      const r = spawnSync(py as string, [join(ROOT, 'scripts', 'test_prepush_confidential_scan.py')], {
-        cwd: ROOT,
-        encoding: 'utf8',
-        maxBuffer: 64 * 1024 * 1024,
-        // No scripts/__pycache__ left in the (often shared) checkout.
-        env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' },
-      });
-      expect(r.status, `${r.stdout}\n${r.stderr}`.slice(-4000)).toBe(0);
-      expect(r.stderr).toMatch(/\nOK/);
+      const parts = await Promise.all(Array.from({ length: PARTS }, (_, i) => runPart(py as string, i)));
+      for (const [i, p] of parts.entries()) expect(p.status, `part ${i}\n${p.out}`.slice(-4000)).toBe(0);
+      // Every test the suite holds ran in exactly one part.
+      const count = (re: RegExp) => parts.map((p) => Number(re.exec(p.out)?.[1] ?? NaN));
+      const discovered = count(/discovered (\d+)/);
+      expect(discovered[0]).toBeGreaterThan(0);
+      expect(new Set(discovered).size).toBe(1);
+      expect(count(/Ran (\d+) tests? in/).reduce((a, n) => a + n, 0)).toBe(discovered[0]);
     },
     // Above the suite-wide 60 s budget on purpose (vitest.config.ts forbids only LOWER per-test
-    // budgets): ~100 real pushes take about 6.5 min on the Windows laptop runner.
+    // budgets): ~100 real pushes, split over 4 processes, take about 4.5 min on a busy Windows laptop. Run as
+    // one process they passed 20 min there (2026-12-22).
     20 * 60_000,
   );
 });
