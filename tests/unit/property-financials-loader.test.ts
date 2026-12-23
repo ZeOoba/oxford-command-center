@@ -19,7 +19,7 @@ import { PF_DATA_DIR, SYNTHETIC_CSV_TEXT, loadDatasetText } from './property-fin
 const DATA_DIR = PF_DATA_DIR;
 const DATASET_TEXT = loadDatasetText();
 const CSV_TEXT = SYNTHETIC_CSV_TEXT;
-const NOW = new Date(2026, 9, 5, 12, 0, 0); // local 2026-10-05 noon
+const NOW = new Date(2026, 11, 5, 12, 0, 0); // local 2026-12-05 noon
 const LOADER_SRC = readFileSync(resolve(__dirname, '..', '..', 'server', 'property-financials', 'loader.ts'), 'utf8');
 const sha = (s: string | Buffer) => createHash('sha256').update(s).digest('hex');
 
@@ -63,12 +63,12 @@ describe('loadPropertyFinancials — happy path', () => {
     expect(r.availability).toBe('ok');
     expect(r.readError).toBeNull();
     expect(r.issues).toEqual([]);
-    expect(r.dataset?.meta.version).toBe('v07');
+    expect(r.dataset?.meta.version).toBe('v08');
     expect(Object.keys(r.dataset!.properties)).toHaveLength(12);
     expect(r.meta).toEqual({
-      version: 'v07',
-      generated: '2026-11-30',
-      as_of: '2026-09-30',
+      version: 'v08',
+      generated: '2026-12-22',
+      as_of: '2026-11-30',
       basis: 'cash',
       sha256: sha(DATASET_TEXT),
       csvSha256: sha(CSV_TEXT),
@@ -82,20 +82,20 @@ describe('loadPropertyFinancials — happy path', () => {
 
   it('staleness flips from fresh to stale after 45 days past as_of', async () => {
     const { deps } = fakeFs();
-    const at45 = await loadPropertyFinancials('mem://stale', new Date(2026, 10, 14, 9), deps);
+    const at45 = await loadPropertyFinancials('mem://stale', new Date(2027, 0, 14, 9), deps);
     expect(at45.meta).toMatchObject({ ageDays: 45, staleness: 'fresh' });
-    const at46 = await loadPropertyFinancials('mem://stale', new Date(2026, 10, 15, 9), deps);
+    const at46 = await loadPropertyFinancials('mem://stale', new Date(2027, 0, 15, 9), deps);
     expect(at46.meta).toMatchObject({ ageDays: 46, staleness: 'stale' });
   });
 
   it('F5: an as_of in the future is STALE with a reason, never fresh forever; one day ahead is clock slack', async () => {
     const { deps } = fakeFs();
-    // as_of 2026-09-30; "now" 2026-09-28 -> ageDays -2
-    const ahead2 = await loadPropertyFinancials('mem://future', new Date(2026, 8, 28, 9), deps);
+    // as_of 2026-11-30; "now" 2026-11-28 -> ageDays -2
+    const ahead2 = await loadPropertyFinancials('mem://future', new Date(2026, 10, 28, 9), deps);
     expect(ahead2.meta).toMatchObject({ ageDays: -2, staleness: 'stale', stalenessReason: 'as-of date is in the future' });
-    const ahead1 = await loadPropertyFinancials('mem://future', new Date(2026, 8, 29, 9), deps);
+    const ahead1 = await loadPropertyFinancials('mem://future', new Date(2026, 10, 29, 9), deps);
     expect(ahead1.meta).toMatchObject({ ageDays: -1, staleness: 'fresh', stalenessReason: null });
-    const old = await loadPropertyFinancials('mem://future', new Date(2026, 10, 15, 9), deps);
+    const old = await loadPropertyFinancials('mem://future', new Date(2027, 0, 15, 9), deps);
     expect(old.meta).toMatchObject({ ageDays: 46, staleness: 'stale', stalenessReason: 'as-of date is 46 days old (> 45)' });
   });
 
@@ -172,9 +172,9 @@ describe('loadPropertyFinancials — missing / unreadable / invalid', () => {
     expect(first.availability).toBe('ok');
     mtime = 2;
     text = JSON.stringify({ ...JSON.parse(DATASET_TEXT), extra: 1 });
-    const r = await loadPropertyFinancials('mem://warm', new Date(2026, 9, 5, 13), deps);
+    const r = await loadPropertyFinancials('mem://warm', new Date(2026, 11, 5, 13), deps);
     expect(r.availability).toBe('ok');
-    expect(r.dataset?.meta.version).toBe('v07');
+    expect(r.dataset?.meta.version).toBe('v08');
     expect(r.readError).toContain('failed schema validation');
     expect(r.readError).toContain('unrecognized_keys');
     expect(r.lastGoodLoadedAt).toBe(NOW.toISOString());
@@ -226,7 +226,7 @@ describe('loadPropertyFinancials — memo', () => {
   it('ageDays/staleness are recomputed on a memo hit (clock moves, file does not)', async () => {
     const { deps } = fakeFs();
     await loadPropertyFinancials('mem://clock', NOW, deps);
-    const later = await loadPropertyFinancials('mem://clock', new Date(2026, 11, 31, 9), deps);
+    const later = await loadPropertyFinancials('mem://clock', new Date(2027, 2, 2, 9), deps);
     expect(later.meta).toMatchObject({ ageDays: 92, staleness: 'stale' });
   });
 });
@@ -262,7 +262,7 @@ describe('monthly-long.csv is local-only (Gabriel ruling 2026-10-06): a checkout
     copyFileSync(join(DATA_DIR, 'dataset.json'), join(dir, 'dataset.json'));
     const r = await loadPropertyFinancials(dir, NOW);
     expect(r.availability).toBe('ok');
-    expect(r.dataset?.meta.version).toBe('v07');
+    expect(r.dataset?.meta.version).toBe('v08');
     expect(r.meta).toMatchObject({ sha256: sha(readFileSync(join(DATA_DIR, 'dataset.json'))), csvSha256: null, csvError: 'monthly-long.csv: stat failed (ENOENT)' });
     expect(JSON.stringify(r)).not.toContain('pf-nocsv-');
   });

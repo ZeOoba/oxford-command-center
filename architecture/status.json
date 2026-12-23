@@ -134,6 +134,15 @@
     "detail": "Architect-owned src/contracts/property-financials.ts edit (entity constants, monthly SF optional for the solar entity, insight type/id widening) acknowledged by Gabriel in-turn 2026-11-30 (scope: phased, data first). Shared infra: .gitignore +2 lines (the new local-only config/transcribed-monthly.csv and its copy rule). No migrations, no governor constants.",
     "last_updated": "2026-11-30T00:00:00Z"
   },
+  "pf-v08-november": {
+    "agent_role": "Engineering (Claude Code) - Gabriel-directed in-turn 2026-12-22",
+    "phase": "Property Financials v08: dataset moves to data through November 2026. Branch data/pf-v08-november.",
+    "status": "in_progress",
+    "blocked_by": null,
+    "review_needed": false,
+    "detail": "Curated meta, date-bound tests, the synthetic fixture generator and the regenerated property-financials fixtures. No src/ or server/ change, no contract change, no migrations, no governor constants. The real files are promoted by hand after merge.",
+    "last_updated": "2026-12-22T00:00:00Z"
+  },
   "live-command-center-updates-c085c8": {
     "agent_role": "Engineering (Claude Code) - Gabriel-directed in-turn 2026-10-31",
     "phase": "Overview signal integrity (design review 2026-10-31 P1, findings 1-5): valuation (cf-hurdle-drag) rows out of Priority Actions + header totals; Results widget default-off (layout v4); lease-expiring band label from member days, group children numbered 1..n, <=7d expiries un-grouped; noun labels on rail/bell attention counts. Touches src/modules/overview/widgets.tsx (filter + registry only), src/modules/insights/insights.logic.ts, src/lib/tier-group.ts, src/modules/alerts/cause-labels.ts, src/brain/alert-cause.ts, src/primitives/TierBoard.tsx (TierItem type only), src/shell/{tab-types,tab-badges,Sidebar,AlertBell}. No architect-owned files, no conditions.ts, no governor constants.",

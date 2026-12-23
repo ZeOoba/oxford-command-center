@@ -43,9 +43,9 @@ describe('F1: Overview same-store views refuse a YoY when any member is partial'
 
   it('a member partial on the CURRENT side: rent + opex KPI changes are n/m naming the member', () => {
     const m = withMonths('1100 Rarig', 'YTD26', 8);
-    expect(portfolioViewPartial(m, 'same_store_YTD26_vs_YTD25')).toBe('1100 Rarig: partial period: 8 of 9 months');
+    expect(portfolioViewPartial(m, 'same_store_YTD26_vs_YTD25')).toBe('1100 Rarig: partial period: 8 of 11 months');
     const k = overviewKpis(m);
-    expect(k.baseRent.change).toEqual({ value: null, reason: '1100 Rarig: partial period: 8 of 9 months' });
+    expect(k.baseRent.change).toEqual({ value: null, reason: '1100 Rarig: partial period: 8 of 11 months' });
     expect(k.opexExTax.change.value).toBeNull();
     expect(k.opexExTax.change.reason).toMatch(/1100 Rarig: partial period/);
     // FY view untouched by a YTD gap
@@ -53,7 +53,7 @@ describe('F1: Overview same-store views refuse a YoY when any member is partial'
   });
 
   it('a member partial on the PRIOR side is refused too; FY view refuses on its own periods', () => {
-    expect(portfolioViewPartial(withMonths('FVC', 'YTD25', 7), 'same_store_YTD26_vs_YTD25')).toBe('FVC: partial period: 7 of 9 months');
+    expect(portfolioViewPartial(withMonths('FVC', 'YTD25', 7), 'same_store_YTD26_vs_YTD25')).toBe('FVC: partial period: 7 of 11 months');
     const fy = withMonths('9050 Red Branch', 'FY2024', 11);
     expect(portfolioViewPartial(fy, 'pm_only_FY2025_vs_FY2024')).toBe('9050 Red Branch: partial period: 11 of 12 months');
     expect(overviewKpis(fy).noiFy.change.value).toBeNull();
@@ -61,7 +61,7 @@ describe('F1: Overview same-store views refuse a YoY when any member is partial'
 
   it('lede degrades: never prints a growth % when a member is partial', () => {
     const lede = overviewLede(withMonths('1100 Rarig', 'YTD26', 8));
-    expect(lede).toMatch(/^Same-store rent growth is not measurable \(1100 Rarig: partial period: 8 of 9 months\), while the change in operating cost excluding real estate tax is not measurable \(1100 Rarig: partial period: 8 of 9 months\)\./);
+    expect(lede).toMatch(/^Same-store rent growth is not measurable \(1100 Rarig: partial period: 8 of 11 months\), while the change in operating cost excluding real estate tax is not measurable \(1100 Rarig: partial period: 8 of 11 months\)\./);
     expect(lede).not.toMatch(/\d+\.\d%/);
   });
 
@@ -69,7 +69,7 @@ describe('F1: Overview same-store views refuse a YoY when any member is partial'
     const m = withMonths('1100 Rarig', 'YTD26', 8);
     const items = opexDeltaItems(m.portfolio.same_store_YTD26_vs_YTD25.view, portfolioViewPartial(m, 'same_store_YTD26_vs_YTD25'));
     expect(items).toHaveLength(8);
-    for (const x of items) expect(x.change).toEqual({ value: null, reason: '1100 Rarig: partial period: 8 of 9 months' });
+    for (const x of items) expect(x.change).toEqual({ value: null, reason: '1100 Rarig: partial period: 8 of 11 months' });
   });
 
   // Rebuilds from the local-only monthly-long.csv (Gabriel ruling 2026-10-06): skipped with a visible marker without it.
@@ -91,18 +91,18 @@ describe('F1: Overview same-store views refuse a YoY when any member is partial'
       }),
       categories: (readJson(resolve(CONFIG_DIR, 'account-mapping.v1.json')) as { categories: { revenue: string[]; opex: string[]; below_line: Record<string, string> } }).categories,
     }) as unknown as PfDataset;
-    expect(built.properties['1100 Rarig'].periods.YTD26.n_months).toBe(8);
+    expect(built.properties['1100 Rarig'].periods.YTD26.n_months).toBe(10);
     const k = overviewKpis(built);
     expect(k.baseRent.change.value).toBeNull();
-    expect(k.baseRent.change.reason).toBe('1100 Rarig: partial period: 8 of 9 months');
+    expect(k.baseRent.change.reason).toBe('1100 Rarig: partial period: 10 of 11 months');
   });
 });
 
 describe('F2: account movers skip entities whose comparison periods are partial', () => {
   it('moverComparisonPartial reads the comparison periods (YTD26/YTD25, FY2025/FY2024)', () => {
     expect(moverComparisonPartial(D, '1100 Rarig', 'YTD26_vs_YTD25')).toBeNull();
-    // committed data: Livingston's YTD25 holds 3 of 9 months; Westerville's FY2024 3 of 12
-    expect(moverComparisonPartial(D, '3883 Livingston', 'YTD26_vs_YTD25')).toBe('partial period: 3 of 9 months (Jan-Sep 25)');
+    // committed data: Livingston's YTD25 holds 5 of 11 months; Westerville's FY2024 3 of 12
+    expect(moverComparisonPartial(D, '3883 Livingston', 'YTD26_vs_YTD25')).toBe('partial period: 5 of 11 months (Jan-Nov 25)');
     expect(moverComparisonPartial(D, '3034 Westerville', 'FY2025_vs_FY2024')).toBe('partial period: 3 of 12 months (FY24)');
     expect(moverComparisonPartial(D, '3034 Westerville', 'YTD26_vs_YTD25')).toBeNull();
   });
@@ -111,7 +111,7 @@ describe('F2: account movers skip entities whose comparison periods are partial'
     const got = topOpexMovers(D);
     const transcribed: string[] = ['2203-2207 Northwood', '1851 South Club Solar'];
     expect(got.rows.some((r) => r.entity === '3883 Livingston' || transcribed.includes(r.entity))).toBe(false);
-    expect(got.excluded.find((e) => e.entity === '3883 Livingston')).toEqual({ entity: '3883 Livingston', label: D.properties['3883 Livingston'].label, reason: 'partial period: 3 of 9 months (Jan-Sep 25)' });
+    expect(got.excluded.find((e) => e.entity === '3883 Livingston')).toEqual({ entity: '3883 Livingston', label: D.properties['3883 Livingston'].label, reason: 'partial period: 5 of 11 months (Jan-Nov 25)' });
     for (const id of transcribed) expect(got.excluded.find((e) => e.entity === id)?.reason, id).toBe('transcribed category-level series, no account detail');
     expect(got.excluded.map((e) => e.entity)).toEqual(['3883 Livingston', ...transcribed].sort((a, b) => PF_MONTHLY_ENTITY_IDS.indexOf(a as never) - PF_MONTHLY_ENTITY_IDS.indexOf(b as never)));
     for (const r of got.rows) expect(moverComparisonPartial(D, r.entity, WATCHLIST_MOVER_RULES.comparison)).toBeNull();
@@ -124,7 +124,7 @@ describe('F2: account movers skip entities whose comparison periods are partial'
     const got = topOpexMovers(m);
     expect(got.rows.some((r) => r.entity === '9620 State 350')).toBe(false);
     expect(got.excluded.map((e) => e.entity)).toEqual(['9620 State 350', '3883 Livingston', ...['2203-2207 Northwood', '1851 South Club Solar']].sort((a, b) => PF_MONTHLY_ENTITY_IDS.indexOf(a as never) - PF_MONTHLY_ENTITY_IDS.indexOf(b as never)));
-    expect(got.excluded.find((e) => e.entity === '9620 State 350')!.reason).toBe('partial period: 8 of 9 months (Jan-Sep 26)');
+    expect(got.excluded.find((e) => e.entity === '9620 State 350')!.reason).toBe('partial period: 8 of 11 months (Jan-Nov 26)');
   });
 
   it('FY comparison rules use the FY periods', () => {

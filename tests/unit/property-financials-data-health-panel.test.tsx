@@ -72,8 +72,8 @@ describe('PfDataHealthPanel — live data health (replaces the artifact’s stat
     renderPanel();
     const facts = screen.getByTestId('pf-dh-facts');
     expect(within(facts).getByText(D.meta.version)).toBeTruthy();
-    expect(within(facts).getByText(/30 Nov 2026/)).toBeTruthy();
-    expect(within(facts).getAllByText(/30 Sep 2026/).length).toBeGreaterThan(0);
+    expect(within(facts).getByText(/22 Dec 2026/)).toBeTruthy();
+    expect(within(facts).getAllByText(/30 Nov 2026/).length).toBeGreaterThan(0);
     expect(within(facts).getByText(/cash/i)).toBeTruthy();
     const sha = within(facts).getByText('ab12cd34ef56');
     expect(sha.getAttribute('title')).toBe(SHA);
@@ -110,14 +110,14 @@ describe('PfDataHealthPanel — live data health (replaces the artifact’s stat
   it('F5: a future as-of reads Stale with the server reason, never a negative day count', () => {
     renderPanel(response({ meta: { ...response().meta!, ageDays: -2, staleness: 'stale', stalenessReason: 'as-of date is in the future' } }));
     const f = screen.getByTestId('pf-dh-freshness');
-    expect(f.textContent).toBe(`Stale · as-of date is in the future (${'30 Sep 2026'}); not current`);
+    expect(f.textContent).toBe(`Stale · as-of date is in the future (${'30 Nov 2026'}); not current`);
     expect(f.textContent).not.toMatch(/-2/);
   });
 
   it('F5: one day ahead (inside the clock slack) reads Fresh with the date, never "-1 days"', () => {
     renderPanel(response({ meta: { ...response().meta!, ageDays: -1, staleness: 'fresh', stalenessReason: null } }));
     const f = screen.getByTestId('pf-dh-freshness');
-    expect(f.textContent).toBe('Fresh · as of 30 Sep 2026');
+    expect(f.textContent).toBe('Fresh · as of 30 Nov 2026');
   });
 
   it('a CSV hash failure shows the sanitized error instead of a sha', () => {

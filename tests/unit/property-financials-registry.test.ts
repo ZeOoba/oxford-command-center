@@ -95,16 +95,16 @@ describeWithAuditCsv('a 12th entity added to the registry + CSV only flows throu
 
   it('appears in properties, monthly, account_movers, history and sf with the full derived shape', () => {
     const p = built.properties![NEW_ID] as Record<string, unknown>;
-    expect(p).toMatchObject({ id: NEW_ID, kind: 'monthly', label: 'Zeta Flex Park (synthetic)', first_month: '2023-10', last_month: '2026-09', sf: 12000, leased_sf: 11000, occupancy: 0.9167 });
+    expect(p).toMatchObject({ id: NEW_ID, kind: 'monthly', label: 'Zeta Flex Park (synthetic)', first_month: '2023-10', last_month: '2026-11', sf: 12000, leased_sf: 11000, occupancy: 0.9167 });
     expect(Object.keys(p.periods as object)).toEqual(['FY2024', 'FY2025', 'YTD25', 'YTD26', 'TTM25', 'TTM26']);
     expect(Object.keys(p.yoy as object)).toEqual(['FY2025_vs_FY2024', 'TTM26_vs_TTM25', 'YTD26_vs_YTD25']);
-    expect(Object.keys(built.monthly![NEW_ID] as object)).toHaveLength(33);
+    expect(Object.keys(built.monthly![NEW_ID] as object)).toHaveLength(35);
     expect(Object.keys(built.account_movers![NEW_ID] as object).sort()).toEqual(['FY2025_vs_FY2024', 'YTD26_vs_YTD25']);
     const h = built.history![NEW_ID] as { monthly: boolean; yr: Record<string, unknown>; drv: Record<string, unknown[]>; ev: unknown[]; months: { g: string[] } };
     expect(h.monthly).toBe(true);
     expect(Object.keys(h.yr)).toEqual(['2023', '2024', '2025', '2026']);
     expect(Object.keys(h.drv)).toEqual(['2025', 'YTD26']);
-    expect(h.months.g).toHaveLength(36);
+    expect(h.months.g).toHaveLength(38);
     expect(h.ev.length).toBeGreaterThan(0);
     expect(built.sf![NEW_ID]).toEqual({ sf: 12000, leased_sf: 11000, occ: 0.9167, note: 'synthetic' });
     // Scaled figures scale: FY2024 base rent is 1.1x Rarig's, to the cent of the row-level rounding.

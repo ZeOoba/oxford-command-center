@@ -168,6 +168,35 @@ describe('every committed money leaf is its public draw #0 (CI-safe; refute roun
   }, 120_000);
 });
 
+describe('the synthetic dataset agrees with itself month by month', () => {
+  it('every history month carries the revenue, opex, base rent and property tax of the same monthly row', () => {
+    type Row = { revenue: number; opex: number; base_rent?: number; opex_by: Record<string, number> };
+    type Series = { g: string[]; rv: Array<number | null>; ox: number[]; br: number[]; tx: number[] };
+    const d = readJson(FIXTURES, 'data/property-financials/dataset.json') as {
+      monthly: Record<string, Record<string, Row>>;
+      history: Record<string, { months?: Series }>;
+    };
+    let compared = 0;
+    const off: string[] = [];
+    for (const [id, h] of Object.entries(d.history)) {
+      h.months?.g.forEach((m, i) => {
+        const rows = d.monthly[id] ?? {};
+        const row = rows[m];
+        if (!row) {
+          // only a month before the entity's monthly rows begin, or one with no activity, may lack one
+          if (h.months!.rv[i] !== null && m >= (Object.keys(rows).sort()[0] ?? '9999')) off.push(`${id} ${m}: no monthly row`);
+          return;
+        }
+        compared++;
+        const pairs = [[h.months!.rv[i], row.revenue], [h.months!.ox[i], row.opex], [h.months!.br[i], row.base_rent ?? 0], [h.months!.tx[i], row.opex_by['Real estate & property tax'] ?? 0]];
+        if (pairs.some(([a, b]) => Math.abs((a ?? 0) - (b ?? 0)) > 0.506)) off.push(`${id} ${m}`);
+      });
+    }
+    expect(compared).toBeGreaterThan(300);
+    expect(off).toEqual([]);
+  });
+});
+
 describe('committed synthetic fixtures resist the lattice brute force (no real data needed)', () => {
   for (const [rel, kind] of FILES.slice(0, 2)) {
     const leaves = moneyLeaves(kind, readJson(FIXTURES, rel) as never).filter(([, x]) => x !== 0);

@@ -61,7 +61,7 @@ export interface PfLocks {
   rarigBaseRentFy2025: number;
   /** 1100 Rarig Q3 base-rent run-rate pair behind the run-rate growth. */
   rarigRunRateQ3: { q3_2025: number; q3_2026: number };
-  /** Net-credit opex cells the explorer tests use: 9620 Jan-Sep 2026 RE tax, 3540 calendar 2024 grounds. */
+  /** Net-credit opex cells the explorer tests use: 9620 year-to-date 2026 RE tax, 3540 calendar 2024 grounds. */
   credit9620ReTaxS26: number;
   credit3540Grounds2024: number;
   /** 3034 Westerville lease: monthly rent of the 2026-04-01 (current) and 2027-04-01 (next) steps. */

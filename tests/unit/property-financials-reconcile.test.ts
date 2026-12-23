@@ -90,17 +90,18 @@ describe('parseCsv (dependency-free, RFC 4180 quoting)', () => {
   // v07 port (#622, real data rebuilt 2026-12-01): 15,227 -> 15,458 rows. The new
   // config/transcribed-monthly.csv appends 255 rows (Northwood 195 + Solar 60), and Solar's 24 rows
   // leave config/annual-statements.csv now that it is monthly. PM-export rows are unchanged.
-  itWithAuditCsv('parses the local monthly-long.csv: 15,458 rows x 6 columns under the documented header', () => {
+  // v08: 15,458 -> 15,723 rows, the Oct and Nov 2026 PM exports (265 rows added, none changed).
+  itWithAuditCsv('parses the local monthly-long.csv: 15,723 rows x 6 columns under the documented header', () => {
     const grid = parseCsv(CSV_TEXT);
     expect(grid[0]).toEqual(['entity', 'period', 'line_type', 'category', 'source_account', 'amount_usd']);
-    expect(grid.length - 1).toBe(15_458);
+    expect(grid.length - 1).toBe(15_723);
     expect(grid.every((r) => r.length === 6)).toBe(true);
   });
 });
 
 describe('parseMonthlyLong', () => {
   itWithAuditCsv('types every row and only knows the 8 documented line types', () => {
-    expect(ROWS).toHaveLength(15_458); // 15,227 before the v07 port, 15,493 before v03.2
+    expect(ROWS).toHaveLength(15_723); // 15,458 before the Oct-Nov 2026 exports (v08)
     expect(LINE_TYPES).toEqual(['rev', 'opex', 'capex', 'dist', 'debt', 'nonop', 'inctax', 'noncash']);
     for (const r of ROWS) {
       expect(Number.isFinite(r.amount_usd)).toBe(true);
@@ -241,9 +242,12 @@ describeWithAuditCsv('monthly[id][YYYY-MM] rebuild from the CSV alone', () => {
 // history[id].yr / ytd totals (bonus parity: same CSV, full history back to the first month on file)
 // -------------------------------------------------------------------------------------------------
 
+/** January through the as_of month (Nov 2026). A literal, so the window is checked rather than echoed. */
+const YTD_MONTHS = 11;
+
 describeWithAuditCsv('history[id].yr and .ytd totals rebuild from the CSV', () => {
   for (const id of PF_MONTHLY_ENTITY_IDS) {
-    it(`${id}: br / rev / opex / noi / n tie for every year and Jan-Sep slice`, () => {
+    it(`${id}: br / rev / opex / noi / n tie for every year and Jan-Nov slice`, () => {
       const h = D.history[id];
       for (const [year, exp] of Object.entries(h.yr)) {
         const months = Array.from({ length: 12 }, (_, i) => `${year}-${String(i + 1).padStart(2, '0')}`);
@@ -255,7 +259,7 @@ describeWithAuditCsv('history[id].yr and .ytd totals rebuild from the CSV', () =
         expect(got.n_months, `${id}/yr/${year}/n`).toBe(exp.n);
       }
       for (const [year, exp] of Object.entries(h.ytd)) {
-        const months = Array.from({ length: 9 }, (_, i) => `${year}-${String(i + 1).padStart(2, '0')}`);
+        const months = Array.from({ length: YTD_MONTHS }, (_, i) => `${year}-${String(i + 1).padStart(2, '0')}`);
         const got = aggregateRows(INDEX, id, months);
         expectCent(got.base_rent, exp.br, `${id}/ytd/${year}/br`);
         expectCent(got.revenue, exp.rev, `${id}/ytd/${year}/rev`);
@@ -298,7 +302,7 @@ describeWithAuditCsv('history[id].drv[period][].nat from CSV account timing', ()
       const h = D.history[id];
       for (const [per, drivers] of Object.entries(h.drv)) {
         const year = per === 'YTD26' ? '2026' : per;
-        const monthCount = per === 'YTD26' ? 9 : 12;
+        const monthCount = per === 'YTD26' ? YTD_MONTHS : 12;
         const months = Array.from({ length: monthCount }, (_, i) => `${year}-${String(i + 1).padStart(2, '0')}`);
         for (const d of drivers) {
           const byMonth = months.map((m) => ({

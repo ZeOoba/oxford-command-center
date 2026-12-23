@@ -129,7 +129,7 @@ describe('Watchlist: largest account movers', () => {
   it('opex accounts only, all PM assets, |delta| > $2,500, top 24 by |delta|', () => {
     expect(WATCHLIST_MOVER_RULES).toMatchObject({ minAbsDelta: 2500, limit: 24 });
     const all: Array<{ id: string; delta: number; category: string }> = [];
-    // F2: 3883 Livingston's YTD25 is partial (3 of 9 months), so its movers are no YoY and are left out;
+    // F2: 3883 Livingston's YTD25 is partial (5 of 11 months), so its movers are no YoY and are left out;
     // v07: the transcribed category-level series (Northwood, solar) are left out too.
     const out = new Set(['3883 Livingston', '2203-2207 Northwood', '1851 South Club Solar']);
     for (const id of PF_MONTHLY_ENTITY_IDS) if (!out.has(id)) for (const m of D.account_movers[id].YTD26_vs_YTD25) all.push({ id, delta: m.delta, category: m.category });

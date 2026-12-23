@@ -61,7 +61,7 @@ describe('formatting helpers', () => {
 describe('overviewKpis (real dataset)', () => {
   const k = overviewKpis(D);
 
-  it('same-store base rent Jan-Sep: value from the portfolio view, change = calc-lib pctChange = the value lock', () => {
+  it('same-store base rent Jan-Nov: value from the portfolio view, change = calc-lib pctChange = the value lock', () => {
     const v = D.portfolio.same_store_YTD26_vs_YTD25.view.base_rent;
     expect(k.baseRent.current).toBe(v.current);
     expect(k.baseRent.change).toEqual(pctChange(v.prior, v.current));
@@ -70,10 +70,10 @@ describe('overviewKpis (real dataset)', () => {
     const sum = (per: 'YTD25' | 'YTD26') => SAME_STORE.reduce((a, id) => a + monthlyProp(id).periods[per].base_rent, 0);
     expect(k.baseRent.current).toBeCloseTo(sum('YTD26'), 2);
     expect(k.baseRent.members).toBe(6);
-    expect(k.periodLabel).toBe('Jan-Sep 2026');
+    expect(k.periodLabel).toBe('Jan-Nov 2026');
   });
 
-  it('opex excl. RE tax Jan-Sep: equals the value lock', () => {
+  it('opex excl. RE tax Jan-Nov: equals the value lock', () => {
     const v = D.portfolio.same_store_YTD26_vs_YTD25.view;
     const prior = v.opex.prior - v.opex_by[RE_TAX].prior;
     const current = v.opex.current - v.opex_by[RE_TAX].current;
@@ -204,7 +204,7 @@ describe('scorecardRows', () => {
 
   it('one row per entity, PM monthly first then the annual entity statements', () => {
     expect(rows.map((r) => r.id)).toEqual(Object.keys(D.properties));
-    expect(row('FVC').sourceNote).toBe('PM monthly, Feb 2022 to Sep 2026');
+    expect(row('FVC').sourceNote).toBe('PM monthly, Feb 2022 to Nov 2026');
     expect(row('55 New Plant (EGFLLC)').sourceNote).toBe('Entity annual P&L');
     expect(row('1851 South Club Solar').sourceNote).toBe('QuickBooks monthly (transcribed), Jan 2024 to Sep 2026');
     expect(row('2203-2207 Northwood').sourceNote).toBe('QuickBooks monthly (transcribed), Nov 2024 to Sep 2026');
@@ -228,8 +228,12 @@ describe('scorecardRows', () => {
     }
     const nfy = D.properties['55 New Plant (EGFLLC)'].periods.FY2025;
     expect(np.margin.value).toBeCloseTo(nfy.noi / nfy.revenue, 12);
-    // The solar entity is monthly now: TTM NOI is a figure, run-rate YoY n/m (no base rent).
-    expect(row('1851 South Club Solar').noiTtm.value).toBe(D.properties['1851 South Club Solar'].periods.TTM26.noi);
+    // Solar and Northwood are monthly but end in Sep 2026: 10 of the 12 TTM months, so TTM NOI is n/m.
+    for (const id of ['1851 South Club Solar', '2203-2207 Northwood'] as const) {
+      expect((D.properties[id] as PfMonthlyProperty).periods.TTM26.n_months, id).toBe(10);
+      expect(row(id).noiTtm.value, id).toBeNull();
+      expect(row(id).noiTtm.reason, id).toMatch(/10 of 12 months/);
+    }
   });
 
   it('ratios come from the raw figures via ratio(), never the dataset\'s 2-dp fields (which must not be displayed anywhere)', () => {
@@ -241,7 +245,8 @@ describe('scorecardRows', () => {
       expect(s.recovery, `${ev.id}/recovery`).toEqual(ev.cells.recoveryRatio.result);
       expect(s.runRateYoy, `${ev.id}/runRateYoy`).toEqual(ev.cells.rentRunRateGrowth.result);
       const t = monthlyProp(ev.id as (typeof SAME_STORE)[number]).periods.TTM26;
-      expect(s.opexRatio.value, `${ev.id}/opexRatio`).toBeCloseTo(t.opex / t.revenue, 12);
+      if (t.n_months < 12) expect(s.opexRatio, `${ev.id}/opexRatio`).toEqual({ value: null, reason: `TTM: partial period: ${t.n_months} of 12 months` });
+      else expect(s.opexRatio.value, `${ev.id}/opexRatio`).toBeCloseTo(t.opex / t.revenue, 12);
     }
     // The rounded fields really do differ from the raw ratios, so this test is not vacuous:
     // (the 9620 TTM26 management fee sits just above its rounded field on the real data); the raw
@@ -255,7 +260,7 @@ describe('scorecardRows', () => {
     // fees and revenue independently, so it does not (and must not) reproduce them. The fee share is
     // read from the gitignored value lock, never written here as a literal.
     if (!isSynthetic('data/property-financials/dataset.json')) {
-      expect(fee('9050 Red Branch')).toBeLessThan(rounded('9050 Red Branch'));
+      expect(fee('9050 Red Branch')).toBeGreaterThan(rounded('9050 Red Branch')); // rounds down from Nov 2026
       expect(fee('3540 E 5th')).toBeCloseTo(G['3540 E 5th']!, 10);
     }
     // The annual entity: FY2025 raw ratios.

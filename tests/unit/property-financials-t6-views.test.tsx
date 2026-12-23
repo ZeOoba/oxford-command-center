@@ -226,7 +226,7 @@ describe('Expense watchlist', () => {
     const out = ['3883 Livingston', '2203-2207 Northwood', '1851 South Club Solar'] as const;
     expect(excluded.map((e) => e.entity)).toEqual([...out].sort((a, b) => PF_MONTHLY_ENTITY_IDS.indexOf(a) - PF_MONTHLY_ENTITY_IDS.indexOf(b)));
     const reason: Record<(typeof out)[number], string> = {
-      '3883 Livingston': 'partial period: 3 of 9 months (Jan-Sep 25)',
+      '3883 Livingston': 'partial period: 5 of 11 months (Jan-Nov 25)',
       '2203-2207 Northwood': 'transcribed category-level series, no account detail',
       '1851 South Club Solar': 'transcribed category-level series, no account detail',
     };
@@ -281,13 +281,13 @@ describe('Evaluation scorecard', () => {
   it('definitions table is generated from THRESHOLDS; notes and review rhythm render', () => {
     renderView('evaluation');
     const p = panel();
-    // The intro states the three bases actually used (TTM ratios, Q3 vs Q3 run-rate, Jan-Sep growth),
+    // The intro states the three bases actually used (TTM ratios, Q3 vs Q3 run-rate, Jan-Nov growth),
     // not "every status from trailing-twelve-month data".
     const intro = within(p).getByText(/tests to run on every property each month/).textContent!;
     expect(intro).not.toMatch(/computed from trailing-twelve-month data using/);
     expect(intro).toMatch(/trailing-twelve-month/);
     expect(intro).toMatch(/Q3/);
-    expect(intro).toMatch(/Jan-Sep/);
+    expect(intro).toMatch(/Jan-Nov/);
     const defs = within(within(p).getByTestId('pf-eval-defs')).getAllByRole('row').slice(1);
     expect(defs.map((r) => r.querySelectorAll('td')[2]!.textContent)).toEqual(EVALUATION_TEST_IDS.map((t) => thresholdText(THRESHOLDS[t])));
     expect(within(p).getByText(/lease-up/).textContent).toMatch(/9620 State 350.*3034 Westerville Rd.*3875-3883 E Livingston/);

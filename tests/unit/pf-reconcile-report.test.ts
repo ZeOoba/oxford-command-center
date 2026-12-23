@@ -48,12 +48,12 @@ describe('buildReport: staggered-term excess (refute round 3)', () => {
   const ENTITY = '29000 Info Lane';
   const snap = structuredClone(snapshot);
   (snap as unknown as { insurance: unknown[] }).insurance = [
-    { ...snapshot.insurance[0], id: 'ins-29000info-pckg', coverage: 'Package (PCKG)', status: 'Current', effective: '2025-11-15', expires: '2026-11-15', premium: 8_000 },
-    { ...snapshot.insurance[0], id: 'ins-29000info-gl', coverage: 'General Liability', status: 'Current', effective: '2026-09-01', expires: '2027-09-01', premium: 8_000 },
+    { ...snapshot.insurance[0], id: 'ins-29000info-pckg', coverage: 'Package (PCKG)', status: 'Current', effective: '2026-01-15', expires: '2027-01-15', premium: 8_000 },
+    { ...snapshot.insurance[0], id: 'ins-29000info-gl', coverage: 'General Liability', status: 'Current', effective: '2026-11-01', expires: '2027-11-01', premium: 8_000 },
   ];
   const data = structuredClone(ds);
   const ledger = (data.monthly as unknown as Record<string, Record<string, { opex_by: { Insurance: number } }>>)[ENTITY]!;
-  for (const [m, row] of Object.entries(ledger)) row.opex_by.Insurance = ['2025-11', '2026-03', '2026-09'].includes(m) ? 8_000 : 0;
+  for (const [m, row] of Object.entries(ledger)) row.opex_by.Insurance = ['2026-01', '2026-05', '2026-11'].includes(m) ? 8_000 : 0;
   const { lines } = buildReport(snap, data);
   const row = lines.find((l) => l.includes(ENTITY) && /excess-ledger/.test(l));
 

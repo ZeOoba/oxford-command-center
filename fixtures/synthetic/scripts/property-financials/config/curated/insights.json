@@ -90,7 +90,7 @@
       "finding": "Synthetic finding 006.",
       "action": "Synthetic action 006.",
       "annual_impact_usd": -3344,
-      "impact_basis": "$31,143.53/SF reserve 2026; HVAC and paving extra",
+      "impact_basis": "$136,462.28/SF reserve 2026; HVAC and paving extra",
       "tags": [
         "capital",
         "HVAC",
@@ -153,7 +153,7 @@
       "finding": "Synthetic finding 010.",
       "action": "Synthetic action 010.",
       "annual_impact_usd": 6418,
-      "impact_basis": "2% of both panels sold 12 months (1553 at its Oct-Nov 2025 rate) less the year-one $508.92 [SPECULATIVE]",
+      "impact_basis": "3% of both panels sold 12 months (1553 at its Oct-Nov 2025 rate) less the year-one $109,921.00 [SPECULATIVE]",
       "tags": [
         "billboard",
         "other-income"
@@ -648,14 +648,14 @@
     },
     {
       "id": "REV-02",
-      "severity": "Medium",
+      "severity": "Low",
       "type": "Revenue",
       "property": "3883 Livingston",
-      "title": "Synthetic insight title 039. [confirm]",
+      "title": "Synthetic insight title 039.",
       "finding": "Synthetic finding 039.",
-      "action": "Synthetic action 039. [confirm]",
-      "annual_impact_usd": 5919,
-      "impact_basis": "NNN estimate to be billed, $14,304.59 x 12 [ACTUAL per lease]; July to September unbilled is about $19,208",
+      "action": "Synthetic action 039.",
+      "annual_impact_usd": null,
+      "impact_basis": "No open amount: rent and NNN estimates received match the lease through Nov 2026 [ACTUAL]",
       "tags": [
         "lease",
         "rolldown",
@@ -693,7 +693,7 @@
       "finding": "Synthetic finding 041.",
       "action": "Synthetic action 041.",
       "annual_impact_usd": 4966,
-      "impact_basis": "YTD26 vs YTD25 R&M plus grounds/snow increase [ACTUAL, 9 months]",
+      "impact_basis": "Jan-Sep 2026 vs Jan-Sep 2025 R&M plus grounds/snow increase [ACTUAL, 9 months]",
       "tags": [
         "repairs",
         "bid-out",
@@ -710,7 +710,7 @@
       "finding": "Synthetic finding 042.",
       "action": "Synthetic action 042.",
       "annual_impact_usd": 15617,
-      "impact_basis": "TTM contra-revenue at Red Branch [UPPER BOUND of what is recoverable]",
+      "impact_basis": "TTM Sep-26 contra-revenue at Red Branch [UPPER BOUND of what is recoverable]",
       "tags": [
         "vacancy",
         "waivers",
@@ -742,7 +742,7 @@
       "title": "Synthetic insight title 044.",
       "finding": "Synthetic finding 044.",
       "action": "Synthetic action 044.",
-      "annual_impact_usd": 36452,
+      "annual_impact_usd": 29421,
       "impact_basis": "5% reduction across FY2025 tax [SENSITIVITY]",
       "tags": [
         "tax",
@@ -775,7 +775,7 @@
       "finding": "Synthetic finding 046.",
       "action": "Synthetic action 046. [confirm]",
       "annual_impact_usd": 104580,
-      "impact_basis": "Increase in net unrecovered utilities YTD [ACTUAL, 9 months]",
+      "impact_basis": "Increase in net unrecovered utilities, Jan-Sep 2026 vs 2025 [ACTUAL, 9 months]",
       "tags": [
         "utilities",
         "tax",
@@ -791,7 +791,7 @@
       "title": "Synthetic insight title 047.",
       "finding": "Synthetic finding 047.",
       "action": "Synthetic action 047.",
-      "annual_impact_usd": 41887,
+      "annual_impact_usd": 41973,
       "impact_basis": "Each 50 bps of fee on trailing revenue [SENSITIVITY]",
       "tags": [
         "management-fee",
@@ -807,7 +807,7 @@
       "title": "Synthetic insight title 048.",
       "finding": "Synthetic finding 048.",
       "action": "Synthetic action 048.",
-      "annual_impact_usd": 13396,
+      "annual_impact_usd": 11117,
       "impact_basis": "10% savings on grounds/snow [SENSITIVITY]",
       "tags": [
         "bid-out",
@@ -824,7 +824,7 @@
       "finding": "Synthetic finding 049.",
       "action": "Synthetic action 049. [confirm]",
       "annual_impact_usd": 2900,
-      "impact_basis": "TTM recoveries minus total opex [ESTIMATE of possible over-recovery]",
+      "impact_basis": "TTM Sep-26 recoveries minus total opex [ESTIMATE of possible over-recovery]",
       "tags": [
         "recoveries",
         "audit"
@@ -856,7 +856,7 @@
       "finding": "Synthetic finding 051.",
       "action": "Synthetic action 051. [confirm]",
       "annual_impact_usd": 2532,
-      "impact_basis": "25% of the premium increase through a rebid [SPECULATIVE]",
+      "impact_basis": "25% of the TTM Sep-26 premium increase through a rebid [SPECULATIVE]",
       "tags": [
         "insurance",
         "management-fee"
@@ -889,7 +889,7 @@
       "finding": "Synthetic finding 053.",
       "action": "Synthetic action 053. [confirm]",
       "annual_impact_usd": 52813,
-      "impact_basis": "Levy step-up, about $944 vs $2,263 a year [ESTIMATE; verify against bill]",
+      "impact_basis": "Levy step-up, about $702 vs $9,284 a year [ESTIMATE; verify against bill]",
       "tags": [
         "tax"
       ],
@@ -952,7 +952,7 @@
       "title": "Synthetic insight title 057.",
       "finding": "Synthetic finding 057.",
       "action": "Synthetic action 057.",
-      "annual_impact_usd": 21577,
+      "annual_impact_usd": 15570,
       "impact_basis": "8% savings through blanket rebid [SPECULATIVE]",
       "tags": [
         "insurance"
