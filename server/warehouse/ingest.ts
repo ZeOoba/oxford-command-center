@@ -2,7 +2,7 @@
 import { basename } from 'node:path';
 import { detectFromFilename } from './detect';
 import type { WarehouseDb } from './db';
-import { resolveMapping, sectionSide } from './mapping';
+import { PROPERTY_MAPPING_NOTE, resolveMapping, sectionSide } from './mapping';
 import { PARSER_VERSION, parseQbExcel } from './parse/qb-excel';
 import { newerCommittedImport, registerImport } from './raw-store';
 
@@ -92,8 +92,8 @@ export async function ingestFile(db: WarehouseDb, filePath: string, opts: Ingest
   const unmapped: string[] = [];
   const insLedger = db.prepare(`
     INSERT INTO ledger_entries (import_id, property_id, period, raw_account, gl_code, amount,
-      normalized_category, classification, mapping_id, is_active)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+      normalized_category, classification, mapping_id, statement_side, is_active)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
   `);
   const insIssue = db.prepare(`
     INSERT INTO data_quality_issues (import_id, property_id, kind, detail, severity) VALUES (?, ?, ?, ?, ?)
@@ -200,11 +200,13 @@ export async function ingestFile(db: WarehouseDb, filePath: string, opts: Ingest
       const m = resolveMapping(db, a.name, det.propertyId ?? undefined, a.section, undefined, period);
       if (m.matchKind === 'unmapped') {
         unmapped.push(a.name);
-        insIssue.run(importId, det.propertyId, 'unmapped-account', `${a.name} (section ${a.section}) defaulted to Unmapped/opex`, 'warn');
+        insIssue.run(importId, det.propertyId, 'unmapped-account', m.sideUnclear
+            ? `${a.name} (section ${a.section}) is mapped as both income and expense, and this section shows neither. ${PROPERTY_MAPPING_NOTE}`
+            : `${a.name} (section ${a.section}) defaulted to Unmapped/opex`, 'warn');
       }
       const side = sectionSide(a.section);
       const amount = side && flip[side] ? -a.total : a.total;
-      insLedger.run(importId, det.propertyId ?? 'unknown', period, a.name, a.code ?? null, amount, m.normalizedCategory, m.classification, m.mappingId);
+      insLedger.run(importId, det.propertyId ?? 'unknown', period, a.name, a.code ?? null, amount, m.normalizedCategory, m.classification, m.mappingId, side ?? 'none');
       insertedRows += 1;
       // side via the SOURCE section (not classification): report-stated totals include
       // every row under the section — even ones the NOI engine later excludes.
