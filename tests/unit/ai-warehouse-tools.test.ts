@@ -16,6 +16,7 @@ import type { WarehouseDb } from '../../server/warehouse/db';
 import { persistAndLogScore } from '../../server/warehouse/acq-engine';
 import { parseRuleset } from '../../server/warehouse/acquisition';
 import type { PcaOverlay } from '../../src/analytics/pca-intelligence';
+import type { ExtraAssetFact } from '../../src/analytics/asset-clock';
 import { loadTestRct } from '../support/rct';
 
 const RULESET = parseRuleset(JSON.parse(readFileSync(resolve(process.cwd(), 'config/acquisition-ruleset.v1.json'), 'utf8')));
@@ -338,12 +339,129 @@ describe('warehouse tools: registers and safety', () => {
     db.prepare(`INSERT INTO property_master (id, name) VALUES ('solar', 'Solar Entity')`).run();
     ledger('solar', '2025', 'year', [['Rent', 'revenue', 7_000]]);
     try {
-      expect(run('get_property_benchmarks', { metric: 'noi' }).data).toMatchObject({ notRanked: ['Solar Entity'] });
+      expect(run('get_property_benchmarks', { metric: 'noi' }).data).toMatchObject({ notRanked: [{ property: 'Solar Entity', reason: expect.stringMatching(/rentable SF/) }] });
     } finally {
       db.prepare(`DELETE FROM ledger_entries WHERE property_id = 'solar'`).run();
       db.prepare(`DELETE FROM import_batches WHERE property_id = 'solar'`).run();
       db.prepare(`DELETE FROM property_master WHERE id = 'solar'`).run();
     }
+  });
+
+  describe('second review, 2026-12-24', () => {
+    const withDeal = (over: Record<string, unknown> = {}): PortfolioSnapshot => {
+      const s = snapshot(over);
+      s.deals.push({ ...s.deals[1]!, id: 'k', name: 'Project Kestrel', location: '4410 Sample Rd, Testville, OH' });
+      return s;
+    };
+    const policy = (property: string, no: string, carrier = 'Carrier Two'): unknown =>
+      db.prepare(`INSERT INTO property_insurance_policies (property_id, insurer, policy_number, effective_date, expiration_date, premium_annual, coverage_tiv, policy_type, source, source_date, ingested_by) VALUES (?, ?, ?, '2026-01-01', '2027-01-01', 100, 1000, 'Property', 't', '2026-01-01', 't')`).run(property, carrier, no);
+    const quote = (key: string, master: string | null, label: string, scope: string): void => {
+      db.prepare(`INSERT INTO capex_quotes (quote_key, title, property_key, property_master_id, property_label, scope_summary) VALUES (?, 'Roof bid', ?, ?, ?, ?)`).run(`q-${key}`, key, master, label, scope);
+    };
+    const UNDO = [`DELETE FROM property_insurance_policies WHERE policy_number LIKE 'Z%'`, `DELETE FROM capex_quotes`, `DELETE FROM pca_open_items WHERE item_no >= 50`];
+
+    it('a deal address inside notes, labels or carriers is withheld, and search cannot confirm it', () => {
+      withRows(
+        () => {
+          policy('4410 Sample Rd', 'Z1'); policy('beta', 'Z2', 'Pooled with 4410 Sample Rd');
+          quote('alpha', 'alpha', 'Alpha', 'Bundle price with 4410 Sample Rd');
+          db.prepare(`INSERT INTO pca_open_items (item_no, severity, property_text, issue) VALUES (50, 'High', '10 Alpha Rd / 4410 Sample Rd', 'x'), (51, 'High', '10 Alpha Rd', 'Same roof as 4410 Sample Rd')`).run();
+        },
+        UNDO,
+        () => {
+          const ctx = { snapshot: withDeal() };
+          for (const [name, input] of [['get_insurance', {}], ['get_insurance', { property: 'zzz' }], ['get_property_condition', {}], ['get_property_condition', { property: 'alpha' }]] as const) {
+            expect(JSON.stringify(run(name, input, ctx)), name).not.toMatch(/4410|Sample/);
+          }
+          const generic = (d: unknown): string => JSON.stringify(d).replace(/zzzz|4410 sample/g, 'Q');
+          for (const name of ['get_insurance', 'get_property_condition']) {
+            expect(generic(run(name, { property: '4410 sample' }, ctx))).toBe(generic(run(name, { property: 'zzzz' }, ctx)));
+          }
+          expect(JSON.stringify(run('get_insurance', {}).data)).toContain('4410 Sample Rd'); // shown when no deal claims it
+        },
+      );
+    });
+
+    it('while the deal pipeline is down, no typed text or unmapped label leaves, but owned figures still do', () => {
+      withRows(
+        () => {
+          policy('Kestrel Annex', 'Z1');
+          quote('alpha', 'alpha', 'Alpha', 'Kestrel bundle');
+          db.prepare(`UPDATE property_tax_assessments SET source = 'Kestrel file' WHERE property_id = 'alpha'`).run();
+        },
+        [...UNDO, `UPDATE property_tax_assessments SET source = 'portal' WHERE property_id = 'alpha'`],
+        () => {
+          const ctx = { snapshot: snapshot({ dataQuality: [{ entity: 'deals', field: 'pipeline', severity: 'error' }] }) };
+          const all = ['get_insurance', 'get_property_condition', 'get_property_tax'].map((n) => JSON.stringify(run(n, {}, ctx)));
+          expect(all.join()).not.toMatch(/Kestrel/);
+          expect(all[2]).toContain('"annualTaxBilledUsd":10000');
+        },
+      );
+    });
+
+    it('a building known only from quotes is not named by an owned building\'s records', () => {
+      withRows(
+        () => { quote('target', null, 'Quoteonly Target', 'x'); quote('alpha', 'alpha', 'Alpha', 'Compare to Quoteonly Target'); },
+        UNDO,
+        () => expect(JSON.stringify(run('get_property_condition'))).not.toMatch(/Quoteonly/),
+      );
+    });
+
+    it('a public deal located only by town does not clear a candidate titled with that town', () => {
+      db.prepare(`UPDATE acq_candidates SET address = 'Testville, OH' WHERE id = 'manual:9'`).run();
+      try {
+        const s = snapshot();
+        s.deals[0] = { ...s.deals[0]!, location: 'Testville, OH' };
+        expect(JSON.stringify(run('get_deal_scores', {}, { snapshot: s }).data)).not.toContain('"Testville, OH"');
+      } finally { db.prepare(`UPDATE acq_candidates SET address = 'Manual Place' WHERE id = 'manual:9'`).run(); }
+    });
+
+    it('escrow: Oxford-share NOI quotes the Oxford-share gap, and a prior-year gap flags the growth', () => {
+      const batch = (y: string): number => (db.prepare(`SELECT id FROM import_batches WHERE property_id = 'alpha' AND period_start = ?`).get(`${y}-01-01`) as { id: number }).id;
+      const add = (y: string): unknown => db.prepare(`INSERT INTO ledger_entries (import_id, property_id, period, raw_account, amount, normalized_category, classification, is_active) VALUES (?, 'alpha', ?, 'Insurance escrow', 9000, 'Insurance', 'excluded', 1)`).run(batch(y), y);
+      const undo = [`DELETE FROM ledger_entries WHERE raw_account = 'Insurance escrow'`];
+      withRows(() => add('2025'), undo, () => {
+        const rows = (m: string) => (run('get_property_benchmarks', { metric: m }).data as { ranking: Array<Record<string, unknown>> }).ranking;
+        expect(rows('oxfordNoi').find((x) => x.noiCaveat)!.noiOverstatedByAboutUsd).toBe(4500);
+        expect(rows('noi').find((x) => x.noiCaveat)!.noiOverstatedByAboutUsd).toBe(9000);
+        const tax = rows('taxesPerSf').find((x) => x.costCaveat)!;
+        expect(tax).not.toHaveProperty('noiCaveat');
+      });
+      withRows(() => add('2024'), undo, () => {
+        const h = run('get_property_health', { property: 'alpha' }).data as { properties: Array<Record<string, unknown>> };
+        expect(h.properties[0]).toMatchObject({ comparedWith: '2024', anomalyPeriod: '2025', notBookedUsd: { 2024: 9000, 2025: 0 } });
+        expect(h.properties[0]).not.toHaveProperty('noiCaveat');
+        const m = run('get_manager_scorecards').data as { managers: Array<Record<string, unknown>> };
+        expect(m.managers[0]).toMatchObject({ escrowCaveats: [{ property: '10 Alpha Rd, Testville', growthCaveat: expect.any(String) }] });
+      });
+    });
+
+    it('partial answers name what is missing, under a key that says why', () => {
+      expect(run('get_property_benchmarks', { metric: 'noi', period: '2024' }).data).toMatchObject({ noDataForThisPeriod: ['20 Beta Rd, Testville'] });
+      expect(run('get_property_tax', { property: 'testville' }).data).toMatchObject({ noAssessmentFor: ['20 Beta Rd, Testville'] });
+      expect(run('get_insurance', { property: 'testville' }).data).toMatchObject({ noPolicyFor: ['20 Beta Rd, Testville'] });
+    });
+
+    it('warranties use the curated facts the screen uses, and reports carry their data flags', () => {
+      const table = JSON.parse(readFileSync(resolve(process.cwd(), 'config/local/pca-overlay.json'), 'utf8')) as { overlay: PcaOverlay; extraAssetFacts: ExtraAssetFact[] };
+      const x = table.extraAssetFacts.find((f) => f.supersedes !== null && f.warrantyEndYear !== null)!;
+      const key = x.supersedesPropertyKey ?? x.propertyKey;
+      const flagKey = Object.keys(table.overlay.flags)[0]!;
+      withRows(
+        () => {
+          db.prepare(`INSERT INTO asset_facts (property_key, property_master_id, property_label, row_seq, component, warranty_end_year) VALUES (?, 'beta', 'B', 900, ?, 2001)`).run(key, `${x.supersedes!} old`);
+          db.prepare(`INSERT INTO pca_reports (report_id, property_key, property_master_id, property_label, report_date, usability_class, reserves_infl_usd) VALUES ('ZF', ?, 'beta', 'B', '2025-10', 'current', 250000)`).run(flagKey);
+        },
+        [`DELETE FROM asset_facts WHERE row_seq = 900`, `DELETE FROM pca_reports WHERE report_id = 'ZF'`],
+        () => {
+          const d = run('get_property_condition', { property: 'beta' }).data as { warranties: Array<{ warrantyEnds: number }>; reports: Array<{ dataFlags: string[]; reservesInflatedUsd: number }> };
+          expect(d.warranties.map((w) => w.warrantyEnds)).toContain(x.warrantyEndYear);
+          expect(d.warranties.map((w) => w.warrantyEnds)).not.toContain(2001);
+          expect(d.reports[0]!.dataFlags).toHaveLength(table.overlay.flags[flagKey]!.length);
+          expect(d.reports[0]!.reservesInflatedUsd).toBe(250_000);
+        },
+      );
+    });
   });
 
   it('every tool answers on an empty warehouse, and none throws', () => {

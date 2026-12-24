@@ -20,7 +20,8 @@ import { join } from 'node:path';
 import type { PortfolioSnapshot } from '../../src/contracts/index';
 import { NumericMetricKey, type PeriodMetrics } from '../../src/contracts/warehouse';
 import { fmtPct } from '../../src/analytics/format';
-import { applyPcaOverlay, type PcaOverlay } from '../../src/analytics/pca-intelligence';
+import { applyPcaOverlay, STALE_BEFORE_YEAR, type PcaOverlay } from '../../src/analytics/pca-intelligence';
+import { buildClockRows, type ExtraAssetFact } from '../../src/analytics/asset-clock';
 import { openWarehouseReadOnly, type WarehouseDb } from '../warehouse/db';
 import { propertyPeriodMetrics } from '../warehouse/metrics';
 import { growthSeries, sinceAcquisition } from '../warehouse/growth';
@@ -35,6 +36,7 @@ import { loadRatifiedRct, loadRatifiedRuleset } from '../warehouse/acquisition';
 import { classifyLatestScore, liveScoringRegime, type LiveScoringRegime } from '../warehouse/acq-score-freshness';
 import { hasDealsPipelineFailure } from '../sources/notion-deals';
 import { referenceDate } from '../config';
+import { addressTouchesConfidential, proseTouchesConfidential } from './confidential-street';
 import { confidentialScope, REDACTED_DETAIL, type EntityRefLite, type ToolResult, type WarehouseToolContext, type WarehouseToolset } from './tools';
 
 const LEDGER_BASIS =
@@ -141,13 +143,32 @@ function selectProperties(r: Run): { ids: Set<string> | null } | { error: ToolRe
 }
 
 /** Matched properties with nothing on file, so a partial answer says it is partial. */
-function without(r: Run, ids: Set<string> | null, have: { has(id: string): boolean }): Record<string, unknown> {
+function without(r: Run, ids: Set<string> | null, have: { has(id: string): boolean }, key = 'noHistoryFor'): Record<string, unknown> {
   const missing = masterRows(r.db).filter((p) => (!ids || ids.has(p.id)) && !have.has(p.id)).map((p) => p.name);
-  return missing.length > 0 ? { noHistoryFor: missing } : {};
+  return missing.length > 0 ? { [key]: missing } : {};
 }
 
 const ESCROW_CAVEAT = 'Tax or insurance paid from lender escrow is not booked as an expense, so NOI reads high by about this much.';
-const escrow = (m: PeriodMetrics | undefined): Record<string, unknown> => (m?.escrowNotInNoi ? { noiOverstatedByAboutUsd: usd(m.escrowNotInNoi), noiCaveat: ESCROW_CAVEAT } : {});
+/** `share` scales the gap to match an Oxford-share NOI (same rule as src/modules/intel/escrow-gap.ts). */
+const escrow = (m: PeriodMetrics | undefined, share = 1): Record<string, unknown> =>
+  (m?.escrowNotInNoi ? { noiOverstatedByAboutUsd: usd(m.escrowNotInNoi * share), noiCaveat: ESCROW_CAVEAT } : {});
+const grainOf = (m: PeriodMetrics): string => `${m.period} (${m.grainHint ?? 'unknown'})`;
+
+/** The two rows behind the latest comparable growth figure: what the score and scorecard engines compare. */
+function growthPair(series: PeriodMetrics[]): [PeriodMetrics, PeriodMetrics] | null {
+  const at = growthSeries(series).filter((g) => g.comparable).at(-1)?.period;
+  const i = series.findIndex((m) => m.period === at);
+  return i > 0 ? [series[i - 1]!, series[i]!] : null;
+}
+
+/** Set when either side of a growth comparison has unbooked escrow bills, so the change may be bookkeeping. */
+function growthEscrow(pair: [PeriodMetrics, PeriodMetrics] | null): Record<string, unknown> {
+  if (!pair || !pair.some((m) => m.escrowNotInNoi)) return {};
+  return {
+    growthCaveat: 'Tax or insurance was paid from lender escrow and not booked in at least one of the compared periods, so the change in NOI or expenses may be a booking change, not performance.',
+    notBookedUsd: Object.fromEntries(pair.map((m) => [m.period, usd(m.escrowNotInNoi ?? 0)])),
+  };
+}
 
 /** Citations only for properties the snapshot carries: the drawer opens snapshot ids. */
 function propertyRefs(snapshot: PortfolioSnapshot, ids: Iterable<string>): EntityRefLite[] {
@@ -158,10 +179,21 @@ function propertyRefs(snapshot: PortfolioSnapshot, ids: Iterable<string>): Entit
   });
 }
 
-/** Human-typed text: withheld in place when it names a confidential deal, by flag or by live roster. */
+const OUTAGE_DETAIL = 'Text withheld while the deal pipeline cannot be read.';
+/** In a Notion outage Brain serves the seed-only deal list, so a Notion-only confidential deal is not
+ *  there to check against. Same signal the OM-extract guard refuses on (egress-guards.ts). */
+const pipelineDown = (ctx: WarehouseToolContext): boolean => hasDealsPipelineFailure(ctx.snapshot.dataQuality ?? []);
+
+/** Human-typed text: withheld in place when it points at a confidential deal by name, street or live
+ *  roster, and always while the deal list is incomplete. */
 function cleaner(ctx: WarehouseToolContext): (t: string | null) => string | null {
   const conf = confidentialScope(ctx.snapshot);
-  return (t) => (t !== null && (conf.mentions(t) || ctx.confidentialScan?.(t)) ? REDACTED_DETAIL : t);
+  const down = pipelineDown(ctx);
+  return (t) => {
+    if (t === null || t === '') return t;
+    if (down) return OUTAGE_DETAIL;
+    return conf.mentions(t) || proseTouchesConfidential(t, ctx.snapshot) || ctx.confidentialScan?.(t) ? REDACTED_DETAIL : t;
+  };
 }
 
 const lastImport = (db: WarehouseDb): string | null =>
@@ -289,8 +321,16 @@ function propertyBenchmarks(r: Run): ToolResult {
   const names = new Map(metrics.map((m) => [m.propertyId, nameOf(m)]));
   const rowOf = new Map(metrics.filter((m) => m.period === period).map((m) => [m.propertyId, m]));
   const ranked = new Set(ranks.map((x) => x.propertyId));
-  const excluded = [...rowOf.keys()].filter((id) => !ranked.has(id)).map((id) => names.get(id)!);
-  const noiMetric = ['noi', 'oxfordNoi', 'noiMargin', 'expenseRatio', 'noiPerSf', 'opex', 'expensePerSf', 'taxesPerSf', 'insurancePerSf'].includes(metric.data);
+  const notRanked = [...rowOf.values()].filter((m) => !ranked.has(m.propertyId)).map((m) => ({
+    property: nameOf(m),
+    reason: !m.rentableSf ? 'no rentable SF on file, so not comparable' : m.escrowNotInNoi ? 'no booked figure for this metric; tax or insurance is paid from lender escrow' : 'no figure for this metric',
+  }));
+  // Escrow raises NOI figures and lowers cost figures. The gap is not split by kind, so a cost row says "may".
+  const caveat = (m: PeriodMetrics | undefined): Record<string, unknown> => {
+    if (['noi', 'oxfordNoi', 'noiMargin', 'noiPerSf'].includes(metric.data)) return escrow(m, metric.data === 'oxfordNoi' ? m?.ownershipPct : 1);
+    if (!m?.escrowNotInNoi || !['opex', 'expenseRatio', 'expensePerSf', 'taxesPerSf', 'insurancePerSf'].includes(metric.data)) return {};
+    return { costCaveat: `About $${usd(m.escrowNotInNoi)!.toLocaleString('en-US')} of tax or insurance is paid from lender escrow and not booked, so this figure may read low.` };
+  };
   const grains = [...new Set(ranks.map((x) => x.grainHint ?? 'unknown'))].sort();
   const ratio = metric.data === 'noiMargin' || metric.data === 'expenseRatio';
   const perSf = metric.data.endsWith('PerSf');
@@ -300,13 +340,13 @@ function propertyBenchmarks(r: Run): ToolResult {
     data: {
       basis: metric.data === 'oxfordNoi' ? LEDGER_BASIS.replace('100% of the property, not Oxford-share. Do not add to or compare with snapshot NOI, which is Oxford-share.', 'scaled to Oxford-share. Still a different source and period from snapshot NOI; do not add or compare them.') : LEDGER_BASIS,
       cohort: 'Owned properties with P&L for this period and a rentable SF; not a market benchmark.',
-      ...(excluded.length > 0 ? { notRanked: excluded, notRankedNote: 'These have P&L for the period but no comparable figure (for example no rentable SF), so highest or lowest here is not across everything owned.' } : {}),
-      ...without(r, null, rowOf),
+      ...(notRanked.length > 0 ? { notRanked, notRankedNote: 'Highest or lowest here is not across everything owned.' } : {}),
+      ...without(r, null, rowOf, 'noDataForThisPeriod'),
       metric: metric.data, period, n: b.n, median: show(b.median), p25: show(b.p25), p75: show(b.p75),
       rankOrder: `Rank 1 is the highest value${lowerIsBetter ? ', which for this cost metric is the worst' : ''}.`,
       ...(grains.length > 1 ? { warningGrain: `Mixed period lengths (${grains.join(', ')}); the ranking is not like for like.` } : {}),
       ...(b.mixedBasis ? { warningBasis: `Mixed accounting bases (${b.bases.join(', ')}).` } : {}),
-      ranking: ranks.map((x) => ({ rank: x.rank, property: names.get(x.propertyId) ?? x.propertyId, value: show(x.value), grain: x.grainHint ?? 'unknown', ...(noiMetric ? escrow(rowOf.get(x.propertyId)) : {}) })),
+      ranking: ranks.map((x) => ({ rank: x.rank, property: names.get(x.propertyId) ?? x.propertyId, value: show(x.value), grain: x.grainHint ?? 'unknown', ...caveat(rowOf.get(x.propertyId)) })),
     },
     refs: propertyRefs(r.ctx.snapshot, ranks.map((x) => x.propertyId)),
   };
@@ -322,8 +362,8 @@ function propertyHealth(r: Run): ToolResult {
   if (scores.length === 0) return EMPTY_LEDGER;
   // Same period scoreProperties counts anomalies for: the latest COMPARABLE one. A trailing ytd has none.
   const series = byProperty(metrics);
-  const compared = new Map([...series].map(([id, s]) => [id, growthSeries(s).filter((g) => g.comparable).at(-1)?.period]));
-  const anomalies = detectAnomalies(metrics).filter((a) => compared.get(a.propertyId) === a.period);
+  const pairs = new Map([...series].map(([id, s]) => [id, growthPair(s)]));
+  const anomalies = detectAnomalies(metrics).filter((a) => pairs.get(a.propertyId)?.[1].period === a.period);
   return {
     data: {
       basis: LEDGER_BASIS,
@@ -331,8 +371,9 @@ function propertyHealth(r: Run): ToolResult {
       ...without(r, sel.ids, series),
       properties: scores.map((s) => ({
         property: s.propertyName ?? s.propertyId, period: s.period, health: Math.round(s.health), healthBand: s.healthBand,
-        attention: s.attentionBand, capitalAction: s.capitalAction, noiPerSfQuartile: s.noiPerSfQuartile, reasons: s.reasons, anomalyPeriod: compared.get(s.propertyId) ?? null,
+        attention: s.attentionBand, capitalAction: s.capitalAction, noiPerSfQuartile: s.noiPerSfQuartile, reasons: s.reasons, anomalyPeriod: pairs.get(s.propertyId)?.[1].period ?? null, comparedWith: pairs.get(s.propertyId)?.[0].period ?? null,
         ...escrow(series.get(s.propertyId)?.find((m) => m.period === s.period)),
+        ...growthEscrow(pairs.get(s.propertyId) ?? null),
         anomalies: anomalies.filter((a) => a.propertyId === s.propertyId).map((a) => ({ severity: a.severity, period: a.period, detail: a.detail })),
       })),
     },
@@ -343,54 +384,34 @@ function propertyHealth(r: Run): ToolResult {
 function managerScorecards(r: Run): ToolResult {
   const metrics = propertyPeriodMetrics(r.db);
   const cards = pmScorecards(r.db, metrics);
-  const gaps = [...byProperty(metrics).values()].map((s) => s.filter((m) => m.grainHint === 'year').at(-1)).filter((m): m is PeriodMetrics => !!m?.escrowNotInNoi);
   if (cards.length === 0) return EMPTY_LEDGER;
+  const managerOf = new Map((r.db.prepare('SELECT id, property_manager AS pm FROM property_master').all() as Array<{ id: string; pm: string | null }>).map((x) => [x.id, x.pm]));
+  // The rows pmScorecards averages: latest full year (else latest period) for the level, the latest
+  // comparable pair for growth. Restated here only to label them.
+  const rows = [...byProperty(metrics).values()].map((s) => {
+    const level = s.filter((m) => m.grainHint === 'year').at(-1) ?? s.at(-1)!;
+    return { manager: managerOf.get(level.propertyId) ?? null, level, pair: growthPair(s) };
+  });
   return {
     data: {
       basis: LEDGER_BASIS,
-      ...(gaps.length > 0 ? { noiCaveat: 'Escrow-paid tax or insurance is not booked at these properties, so their managers\' NOI reads high.', affected: gaps.map((m) => ({ property: nameOf(m), noiOverstatedByAboutUsd: usd(m.escrowNotInNoi) })) } : {}),
-      managers: cards.map((c) => ({
-        manager: c.propertyManager, properties: c.propertyCount, avgNoiPerSf: psf(c.avgNoiPerSf),
-        avgNoiGrowth: fmtPct(c.avgNoiGrowth), avgExpenseGrowth: fmtPct(c.avgExpenseGrowth),
-        ...(c.smallSample ? { caution: 'Small sample; do not rank on this.' } : {}),
-      })),
+      note: 'Each average blends the property periods listed under it, which can differ.',
+      managers: cards.map((c) => {
+        const mine = rows.filter((x) => x.manager === c.propertyManager);
+        const flagged = mine.map((x) => ({ property: nameOf(x.level), ...escrow(x.level), ...growthEscrow(x.pair) })).filter((x) => Object.keys(x).length > 1);
+        return {
+          manager: c.propertyManager, properties: c.propertyCount, avgNoiPerSf: psf(c.avgNoiPerSf),
+          noiPerSfFrom: mine.map((x) => `${nameOf(x.level)}: ${grainOf(x.level)}`),
+          avgNoiGrowth: fmtPct(c.avgNoiGrowth), avgExpenseGrowth: fmtPct(c.avgExpenseGrowth),
+          growthFrom: mine.flatMap((x) => (x.pair ? [`${nameOf(x.level)}: ${x.pair[0].period} to ${grainOf(x.pair[1])}`] : [])),
+          ...(new Set(mine.map((x) => x.level.grainHint)).size > 1 ? { warningGrain: 'The NOI/SF average mixes full-year and partial-year periods.' } : {}),
+          ...(flagged.length > 0 ? { escrowCaveats: flagged } : {}),
+          ...(c.smallSample ? { caution: 'Small sample; do not rank on this.' } : {}),
+        };
+      }),
     },
     refs: [],
   };
-}
-
-const DIRECTIONS = new Set(['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw', 'north', 'south', 'east', 'west', 'northeast', 'northwest', 'southeast', 'southwest']);
-const STREET_SUFFIX = /^(road|rd|street|st|avenue|ave|av|drive|dr|boulevard|blvd|parkway|pkwy|lane|ln|court|ct|place|pl|highway|hwy|circle|cir|way|terrace|ter|pike|trail|trl)$/;
-
-/**
- * Loose street keys, for HIDING only: house number + first street word, ignoring direction and suffix, so
- * '4410 SAMPLE RD', '4410 E. Sample Road, Exampleville' and '4400-4410 Sample' all share a key. Text with
- * no house number ('Sample Street Portfolio') keys on the street name alone. A false match hides one row;
- * a miss sends a confidential address out, so this is deliberately looser than the importer's streetKeys.
- */
-function hidingKeys(text: string | null): { numbered: Set<string>; streets: Set<string> } {
-  const words = norm(text ?? '').split(' ').filter((w) => w !== '' && !DIRECTIONS.has(w));
-  const numbered = new Set<string>();
-  const streets = new Set<string>();
-  words.forEach((w, i) => {
-    if (/^\d{1,6}$/.test(w)) {
-      const next = words.slice(i + 1).find((x) => !/^\d+$/.test(x));
-      if (next !== undefined && !/^(sf|sq|sqft|acres?|ac|usa|us)$/.test(next)) numbered.add(`${w} ${next}`);
-    }
-    if (i > 0 && STREET_SUFFIX.test(w) && !/^\d+$/.test(words[i - 1]!)) streets.add(words[i - 1]!);
-  });
-  return { numbered, streets };
-}
-
-/** True when `address` could be a confidential deal's property under any formatting. */
-function sharesConfidentialStreet(address: string | null, snapshot: PortfolioSnapshot): boolean {
-  const mine = hidingKeys(address);
-  return snapshot.deals.filter((d) => d.confidential).some((d) =>
-    [d.name, d.shortName, d.location].some((f) => {
-      const theirs = hidingKeys(f);
-      return theirs.numbered.size > 0 ? [...theirs.numbered].some((k) => mine.numbered.has(k)) : [...theirs.streets].some((k) => mine.streets.has(k));
-    }),
-  );
 }
 
 interface CandidateRow { id: string; source: string; address: string | null; county: string | null; state: string | null; market: string | null; rentableSf: number | null; notionDealId: string | null; scoredAt: string | null }
@@ -401,28 +422,26 @@ interface CandidateRow { id: string; source: string; address: string | null; cou
  * page id. The pipeline's own policy (notion-deals.ts mergeDeals) is that an unmatched deal is
  * confidential, so a pipeline or manual candidate is visible only when it exactly matches a deal the
  * live roster leaves public. County parcel-screen rows are not deals, so they need no match. Any
- * candidate that touches a confidential deal (by name, id or loosely matched street, whatever its
- * source), or that the roster claims, is dropped without a trace. Matching is exact to SHOW and loose to
+ * candidate that touches a confidential deal (by name, id, or any shared street word or number, whatever
+ * its source: confidential-street.ts), or that the roster claims, is dropped without a trace. Matching is exact to SHOW and loose to
  * HIDE. Known limit: a parcel row for a confidential deal that has only a code name and no address on
  * file can be caught by the roster scan alone.
  */
 function visibleCandidate(c: CandidateRow, ctx: WarehouseToolContext, conf: ReturnType<typeof confidentialScope>): { ok: boolean; dealId?: string } {
   const key = norm(c.address ?? '');
   const matches = ctx.snapshot.deals.filter(
-    (d) => d.id === c.notionDealId || `deal:${d.id}` === c.id || (key !== '' && [d.name, d.shortName, d.location].some((f) => f !== null && norm(f) === key)),
+    (d) => d.id === c.notionDealId || `deal:${d.id}` === c.id || (key !== '' && [d.name, d.shortName, /\d/.test(d.location ?? '') ? d.location : null].some((f) => f !== null && norm(f) === key)),
   );
   if (matches.some((d) => d.confidential)) return { ok: false };
-  if (conf.mentions(c.address) || conf.mentions(c.id)) return { ok: false };
-  if (sharesConfidentialStreet(c.address, ctx.snapshot)) return { ok: false };
-  if (ctx.confidentialScan?.([c.id, c.address, c.county])) return { ok: false };
+  if ([c.address, c.id, c.market, c.county].some((f) => conf.mentions(f))) return { ok: false };
+  if (addressTouchesConfidential(c.address, ctx.snapshot)) return { ok: false };
+  if (ctx.confidentialScan?.([c.id, c.address, c.county, c.market])) return { ok: false };
   if (c.source !== 'parcel-screen' && matches.length === 0) return { ok: false };
   return { ok: true, dealId: matches[0]?.id };
 }
 
 function dealScores(r: Run): ToolResult {
-  // In a Notion outage Brain serves the seed-only deal list, so a Notion-only confidential deal is not
-  // there to match against. Same refusal as the OM-extract guard (egress-guards.ts).
-  if (hasDealsPipelineFailure(r.ctx.snapshot.dataQuality ?? [])) {
+  if (pipelineDown(r.ctx)) {
     return { data: { error: 'Deal scores are unavailable while the deal pipeline cannot be read.' }, refs: [] };
   }
   const conf = confidentialScope(r.ctx.snapshot);
@@ -452,7 +471,7 @@ function dealScores(r: Run): ToolResult {
     data: {
       basis: 'Acquisition engine, active scored candidates.',
       // Constant text on every call: a conditional notice would itself disclose that something is withheld.
-      coverage: 'Pipeline deals appear only when they match a deal cleared as public. This list is never complete.',
+      coverage: 'Pipeline deals appear only when they match a deal cleared as public. Some county parcels are left out too. This list is never complete.',
       order: 'By stored verdict (PURSUE, WATCH, PASS, then flagged), then composite. Killed deals are left out.',
       freshness: 'Only scoreState "current" is a live verdict. Otherwise report the past result as out of date and say it needs a re-score.',
       candidates: shown.rows.map(({ c }) => {
@@ -490,9 +509,10 @@ function propertyTax(r: Run): ToolResult {
     data: {
       basis: 'Assessments and tax bills are 100% of the property. assessedValueUsd is a taxable value: it equals the county\'s market value only when assessmentRatio is 100%. Appeal savings are as entered, basis not recorded. savingsOxfordShareUsd is Oxford-share. Opportunities are advisory.',
       asOf: rep.asOf,
+      ...without(r, sel.ids, new Set(assessments.map((a) => a.propertyId)), 'noAssessmentFor'),
       assessments: assessments.map((a) => ({
-        property: name(a.propertyId), taxYear: a.taxYear, jurisdiction: a.jurisdiction, assessedValueUsd: usd(a.assessedValue), assessmentRatio: a.assessmentRatio === null ? 'not on file' : fmtPct(a.assessmentRatio),
-        annualTaxBilledUsd: usd(a.annualTaxBilled), millage: a.millageRate, source: a.source, asOf: a.asOf,
+        property: name(a.propertyId), taxYear: a.taxYear, jurisdiction: clean(a.jurisdiction), assessedValueUsd: usd(a.assessedValue), assessmentRatio: a.assessmentRatio === null ? 'not on file' : fmtPct(a.assessmentRatio),
+        annualTaxBilledUsd: usd(a.annualTaxBilled), millage: a.millageRate, source: clean(a.source), asOf: a.asOf,
       })),
       opportunities: rep.opportunities.filter((o) => inScope(o.propertyId)).map((o) => ({
         property: o.propertyName ?? name(o.propertyId), kind: o.kind, detail: o.detail, savingsOxfordShareUsd: usd(o.savingsOxfordShare),
@@ -512,11 +532,17 @@ function insurance(r: Run): ToolResult {
   const raw = str(r.input.property);
   const q = norm(raw);
   const rep = buildInsuranceAnalysis(r.db, today());
+  const clean = cleaner(r.ctx);
+  const masters = new Set(masterRows(r.db).map((p) => p.id));
+  // A policy with no property_master row carries only a typed label (the engine falls back to the raw key
+  // for propertyId, so it is never null). If that label points at a confidential
+  // deal the whole policy goes, before any match, total or error list.
+  const book = rep.renewalCalendar.filter((p) => masters.has(p.propertyId ?? '') || (clean(p.property) === p.property && clean(p.propertyId) === p.propertyId));
   // Some policies are keyed to a label with no property_master row, so match the policy's own label too.
   const ids = new Set(masterRows(r.db).filter((p) => [p.id, p.name, p.address].some((f) => q !== '' && named(f, q))).map((p) => p.id));
-  const policies = raw === '' ? rep.renewalCalendar : rep.renewalCalendar.filter((p) => (p.propertyId !== null && ids.has(p.propertyId)) || (q !== '' && named(p.property, q)));
+  const policies = raw === '' ? book : book.filter((p) => (p.propertyId !== null && ids.has(p.propertyId)) || (q !== '' && named(p.property, q)));
   if (raw !== '' && policies.length === 0) {
-    return { data: { error: `No policy on file matches "${raw}".`, insured: [...new Set(rep.renewalCalendar.map((p) => p.property))].sort() }, refs: [] };
+    return { data: { error: `No policy on file matches "${raw}".`, insured: [...new Set(book.map((p) => p.property))].sort() }, refs: [] };
   }
   // The engine reads a blank or negative premium as 0; say "not on file" instead of quoting $0.
   const noPremium = new Set((r.db.prepare('SELECT id FROM property_insurance_policies WHERE premium_annual IS NULL OR premium_annual < 0').all() as Array<{ id: number }>).map((x) => String(x.id)));
@@ -524,17 +550,20 @@ function insurance(r: Run): ToolResult {
   const shown = cap(policies, 40);
   return {
     data: {
-      basis: 'Policy register, latest term on file for each policy, which may have expired. The benchmark is the own-book median, not a market rate; premium above it is dispersion, not promised savings.',
+      basis: 'Policy register, latest term on file for each policy, which may have expired. The benchmark is the own-book median, not a market rate; premiumVsMedianUsd is positive above it and negative below, and is dispersion, not promised savings.',
       asOf: rep.asOf,
       totalPremiumUsd: usd(policies.reduce((sum, p) => sum + p.premium, 0)),
       totalCovers: { policies: policies.length, expired: count((p) => p.renewalBucket === 'expired'), expiryUnknown: count((p) => p.renewalBucket === 'unknown'), premiumNotOnFile: count((p) => noPremium.has(p.policyId)), insuredValueNotOnFile: count((p) => p.tiv === null) },
-      totalNote: 'The total includes expired terms and counts a premium not on file as zero.',
+      totalNote: 'The total counts any expired terms, and any premium not on file as zero; see totalCovers.',
+      coverage: 'Policies on file that can be tied to an owned property or a cleared label. Not a statement that nothing else is insured.',
+      ...without(r, raw === '' ? null : ids, new Set(policies.map((p) => p.propertyId ?? '')), 'noPolicyFor'),
+      medianCovers: 'Unexpired property and package policies only; do not hold another policy type against it.',
       medianRatePer100InsuredValue: rep.benchmark.sufficient ? psf(rep.benchmark.medianRatePer100Tiv) : 'insufficient cohort',
       byExpiry: shown.rows.map((p) => {
         const blank = noPremium.has(p.policyId);
         return {
-          property: p.property, type: p.policyType, carrier: p.carrier, premiumUsd: blank ? 'not on file' : usd(p.premium), insuredValueUsd: usd(p.tiv),
-          ratePer100: blank ? null : psf(p.ratePer100Tiv), daysToExpiry: p.daysToExpiry, renewal: p.renewalBucket, premiumAboveMedianUsd: blank ? null : usd(p.excessPremiumVsMedian),
+          property: p.property, type: p.policyType, carrier: clean(p.carrier), premiumUsd: blank ? 'not on file' : usd(p.premium), insuredValueUsd: usd(p.tiv),
+          ratePer100: blank ? null : psf(p.ratePer100Tiv), daysToExpiry: p.daysToExpiry, renewal: p.renewalBucket, premiumVsMedianUsd: blank ? null : usd(p.excessPremiumVsMedian),
         };
       }),
       ...(shown.truncated ? { truncated: shown.truncated } : {}),
@@ -546,24 +575,25 @@ function insurance(r: Run): ToolResult {
 
 /** The curated corrections the Property Condition screen applies. Read at call time, not imported: a
  *  missing operator file must fail this one tool, not the server's start. Throws when unusable. */
-function pcaOverlay(): PcaOverlay {
-  const t = JSON.parse(readFileSync(join(process.cwd(), 'config', 'local', 'pca-overlay.json'), 'utf8')) as { overlay?: PcaOverlay };
-  if (!Array.isArray(t.overlay?.corrections) || !t.overlay.flags) throw new Error('pca-overlay.json has no usable overlay');
-  return t.overlay;
+function pcaCurated(): { overlay: PcaOverlay; extraAssetFacts: ExtraAssetFact[] } {
+  const t = JSON.parse(readFileSync(join(process.cwd(), 'config', 'local', 'pca-overlay.json'), 'utf8')) as { overlay?: PcaOverlay; extraAssetFacts?: ExtraAssetFact[] };
+  if (!Array.isArray(t.overlay?.corrections) || !t.overlay.flags || !Array.isArray(t.extraAssetFacts)) throw new Error('pca-overlay.json is not usable');
+  return { overlay: t.overlay, extraAssetFacts: t.extraAssetFacts };
 }
 
 function propertyCondition(r: Run): ToolResult {
   const register = buildPropertyConditionReport(r.db, today());
   if (!register.loaded) return { data: { error: 'No property condition reports are loaded in the warehouse.' }, refs: [] };
-  let overlay: PcaOverlay;
+  let curated: ReturnType<typeof pcaCurated>;
   try {
-    overlay = pcaOverlay();
+    curated = pcaCurated();
   } catch (e) {
     console.error('[ask-warehouse] property condition corrections unavailable:', e);
     return { data: { error: 'Property condition figures are unavailable: the curated corrections to the register could not be read.' }, refs: [] };
   }
-  const full = applyPcaOverlay(register, overlay);
-  const clean = cleaner(r.ctx);
+  const full = applyPcaOverlay(register, curated.overlay);
+  // Same merge as the screen: curated asset facts replace the register rows they supersede.
+  const schedule = buildClockRows(full.schedule, curated.extraAssetFacts, today());
   const names = new Map(masterRows(r.db).map((p) => [p.id, p.name]));
   // OWNED ONLY. The register also holds buildings with no property_master row, some of them diligence
   // targets with no deal flag to check. They are removed before any filter, count or error list.
@@ -573,38 +603,51 @@ function propertyCondition(r: Run): ToolResult {
                    UNION SELECT property_key, property_master_id FROM capex_quotes WHERE property_master_id IS NOT NULL`).all() as Array<{ k: string; m: string }>)
       .filter((x) => names.has(x.m)).map((x) => [x.k, x.m]),
   );
+  // A curated fact can use its own key for a building the register files under another.
+  for (const x of curated.extraAssetFacts) {
+    const m = masterOf.get(x.supersedesPropertyKey ?? '');
+    if (m !== undefined && !masterOf.has(x.propertyKey)) masterOf.set(x.propertyKey, m);
+  }
   const nameOfKey = (k: string): string => names.get(masterOf.get(k) ?? '') ?? k;
   const owned = <T extends { propertyKey: string }>(rows: T[]): T[] => rows.filter((x) => masterOf.has(x.propertyKey));
   const textOf = (keys: string[]): string[] => keys.flatMap((k) => [k, masterOf.get(k)!, nameOfKey(k)]).map(norm);
   const ownedText = textOf([...masterOf.keys()]);
-  const notOwned = full.properties.filter((p) => !masterOf.has(p.propertyKey)).flatMap((p) => [norm(p.propertyKey), norm(p.propertyLabel)]);
+  const notOwned = (r.db.prepare(`SELECT property_key AS k, property_label AS label FROM pca_reports
+                                  UNION SELECT property_key, property_label FROM asset_facts
+                                  UNION SELECT property_key, property_label FROM capex_quotes`).all() as Array<{ k: string; label: string }>)
+    .filter((x) => !masterOf.has(x.k)).flatMap((x) => [norm(x.k), norm(x.label)]).filter((n) => n !== '' && !ownedText.includes(n));
+  const cleanDeal = cleaner(r.ctx);
+  const clean = (t: string | null): string | null => (t !== null && notOwned.some((n) => named(t, n)) ? 'Text withheld: it names a building outside the owned list.' : cleanDeal(t));
 
   const q = norm(str(r.input.property));
   if (str(r.input.property) !== '' && q === '') return { data: { error: 'Name a property.' }, refs: [] };
   const has = (x: { propertyKey: string }): boolean => q === '' || [x.propertyKey, masterOf.get(x.propertyKey) ?? '', nameOfKey(x.propertyKey)].some((f) => named(f, q));
   const props = owned(full.properties).filter(has);
-  const lifecycle = cap(owned(full.lifecycle).filter(has));
-  const warranties = cap(owned(full.schedule).filter((s) => has(s) && (q !== '' || ['expired', 'ends-this-year', 'expiring'].includes(s.warrantyStatus))));
+  // As on screen: no forecast from a report that is history, by its register date or its corrected status.
+  const staleIds = new Set(full.properties.filter((p) => p.status === 'STALE').map((p) => p.current.reportId));
+  const lifecycle = cap(owned(full.lifecycle).filter((l) => has(l) && !staleIds.has(l.reportId) && l.reportDate !== null && Number(l.reportDate.slice(0, 4)) >= STALE_BEFORE_YEAR));
+  const warranties = cap(owned(schedule).filter((s) => has(s) && (q !== '' || ['expired', 'ends-this-year', 'expiring'].includes(s.warrantyStatus))));
   const quotes = cap(owned(full.quotes).filter(has));
   // Open items carry only free text for the property: keep one when that text names an owned property.
   const overlaps = (t: string, names_: string[]): boolean => names_.some((o) => named(o, t) || named(t, o));
   const asked = textOf([...masterOf.keys()].filter((k) => has({ propertyKey: k })));
   const open = cap(full.openItems.filter((i) => {
     const t = norm(i.propertyText ?? '');
-    const all = norm([i.propertyText, i.issue, i.actionNeeded].join(' '));
-    return t !== '' && clean(i.propertyText) === i.propertyText && !notOwned.some((n) => named(all, n)) && overlaps(t, ownedText) && (q === '' || named(t, q) || overlaps(t, asked));
+    return t !== '' && clean(i.propertyText) === i.propertyText && overlaps(t, ownedText) && (q === '' || named(t, q) || overlaps(t, asked));
   }));
   if (q !== '' && props.length + lifecycle.rows.length + warranties.rows.length + quotes.rows.length + open.rows.length === 0) {
     return { data: { error: 'No condition records match that property.', properties: owned(full.properties).map((p) => nameOfKey(p.propertyKey)) }, refs: [] };
   }
   return {
     data: {
-      basis: 'Consultant figures are estimates, 100% of the property. Only quotes marked "executed" are actual contracts. A report with status STALE is history, not a current estimate. State the report date.',
+      basis: 'Consultant figures are estimates, 100% of the property. Only quotes marked "executed" are actual contracts. A report with status STALE is history, not a current estimate. State the report date and any dataFlags.',
       coverage: 'Owned properties only. Open items are matched by the property named in their text, so the list may be incomplete.',
       asOf: full.asOf,
+      ...without(r, q === '' ? null : new Set([...masterOf].filter(([k]) => has({ propertyKey: k })).map(([, m]) => m)), new Set(props.map((p) => masterOf.get(p.propertyKey)!)), 'noConditionReportFor'),
       reports: props.map((p) => ({
         property: nameOfKey(p.propertyKey), reportDate: p.current.reportDate, ageYears: p.ageYears, consultant: clean(p.current.consultant), status: p.status,
-        immediateUsd: usd(p.current.immediateUsd), shortTermUsd: usd(p.current.shortTermUsd), reservesUsd: usd(p.current.reservesUninflUsd), reserveTermYears: p.current.termYears,
+        immediateUsd: usd(p.current.immediateUsd), shortTermUsd: usd(p.current.shortTermUsd), reservesUsd: usd(p.current.reservesUninflUsd), reservesInflatedUsd: usd(p.current.reservesInflUsd), reserveTermYears: p.current.termYears,
+        dataFlags: p.flags.map(clean),
       })),
       componentsDue: lifecycle.rows.map((l) => ({ property: nameOfKey(l.propertyKey), system: clean(l.system), dueYear: l.dueYear, estimateUsd: usd(l.totalUsd) })),
       warranties: warranties.rows.map((w) => ({ property: nameOfKey(w.propertyKey), component: clean(w.component), installed: w.installYear, warrantyEnds: w.warrantyEndYear, status: w.warrantyStatus })),
