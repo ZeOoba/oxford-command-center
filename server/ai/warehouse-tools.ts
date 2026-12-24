@@ -36,7 +36,7 @@ import { loadRatifiedRct, loadRatifiedRuleset } from '../warehouse/acquisition';
 import { classifyLatestScore, liveScoringRegime, type LiveScoringRegime } from '../warehouse/acq-score-freshness';
 import { hasDealsPipelineFailure } from '../sources/notion-deals';
 import { referenceDate } from '../config';
-import { addressTouchesConfidential, proseTouchesConfidential } from './confidential-street';
+import { streetMatcher, type StreetMatcher } from './confidential-street';
 import { confidentialScope, REDACTED_DETAIL, type EntityRefLite, type ToolResult, type WarehouseToolContext, type WarehouseToolset } from './tools';
 
 const LEDGER_BASIS =
@@ -181,18 +181,21 @@ function propertyRefs(snapshot: PortfolioSnapshot, ids: Iterable<string>): Entit
 
 const OUTAGE_DETAIL = 'Text withheld while the deal pipeline cannot be read.';
 /** In a Notion outage Brain serves the seed-only deal list, so a Notion-only confidential deal is not
- *  there to check against. Same signal the OM-extract guard refuses on (egress-guards.ts). */
-const pipelineDown = (ctx: WarehouseToolContext): boolean => hasDealsPipelineFailure(ctx.snapshot.dataQuality ?? []);
+ *  there to check against (same signal the OM-extract guard refuses on, egress-guards.ts). After a failed
+ *  workbook read (meta.fallback) Brain serves the last deal list it had, which can miss a newer deal. */
+const pipelineDown = (ctx: WarehouseToolContext): boolean =>
+  ctx.snapshot.meta.fallback === true || hasDealsPipelineFailure(ctx.snapshot.dataQuality ?? []);
 
 /** Human-typed text: withheld in place when it points at a confidential deal by name, street or live
- *  roster, and always while the deal list is incomplete. */
-function cleaner(ctx: WarehouseToolContext): (t: string | null) => string | null {
+ *  roster, and always while the deal list is incomplete. Curated vocabulary (manager names, expense
+ *  categories) passes down = false: still checked, but an outage does not blank it. */
+function cleaner(ctx: WarehouseToolContext, down = pipelineDown(ctx)): (t: string | null) => string | null {
   const conf = confidentialScope(ctx.snapshot);
-  const down = pipelineDown(ctx);
+  const street = streetMatcher(ctx.snapshot);
   return (t) => {
     if (t === null || t === '') return t;
     if (down) return OUTAGE_DETAIL;
-    return conf.mentions(t) || proseTouchesConfidential(t, ctx.snapshot) || ctx.confidentialScan?.(t) ? REDACTED_DETAIL : t;
+    return conf.mentions(t) || street.prose(t) || ctx.confidentialScan?.(t) ? REDACTED_DETAIL : t;
   };
 }
 
@@ -230,6 +233,7 @@ function propertyFinancials(r: Run): ToolResult {
   if (groups.size === 0) return EMPTY_LEDGER;
   const head = { basis: LEDGER_BASIS, lastImportedAt: lastImport(r.db), ...without(r, sel.ids, groups) };
   const refs = propertyRefs(r.ctx.snapshot, groups.keys());
+  const clean = cleaner(r.ctx, false);
 
   if (!sel.ids) {
     const rows = [...groups.values()].map((series) => {
@@ -257,7 +261,7 @@ function propertyFinancials(r: Run): ToolResult {
           ...(shown.length < series.length ? { truncated: `latest ${shown.length} of ${series.length} periods` } : {}),
           expenseCategoriesCover: `latest ${Math.min(3, shown.length)} periods`,
           expensesByCategoryUsd: Object.fromEntries(
-            shown.slice(-3).map((m) => [m.period, Object.fromEntries(Object.entries(m.categories).sort((a, b) => b[1] - a[1]).map(([k, v]) => [k, usd(v)]))]),
+            shown.slice(-3).map((m) => [m.period, Object.fromEntries(Object.entries(m.categories).sort((a, b) => b[1] - a[1]).map(([k, v], i) => [clean(k) === k ? k : `${REDACTED_DETAIL} (${i + 1})`, usd(v)]))]),
           ),
           sinceFirstPeriod: since.comparable
             ? { from: since.anchorPeriod, to: since.latestPeriod, noiGrowth: fmtPct(since.noiGrowth), revenueGrowth: fmtPct(since.revenueGrowth), noiCagr: fmtPct(since.noiCagr) }
@@ -291,6 +295,7 @@ function noiDrivers(r: Run): ToolResult {
   if (a.grainHint === null || a.grainHint !== b.grainHint) {
     return { data: { error: `${a.period} (${a.grainHint ?? 'unknown'}) and ${b.period} (${b.grainHint ?? 'unknown'}) cover different lengths and cannot be compared.`, available }, refs: [] };
   }
+  const clean = cleaner(r.ctx, false);
   const d = decomposeNoiChange(noiImpactByCategory(a), noiImpactByCategory(b));
   return {
     data: {
@@ -302,7 +307,7 @@ function noiDrivers(r: Run): ToolResult {
         ? { warningEscrow: `${ESCROW_CAVEAT} A tax or insurance change here can be a booking change, not a saving.`, notBookedUsd: { [a.period]: usd(a.escrowNotInNoi ?? 0), [b.period]: usd(b.escrowNotInNoi ?? 0) } }
         : {}),
       sign: 'Positive raised NOI; negative lowered it.',
-      ...(() => { const c = cap(d.drivers, 12); return { drivers: c.rows.map((x) => ({ category: x.category, noiEffectUsd: usd(x.delta), shareOfChange: x.contributionPct === null ? null : fmtPct(x.contributionPct) })), ...(c.truncated ? { truncated: c.truncated } : {}) }; })(),
+      ...(() => { const c = cap(d.drivers, 12); return { drivers: c.rows.map((x) => ({ category: clean(x.category), noiEffectUsd: usd(x.delta), shareOfChange: x.contributionPct === null ? null : fmtPct(x.contributionPct) })), ...(c.truncated ? { truncated: c.truncated } : {}) }; })(),
     },
     refs: propertyRefs(r.ctx.snapshot, [b.propertyId]),
   };
@@ -384,6 +389,7 @@ function propertyHealth(r: Run): ToolResult {
 function managerScorecards(r: Run): ToolResult {
   const metrics = propertyPeriodMetrics(r.db);
   const cards = pmScorecards(r.db, metrics);
+  const clean = cleaner(r.ctx, false);
   if (cards.length === 0) return EMPTY_LEDGER;
   const managerOf = new Map((r.db.prepare('SELECT id, property_manager AS pm FROM property_master').all() as Array<{ id: string; pm: string | null }>).map((x) => [x.id, x.pm]));
   // The rows pmScorecards averages: latest full year (else latest period) for the level, the latest
@@ -400,7 +406,7 @@ function managerScorecards(r: Run): ToolResult {
         const mine = rows.filter((x) => x.manager === c.propertyManager);
         const flagged = mine.map((x) => ({ property: nameOf(x.level), ...escrow(x.level), ...growthEscrow(x.pair) })).filter((x) => Object.keys(x).length > 1);
         return {
-          manager: c.propertyManager, properties: c.propertyCount, avgNoiPerSf: psf(c.avgNoiPerSf),
+          manager: clean(c.propertyManager), properties: c.propertyCount, avgNoiPerSf: psf(c.avgNoiPerSf),
           noiPerSfFrom: mine.map((x) => `${nameOf(x.level)}: ${grainOf(x.level)}`),
           avgNoiGrowth: fmtPct(c.avgNoiGrowth), avgExpenseGrowth: fmtPct(c.avgExpenseGrowth),
           growthFrom: mine.flatMap((x) => (x.pair ? [`${nameOf(x.level)}: ${x.pair[0].period} to ${grainOf(x.pair[1])}`] : [])),
@@ -427,14 +433,14 @@ interface CandidateRow { id: string; source: string; address: string | null; cou
  * HIDE. Known limit: a parcel row for a confidential deal that has only a code name and no address on
  * file can be caught by the roster scan alone.
  */
-function visibleCandidate(c: CandidateRow, ctx: WarehouseToolContext, conf: ReturnType<typeof confidentialScope>): { ok: boolean; dealId?: string } {
+function visibleCandidate(c: CandidateRow, ctx: WarehouseToolContext, conf: ReturnType<typeof confidentialScope>, street: StreetMatcher): { ok: boolean; dealId?: string } {
   const key = norm(c.address ?? '');
   const matches = ctx.snapshot.deals.filter(
     (d) => d.id === c.notionDealId || `deal:${d.id}` === c.id || (key !== '' && [d.name, d.shortName, /\d/.test(d.location ?? '') ? d.location : null].some((f) => f !== null && norm(f) === key)),
   );
   if (matches.some((d) => d.confidential)) return { ok: false };
   if ([c.address, c.id, c.market, c.county].some((f) => conf.mentions(f))) return { ok: false };
-  if (addressTouchesConfidential(c.address, ctx.snapshot)) return { ok: false };
+  if (street.address(c.address)) return { ok: false };
   if (ctx.confidentialScan?.([c.id, c.address, c.county, c.market])) return { ok: false };
   if (c.source !== 'parcel-screen' && matches.length === 0) return { ok: false };
   return { ok: true, dealId: matches[0]?.id };
@@ -445,6 +451,7 @@ function dealScores(r: Run): ToolResult {
     return { data: { error: 'Deal scores are unavailable while the deal pipeline cannot be read.' }, refs: [] };
   }
   const conf = confidentialScope(r.ctx.snapshot);
+  const street = streetMatcher(r.ctx.snapshot);
   const clean = cleaner(r.ctx);
   const q = norm(str(r.input.query));
   const rows = (r.db.prepare(`
@@ -456,7 +463,7 @@ function dealScores(r: Run): ToolResult {
     ORDER BY CASE s.verdict WHEN 'PURSUE' THEN 0 WHEN 'WATCH' THEN 1 WHEN 'PASS' THEN 2 WHEN 'FLOOR-FLAGGED' THEN 3 WHEN 'GATE-FLAGGED' THEN 4 ELSE 5 END,
              s.composite DESC, c.created_at DESC, c.id
   `).all() as CandidateRow[])
-    .map((c) => ({ c, v: visibleCandidate(c, r.ctx, conf) }))
+    .map((c) => ({ c, v: visibleCandidate(c, r.ctx, conf, street) }))
     .filter(({ c, v }) => v.ok && (q === '' || [c.address, c.county].some((f) => f !== null && norm(f).includes(q))));
 
   // Unloadable config or governors ⇒ null ⇒ every row reads stale, as on /acq/intel. Never "current".
@@ -536,8 +543,13 @@ function insurance(r: Run): ToolResult {
   const masters = new Set(masterRows(r.db).map((p) => p.id));
   // A policy with no property_master row carries only a typed label (the engine falls back to the raw key
   // for propertyId, so it is never null). If that label points at a confidential
-  // deal the whole policy goes, before any match, total or error list.
-  const book = rep.renewalCalendar.filter((p) => masters.has(p.propertyId ?? '') || (clean(p.property) === p.property && clean(p.propertyId) === p.propertyId));
+  // deal the whole policy goes, before any match, total or error list. The label is an address or a key
+  // built from one ("ins-4410samplerd-prop"), so it gets the address rule as well as the prose rule.
+  const street = streetMatcher(r.ctx.snapshot);
+  const cleared = (t: string | null): boolean => clean(t) === t && !street.address(t);
+  const book = rep.renewalCalendar.filter((p) => masters.has(p.propertyId ?? '') || (cleared(p.property) && cleared(p.propertyId)));
+  // The engine's median counts every policy, so with one left out it would describe more than is shown.
+  const median = book.length === rep.renewalCalendar.length && rep.benchmark.sufficient;
   // Some policies are keyed to a label with no property_master row, so match the policy's own label too.
   const ids = new Set(masterRows(r.db).filter((p) => [p.id, p.name, p.address].some((f) => q !== '' && named(f, q))).map((p) => p.id));
   const policies = raw === '' ? book : book.filter((p) => (p.propertyId !== null && ids.has(p.propertyId)) || (q !== '' && named(p.property, q)));
@@ -558,12 +570,12 @@ function insurance(r: Run): ToolResult {
       coverage: 'Policies on file that can be tied to an owned property or a cleared label. Not a statement that nothing else is insured.',
       ...without(r, raw === '' ? null : ids, new Set(policies.map((p) => p.propertyId ?? '')), 'noPolicyFor'),
       medianCovers: 'Unexpired property and package policies only; do not hold another policy type against it.',
-      medianRatePer100InsuredValue: rep.benchmark.sufficient ? psf(rep.benchmark.medianRatePer100Tiv) : 'insufficient cohort',
+      medianRatePer100InsuredValue: median ? psf(rep.benchmark.medianRatePer100Tiv) : 'not available',
       byExpiry: shown.rows.map((p) => {
         const blank = noPremium.has(p.policyId);
         return {
-          property: p.property, type: p.policyType, carrier: clean(p.carrier), premiumUsd: blank ? 'not on file' : usd(p.premium), insuredValueUsd: usd(p.tiv),
-          ratePer100: blank ? null : psf(p.ratePer100Tiv), daysToExpiry: p.daysToExpiry, renewal: p.renewalBucket, premiumVsMedianUsd: blank ? null : usd(p.excessPremiumVsMedian),
+          property: p.property, type: clean(p.policyType), carrier: clean(p.carrier), premiumUsd: blank ? 'not on file' : usd(p.premium), insuredValueUsd: usd(p.tiv),
+          ratePer100: blank ? null : psf(p.ratePer100Tiv), daysToExpiry: p.daysToExpiry, renewal: p.renewalBucket, premiumVsMedianUsd: blank || !median ? null : usd(p.excessPremiumVsMedian),
         };
       }),
       ...(shown.truncated ? { truncated: shown.truncated } : {}),
@@ -617,6 +629,7 @@ function propertyCondition(r: Run): ToolResult {
                                   UNION SELECT property_key, property_label FROM capex_quotes`).all() as Array<{ k: string; label: string }>)
     .filter((x) => !masterOf.has(x.k)).flatMap((x) => [norm(x.k), norm(x.label)]).filter((n) => n !== '' && !ownedText.includes(n));
   const cleanDeal = cleaner(r.ctx);
+  const street = streetMatcher(r.ctx.snapshot);
   const clean = (t: string | null): string | null => (t !== null && notOwned.some((n) => named(t, n)) ? 'Text withheld: it names a building outside the owned list.' : cleanDeal(t));
 
   const q = norm(str(r.input.property));
@@ -633,7 +646,7 @@ function propertyCondition(r: Run): ToolResult {
   const asked = textOf([...masterOf.keys()].filter((k) => has({ propertyKey: k })));
   const open = cap(full.openItems.filter((i) => {
     const t = norm(i.propertyText ?? '');
-    return t !== '' && clean(i.propertyText) === i.propertyText && overlaps(t, ownedText) && (q === '' || named(t, q) || overlaps(t, asked));
+    return t !== '' && clean(i.propertyText) === i.propertyText && (ownedText.includes(t) || !street.address(i.propertyText)) && overlaps(t, ownedText) && (q === '' || named(t, q) || overlaps(t, asked));
   }));
   if (q !== '' && props.length + lifecycle.rows.length + warranties.rows.length + quotes.rows.length + open.rows.length === 0) {
     return { data: { error: 'No condition records match that property.', properties: owned(full.properties).map((p) => nameOfKey(p.propertyKey)) }, refs: [] };

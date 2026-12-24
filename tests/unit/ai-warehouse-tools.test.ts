@@ -399,6 +399,56 @@ describe('warehouse tools: registers and safety', () => {
       );
     });
 
+    // Third review, 2026-12-24.
+    const townDeal = (over: Record<string, unknown> = {}): PortfolioSnapshot => {
+      const s = snapshot(over);
+      s.deals.push({ ...s.deals[1]!, id: 'k', name: 'Kestrel Commerce Center — Exampleville, OH', location: '4410 Red Branch Rd, Exampleville, OH' });
+      return s;
+    };
+
+    it('the bare name of a deal titled "Name — City, ST" is withheld everywhere it can be typed', () => {
+      withRows(
+        () => {
+          policy('ins-kestrel-prop', 'Z1'); policy('ins-4410redbranch-prop', 'Z2');
+          db.prepare(`UPDATE property_insurance_policies SET policy_type = 'Umbrella with Kestrel Commerce Center' WHERE policy_number = 'P1'`).run();
+          db.prepare(`UPDATE property_master SET property_manager = 'Kestrel Commerce Center Mgmt'`).run();
+          db.prepare(`UPDATE ledger_entries SET normalized_category = 'Shared with Kestrel Commerce Center' WHERE normalized_category = 'Taxes'`).run();
+          quote('alpha', 'alpha', 'Alpha', 'Bundle price with Kestrel Commerce Center');
+          db.prepare(`INSERT INTO pca_open_items (item_no, severity, property_text, issue) VALUES (50, 'High', '10 Alpha Rd / Kestrel Commerce Center', 'x'), (51, 'High', '10 Alpha Rd / redbranch', 'x')`).run();
+        },
+        [...UNDO, `UPDATE property_insurance_policies SET policy_type = 'Flood' WHERE policy_number = 'P1'`, `UPDATE property_master SET property_manager = 'Manager One'`,
+          `UPDATE ledger_entries SET normalized_category = 'Taxes' WHERE normalized_category LIKE 'Shared%'`],
+        () => {
+          const ctx = { snapshot: townDeal() };
+          for (const [name, input] of [['get_insurance', {}], ['get_property_condition', {}], ['get_manager_scorecards', {}], ['get_property_financials', { property: 'alpha' }], ['get_noi_drivers', { property: 'alpha' }]] as const) {
+            expect(JSON.stringify(run(name, input, ctx)), name).not.toMatch(/Kestrel|red ?branch/i);
+          }
+          expect(run('get_insurance', { property: 'ins kestrel' }, ctx).data).toHaveProperty('error');
+          const fin = run('get_property_financials', { property: 'alpha' }, ctx).data as { properties: Array<{ expensesByCategoryUsd: Record<string, Record<string, number>> }> };
+          expect(Object.values(fin.properties[0]!.expensesByCategoryUsd['2025']!)).toEqual([30_000]); // the amount stays
+        },
+      );
+    });
+
+    it('the insurance median is not quoted when a policy was left out of it', () => {
+      withRows(
+        () => { for (let i = 0; i < 6; i++) policy(i === 0 ? 'ins-kestrel-prop' : `ins-site${'abcdef'[i]}-prop`, `Z${i}`); db.prepare(`UPDATE property_insurance_policies SET expiration_date = '2099-01-01' WHERE policy_number LIKE 'Z%'`).run(); },
+        UNDO,
+        () => {
+          const med = (s: PortfolioSnapshot) => (run('get_insurance', {}, { snapshot: s }).data as { medianRatePer100InsuredValue: unknown }).medianRatePer100InsuredValue;
+          expect(med(snapshot())).toBeTypeOf('number');
+          expect(med(townDeal())).toBe('not available');
+        },
+      );
+    });
+
+    it('a failed workbook read counts as an outage: the deal list on hand can be missing a newer deal', () => {
+      const ctx = { snapshot: snapshot({ meta: { asOf: '2026-06-01', scenario: 'Base', fallback: true } }) };
+      expect(run('get_deal_scores', {}, ctx).data).toHaveProperty('error');
+      const cards = run('get_manager_scorecards', {}, ctx).data as { managers: Array<{ manager: string }> };
+      expect(cards.managers[0]!.manager).toBe('Manager One'); // curated names survive an outage
+    });
+
     it('a building known only from quotes is not named by an owned building\'s records', () => {
       withRows(
         () => { quote('target', null, 'Quoteonly Target', 'x'); quote('alpha', 'alpha', 'Alpha', 'Compare to Quoteonly Target'); },

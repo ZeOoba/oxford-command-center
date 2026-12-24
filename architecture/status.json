@@ -5,8 +5,8 @@
     "status": "review_needed",
     "blocked_by": null,
     "review_needed": true,
-    "detail": "Second review fixes 2026-12-24: street matcher in server/ai/confidential-street.ts; the warranty merge moved unchanged from src/modules/property-condition/clock.ts to src/analytics/asset-clock.ts so the server shares it. Architect-owned edit: server/index.ts, one import and one runAgent option (warehouse: warehouseToolset(warehouseDbPath)). Acknowledged: Gabriel (architect) approved that edit in-turn 2026-12-24. architecture/system-overview.md tool count updated to match. Merge awaits Gabriel.",
-    "last_updated": "2026-12-24T20:16:06Z"
+    "detail": "Second and third review fixes 2026-12-24: street matcher in server/ai/confidential-street.ts, which also matches a deal by its bare name (Notion titles end in city and state); the warranty merge moved unchanged from src/modules/property-condition/clock.ts to src/analytics/asset-clock.ts so the server shares it. Architect-owned edit: server/index.ts, one import and one runAgent option (warehouse: warehouseToolset(warehouseDbPath)). Acknowledged: Gabriel (architect) approved that edit in-turn 2026-12-24. architecture/system-overview.md tool count updated to match. Merge awaits Gabriel.",
+    "last_updated": "2026-12-24T23:35:00Z"
   },
   "acq-ruleset-irr-addons": {
     "agent_role": "Engineering (Claude Code), acquisition engine, Gabriel-directed 2026-12-19 ('Port all add-ons')",
