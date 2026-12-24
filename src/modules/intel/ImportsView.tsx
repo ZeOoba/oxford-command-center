@@ -18,6 +18,7 @@ import {
   useResolveIssue,
   type ImportSummary,
   type LedgerRowView,
+  type AddMappingResult,
   type ApproveResult,
   type SimpleResult,
 } from './hooks';
@@ -65,6 +66,8 @@ function ImportDetailPanel({ id, imports, onClose }: { id: number; imports: Impo
   const action = useImportAction();
   const resolveIssue = useResolveIssue();
   const [unmapped, setUnmapped] = useState<string[] | null>(null);
+  const [sideUnclear, setSideUnclear] = useState(false);
+  const [notApplied, setNotApplied] = useState(0); // imports a mapping added here could not be applied to
   // A server refusal (r.error) is already plain words and is the headline; a thrown error gets a
   // plain headline with its raw text under Details (review round 2, 2026-11-24).
   const [actionError, setActionError] = useState<{ failed: string; error?: unknown } | null>(null);
@@ -102,7 +105,8 @@ function ImportDetailPanel({ id, imports, onClose }: { id: number; imports: Impo
             setUnmapped(null);
           } else {
             setUnmapped(r.unmapped);
-            if (r.unmapped.length === 0 && r.error) setActionError({ failed: r.error });
+            setSideUnclear(r.reason === 'side-unclear');
+            if (r.error) setActionError({ failed: r.error });
           }
         },
         onError: (e) => setActionError({ failed: 'The import was not approved.', error: e }),
@@ -182,6 +186,8 @@ function ImportDetailPanel({ id, imports, onClose }: { id: number; imports: Impo
           </div>
         )}
 
+        {notApplied > 0 && <NotAppliedNotice imports={notApplied} />}
+
         {/* Review actions */}
         {isPending && (
           <div className="flex flex-col gap-3">
@@ -193,8 +199,11 @@ function ImportDetailPanel({ id, imports, onClose }: { id: number; imports: Impo
             {actionError && <ActionError error={actionError.error} failed={actionError.failed} />}
             {unmapped && unmapped.length > 0 && (
               <UnmappedResolver
+                key={action.submittedAt} // a repeated refusal asks again, even for an account mapped on the last try
                 accounts={unmapped}
                 propertyId={d.propertyId}
+                propertyOnly={sideUnclear}
+                onNotApplied={(n) => setNotApplied((prev) => Math.max(prev, n))}
                 onAllMapped={runApprove}
               />
             )}
@@ -230,11 +239,12 @@ function LedgerTable({ rows }: { rows: LedgerRowView[] }) {
 
 /** Per-account "Add mapping" forms shown when approve returns a 409 unmapped list.
  *  Once every listed account has been mapped, calls back to retry the approve. */
-function UnmappedResolver({ accounts, propertyId, onAllMapped }: { accounts: string[]; propertyId: string | null; onAllMapped: () => void }) {
+function UnmappedResolver({ accounts, propertyId, propertyOnly, onNotApplied, onAllMapped }: { accounts: string[]; propertyId: string | null; /** a side-unclear refusal: a global mapping would only be refused again */ propertyOnly: boolean; onNotApplied: (imports: number) => void; onAllMapped: () => void }) {
   const [resolved, setResolved] = useState<Set<string>>(new Set());
   const remaining = accounts.filter((a) => !resolved.has(a));
 
-  const markResolved = (account: string) => {
+  const markResolved = (account: string, res: AddMappingResult) => {
+    if (res.sideUnclear > 0) onNotApplied(res.sideUnclear);
     setResolved((prev) => {
       const next = new Set(prev);
       next.add(account);
@@ -248,23 +258,23 @@ function UnmappedResolver({ accounts, propertyId, onAllMapped }: { accounts: str
       <div className="mb-2 flex items-center gap-2">
         <Badge tone="amber">approval blocked</Badge>
         <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-          {remaining.length} unmapped account{remaining.length === 1 ? '' : 's'} — add a mapping for each, then approval retries automatically.
+          {remaining.length} {propertyOnly ? 'account' : 'unmapped account'}{remaining.length === 1 ? '' : 's'} — add a mapping for each{propertyOnly ? ', for this property only' : ''}, then approval retries automatically.
         </span>
       </div>
       <div className="flex flex-col gap-2">
         {accounts.map((account) => (
-          <AddMappingRow key={account} account={account} propertyId={propertyId} done={resolved.has(account)} onResolved={() => markResolved(account)} />
+          <AddMappingRow key={account} account={account} propertyId={propertyId} propertyOnly={propertyOnly} done={resolved.has(account)} onResolved={(res) => markResolved(account, res)} />
         ))}
       </div>
     </div>
   );
 }
 
-function AddMappingRow({ account, propertyId, done, onResolved }: { account: string; propertyId: string | null; done: boolean; onResolved: () => void }) {
+function AddMappingRow({ account, propertyId, propertyOnly, done, onResolved }: { account: string; propertyId: string | null; propertyOnly: boolean; done: boolean; onResolved: (res: AddMappingResult) => void }) {
   const addMapping = useAddMapping();
   const [category, setCategory] = useState<string>('Repairs & Maintenance');
   const [classification, setClassification] = useState<Classification>('opex');
-  const [scoped, setScoped] = useState(false);
+  const [scoped, setScoped] = useState(propertyOnly);
 
   if (done) {
     return (
@@ -289,13 +299,23 @@ function AddMappingRow({ account, propertyId, done, onResolved }: { account: str
       <ClassificationSelect value={classification} onChange={setClassification} />
       {propertyId && (
         <label className="flex items-center gap-1 text-2xs" style={{ color: 'var(--text-tertiary)' }}>
-          <input type="checkbox" checked={scoped} onChange={(e) => setScoped(e.target.checked)} />
+          <input type="checkbox" checked={scoped} disabled={propertyOnly} onChange={(e) => setScoped(e.target.checked)} />
           this property only
         </label>
       )}
       <Button size="sm" variant="subtle" onPress={submit} isDisabled={addMapping.isPending}>Add mapping</Button>
       {addMapping.isError && <span className="text-2xs" style={{ color: 'var(--text-neg)' }}>failed</span>}
     </div>
+  );
+}
+
+/** Shown after a portfolio-wide mapping that some committed imports could not take (AddMappingResult.sideUnclear). */
+export function NotAppliedNotice({ imports }: { imports: number }) {
+  return (
+    <span className="text-2xs" style={{ color: 'var(--color-warn)' }}>
+      Not applied in {imports} import{imports === 1 ? '' : 's'}: the rows do not show whether they are income or expense. See the
+      side-unclear issues on those imports.
+    </span>
   );
 }
 

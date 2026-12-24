@@ -125,8 +125,8 @@ export function HealthModule() {
                       <>
                         <Row tone="info" label="Last run" value={relativeTime(b.ranAt)} />
                         <Row
-                          tone={b.briefSent ? 'ok' : 'warn'}
-                          label="Brief sent"
+                          tone={b.briefSent ? 'ok' : 'info'}
+                          label="Brief emailed"
                           value={b.briefSent ? 'Yes' : 'No'}
                         />
                         <Row

@@ -44,6 +44,7 @@
 | 039 | `039_acq_screen_data_quality.sql` | New `acq_screen_data_quality` (PK `candidate_id`): the latest screen packet's DISPLAY-ONLY completion and data-drag lines (acquisition-underwriting v4.68+) plus `score_input_id`, the input it was scored with. Written only by `scripts/import-acq-screen-packet.ts` in the score's transaction; `/acq/intel` shows it only while the current score uses that input. Never read by scoring, grading or the engine. CHECKs keep each line all-or-nothing. Additive (2026-12-05) |
 | 040 | `040_deal_underwriting_baseline.sql` | New `deal_underwriting_baseline`: the frozen at-close underwriting per deal and Variance_Review line (closed-deal variance review, acquisition-underwriting doctrine v4.33). Append-only: BEFORE UPDATE and BEFORE DELETE triggers abort; a correction is a higher `revision` with a reason. Further BEFORE INSERT triggers refuse a colliding insert (closes `INSERT OR REPLACE`/upsert), a revision that is not exactly max+1, and a back-dated `frozen_at`; a CHECK requires a non-blank reason on every revision above 1. Holds its own `close_date` + source (never `property_master.acquisition_date`, which conflicts for five deals). Read by `scripts/variance-extract.ts`; stores no weight, floor or governor constant. Additive (2026-12-17) |
 | 041 | `041_recorded_sales.sql` | New `recorded_sales` (PK `transaction_key` = the county-sales monitor's `Comp Key` verbatim; no buyer/seller stored) and `recorded_sales_coverage` (PK `county`; status OK/WARN/ERROR/NO PUBLIC SALE PRICE/SOURCE UNAVAILABLE). Written only by `scripts/import-recorded-sales.ts` (idempotent upsert; a failed or incomplete Notion pull writes nothing; rows missing from a good pull are soft-retired only within a max(5, 50% of live rows) cap; unreadable pages are rejected and counted, not stored). DISPLAY-ONLY: read by `server/ai/comps.ts` to label comps recorded vs web-researched; never read by scoring, grading or capital allocation. Additive |
+| 043 | `043_ledger_statement_side.sql` | New nullable `ledger_entries.statement_side`: the side of the statement a row was printed on, stored at ingest, so mapping rulings never infer it from the classification. No backfill. (042 is reserved by an unmerged branch.) |
 
 **Known limits — recorded sales (041), accepted 2026-12-19 after refute round 6 (`wf_95407d5a-9b3`).** None affects price, SF or $/SF, and none reaches scoring or capital allocation; they concern feed-health display only.
 - An unreadable coverage page is dropped when the same pull holds no readable page for that county, so a county last stored as OK keeps showing OK until the 14-day STALE rule applies. (The same pages in one pull give WARN.)
@@ -158,7 +159,7 @@ CREATE INDEX IF NOT EXISTS idx_mappings_key ON account_mappings(raw_account_key)
 **`classification`:** `'revenue'` | `'opex'` | `'recovery'` | `'other-income'` | `'below-line'` | `'unknown'`.
 **`match_kind`:** `'manual'` (highest precedence) | `'seed'` | `'learned'` (reserved).
 **`period`:** Optional year string (e.g. `'2025'`). NULL = unscoped (matches any period). Non-null = matches only the exact period. Used for one-time GL items that must be excluded from a specific year only (e.g. H4: FVC 2025 cell-tower easement sale). `resolveMapping()` applies `AND (period IS NULL OR period = ?)` when the caller passes a period.
-**Resolution order:** manual > property-scoped seed > global seed > learned > unmapped.
+**Resolution order:** property-scoped manual > global manual > property-scoped seed > global seed > learned > unmapped. Between manual mappings of the same scope the newest (highest `id`) wins; seed ties keep `id` order. A global manual that names a side never applies to a row on the other side. When a row's side is unknown (`statement_side` is NULL and the row is `excluded`, or it is `'none'` and the account is also seeded on the other side), ingest and `approveImport` hold it, and `addMappingOverride` leaves the row and writes a `side-unclear` issue. Under `'none'`, an account not seeded on the other side takes the newest global manual.
 **Side constraint:** An income-side raw account CANNOT be mapped to an opex classification. Enforced in `mapping.ts`.
 
 ---
@@ -177,13 +178,15 @@ CREATE TABLE IF NOT EXISTS ledger_entries (
   normalized_category TEXT    NOT NULL,
   classification      TEXT    NOT NULL,
   mapping_id          INTEGER,
-  is_active           INTEGER NOT NULL DEFAULT 1
+  is_active           INTEGER NOT NULL DEFAULT 1,
+  statement_side      TEXT CHECK (statement_side IN ('income', 'expense', 'none'))  -- migration 043
 );
 CREATE INDEX IF NOT EXISTS idx_ledger_prop_period
   ON ledger_entries(property_id, period, is_active);
 ```
 
 **`period`:** Year string (e.g., `'2025'`). Grain inferred from filename; annual only for now.
+**`statement_side`:** The side of the section the row was printed under, stored at ingest; `'none'` = the section shows neither. NULL = imported before migration 043: re-resolution falls back to the side of `classification`, and saves it here when a mapping rewrites the row. For such a row the saved side can therefore come from an earlier ruling rather than the statement.
 **`is_active`:** 0 = superseded (the old version's entries); 1 = current. Always filter `WHERE is_active = 1`.
 **`amount`:** Sign-normalized: revenue/recovery/other-income are positive, opex is negative.
 **Grain discipline:** Never compare YTD periods to full-year periods. The metrics layer enforces this.
@@ -206,7 +209,7 @@ CREATE TABLE IF NOT EXISTS data_quality_issues (
 );
 ```
 
-**`kind`:** `'empty-parse'` | `'foot-mismatch'` | `'unmapped-account'` | `'basis-unknown'` | `'cross-basis-comparison'` | `'sign-normalized'` (info) | `'sign-undecidable'` (warn; ingest holds the import in `pending-review` with no flip applied, and `approveImport` refuses while it is open) | `'restale-skipped'` (warn) | `'stale-version'` (warn; an import whose period already has a committed import that arrived LATER (higher id; `version` is not used because a stale re-derive can move a row between periods) is held in `pending-review` and cannot supersede it; `approveImport` refuses it) | `'property-unresolved'` (error; written by the stale-parser re-derive in `ingest.ts` when the batch's stored property is NULL / blank / `'unknown'`) | `'property-mismatch'` (error; written by the same re-derive when the property detected from the re-dropped filename, which keys the rebuilt ledger rows, differs from the batch's stored property). Both block auto-commit: a `pending-review` batch stays in review (and `approveImport` refuses it with the same reason); a `committed` batch's re-derive is rolled back by `RestaleAbort`, so its rows roll back with it and only a `restale-skipped` note (naming the gate) remains. Audit 2026-11-08, ING-2 ingest path.
+**`kind`:** `'empty-parse'` | `'foot-mismatch'` | `'unmapped-account'` | `'basis-unknown'` | `'cross-basis-comparison'` | `'sign-normalized'` (info) | `'sign-undecidable'` (warn; ingest holds the import in `pending-review` with no flip applied, and `approveImport` refuses while it is open) | `'side-unclear'` (warn; a portfolio-wide mapping was not applied to this import, because its rows do not show whether they are income or expense; closed when a later mapping settles them) | `'restale-skipped'` (warn) | `'stale-version'` (warn; an import whose period already has a committed import that arrived LATER (higher id; `version` is not used because a stale re-derive can move a row between periods) is held in `pending-review` and cannot supersede it; `approveImport` refuses it) | `'property-unresolved'` (error; written by the stale-parser re-derive in `ingest.ts` when the batch's stored property is NULL / blank / `'unknown'`) | `'property-mismatch'` (error; written by the same re-derive when the property detected from the re-dropped filename, which keys the rebuilt ledger rows, differs from the batch's stored property). Both block auto-commit: a `pending-review` batch stays in review (and `approveImport` refuses it with the same reason); a `committed` batch's re-derive is rolled back by `RestaleAbort`, so its rows roll back with it and only a `restale-skipped` note (naming the gate) remains. Audit 2026-11-08, ING-2 ingest path.
 **`severity`:** `'error'` (blocks commit) | `'warn'` (logged, non-blocking).
 **Gate rule:** Zero `empty-parse` issues + zero `foot-mismatch` issues required by `warehouse:verify`.
 

@@ -29,7 +29,14 @@ function Assert-True {
   else { Write-Host "pass: $Message" }
 }
 function Reset-Log { if (Test-Path $callLog) { Remove-Item $callLog } }
-function Reset-State { if (Test-Path $stateFile) { Remove-Item $stateFile } }
+$daysFile = Join-Path (Split-Path -Parent $stateFile) 'alert-days.json'
+function Reset-State { foreach ($f in @($stateFile, $daysFile)) { if (Test-Path $f) { Remove-Item $f } } }
+# Pretend every recorded email went out yesterday, so the next failure falls on a new calendar day.
+function Set-DaysToYesterday {
+  $y = (Get-Date).AddDays(-1).ToString('yyyy-MM-dd'); $d = Get-Content $daysFile -Raw | ConvertFrom-Json
+  foreach ($p in $d.PSObject.Properties) { $p.Value = $y }
+  $d | ConvertTo-Json | Out-File -FilePath $daysFile -Encoding UTF8
+}
 function Get-Calls {
   # @(...) forces array semantics -- without it, PowerShell collapses a single Where-Object
   # match to a bare string, and $calls[0] would then index a CHARACTER of that string instead
@@ -152,36 +159,28 @@ Assert-True ($calls.Count -eq 0) "scenario 8 (suppressible, 2nd occurrence, belo
 $state = Get-Content $stateFile -Raw | ConvertFrom-Json
 Assert-True ($state.streakCount -eq 2) "scenario 8: streakCount should be 2"
 
-# Scenario 9: third occurrence hits the default EscalationThreshold (3) -- a prolonged outage
-# must not go completely silent, so this sends exactly one escalation alert.
+# Scenario 9: still failing the same day, however often -- stays quiet (one email a day, 2026-12-24).
 Reset-Log
-Send-DeployFailureAlert -Reason 'git fetch origin failed (128)' -Suppressible -StateFile $stateFile
+1..4 | ForEach-Object { Send-DeployFailureAlert -Reason 'git fetch origin failed (128)' -Suppressible -StateFile $stateFile }
 $calls = @(Get-Calls)
-Assert-True ($calls.Count -eq 1 -and $calls[0].Contains('escalated')) "scenario 9 (streak reaches threshold): expected 1 escalation call, got $($calls.Count)"
-$state = Get-Content $stateFile -Raw | ConvertFrom-Json
-Assert-True ($state.lastEscalatedAtStreak -eq 3) "scenario 9: lastEscalatedAtStreak should now be 3"
+Assert-True ($calls.Count -eq 0) "scenario 9 (streak 3-6, same day): expected 0 calls, got $($calls.Count)"
 
-# Scenario 10: fourth and fifth occurrences, past the threshold but not yet due for
-# RE-escalation (only 1 and 2 further occurrences since the streak-3 escalation) -- must stay
-# suppressed, not re-escalate on every single occurrence past the threshold.
+# Scenario 10: first failure on the next day sends exactly one still-failing email, then quiet again.
 Reset-Log
-Send-DeployFailureAlert -Reason 'git fetch origin failed (128)' -Suppressible -StateFile $stateFile
+Set-DaysToYesterday
+1..3 | ForEach-Object { Send-DeployFailureAlert -Reason 'git fetch origin failed (128)' -Suppressible -StateFile $stateFile }
 $calls = @(Get-Calls)
-Assert-True ($calls.Count -eq 0) "scenario 10a (streak 4, 1 past last escalation): expected 0 calls, got $($calls.Count)"
-Send-DeployFailureAlert -Reason 'git fetch origin failed (128)' -Suppressible -StateFile $stateFile
-$calls = @(Get-Calls)
-Assert-True ($calls.Count -eq 0) "scenario 10b (streak 5, 2 past last escalation): expected 0 calls, got $($calls.Count)"
+Assert-True ($calls.Count -eq 1 -and $calls[0].Contains('escalated')) "scenario 10 (next day): expected 1 still-failing call, got $($calls.Count)"
 
-# Scenario 11: sixth occurrence -- exactly $EscalationThreshold further failures since the last
-# escalation (streak 3 -> 6) -- must RE-escalate. This is the fix for a non-self-healing
-# failure (e.g. a permanent git divergence, not just a transient network blip) that would
-# otherwise go completely silent forever after its one-time escalation alert.
+# Scenario 11: a still-failing email that does NOT go out must not use up the day.
 Reset-Log
+Set-DaysToYesterday
+$env:FAKE_SEND_EXIT_CODE = '1'
+Send-DeployFailureAlert -Reason 'git fetch origin failed (128)' -Suppressible -StateFile $stateFile
+$env:FAKE_SEND_EXIT_CODE = '0'
 Send-DeployFailureAlert -Reason 'git fetch origin failed (128)' -Suppressible -StateFile $stateFile
 $calls = @(Get-Calls)
-Assert-True ($calls.Count -eq 1 -and $calls[0].Contains('escalated')) "scenario 11 (streak 6, re-escalation due): expected 1 escalation call, got $($calls.Count)"
-$state = Get-Content $stateFile -Raw | ConvertFrom-Json
-Assert-True ($state.lastEscalatedAtStreak -eq 6) "scenario 11: lastEscalatedAtStreak should now be 6"
+Assert-True ($calls.Count -eq 2) "scenario 11 (failed send retried on the next run): expected 2 calls, got $($calls.Count)"
 
 # Scenario 12: recovery digest after this longer, twice-escalated streak -- exactly one digest
 # email, and the state file is cleared so the next incident starts a fresh streak.
@@ -329,10 +328,74 @@ Assert-True ($calls.Count -eq 1) "scenario 24 (different class): expected 1 imme
 # object missing streakCount throws on ++ under $ErrorActionPreference='Stop', and
 # deploy-mirror.ps1's bare catch swallows it -- no email AND no outbox fallback.
 Reset-Log
+Reset-State  # earlier scenarios already emailed this class today; only the corrupt state is under test
 '{"reason":"build:mirror failed (1)","firstFailureTime":"x"}' | Out-File -FilePath $stateFile -Encoding UTF8
 Send-DeployFailureAlert -Reason 'build:mirror failed (1)' -Suppressible -StateFile $stateFile
 $calls = @(Get-Calls)
 Assert-True ($calls.Count -eq 1) "scenario 25 (corrupt state, missing streakCount): expected 1 alert (fail open), got $($calls.Count)"
+
+# Scenario 27: fail, recover, fail again the same day (the December flapping) -- one email in all.
+Reset-Log
+Reset-State
+Send-DeployFailureAlert -Reason 'build:mirror failed (1)' -Suppressible -StateFile $stateFile
+Send-DeployRecoveryDigestIfSuppressed -StateFile $stateFile
+1..2 | ForEach-Object { Send-DeployFailureAlert -Reason 'build:mirror failed (1)' -Suppressible -StateFile $stateFile }
+Send-DeployRecoveryDigestIfSuppressed -StateFile $stateFile
+$calls = @(Get-Calls)
+Assert-True ($calls.Count -eq 1) "scenario 27a (flapping, same day): expected 1 call in all, got $($calls.Count)"
+Send-DeployFailureAlert -Reason 'wrangler deploy failed (1)' -Suppressible -StateFile $stateFile
+$calls = @(Get-Calls)
+Assert-True ($calls.Count -eq 2) "scenario 27b (different class, same day): still alerts, expected 2 calls, got $($calls.Count)"
+Clear-OfflineSuppressionState -StateFile $stateFile
+Set-DaysToYesterday
+Send-DeployFailureAlert -Reason 'build:mirror failed (1)' -Suppressible -StateFile $stateFile
+$calls = @(Get-Calls)
+Assert-True ($calls.Count -eq 3) "scenario 27c (same class, next day): alerts again, expected 3 calls, got $($calls.Count)"
+
+# Scenario 28: a corrupt day record must fail toward an extra email, never silence.
+Reset-Log
+Reset-State
+'{not json' | Out-File -FilePath $daysFile -Encoding UTF8
+Send-DeployFailureAlert -Reason 'build:mirror failed (1)' -Suppressible -StateFile $stateFile
+$calls = @(Get-Calls)
+Assert-True ($calls.Count -eq 1) "scenario 28 (corrupt day record): expected 1 call (fail open), got $($calls.Count)"
+
+# Scenario 29: a FIRST alert that does not go out must not use up the day either.
+Reset-Log
+Reset-State
+$env:FAKE_SEND_EXIT_CODE = '1'
+Send-DeployFailureAlert -Reason 'build:mirror failed (1)' -Suppressible -StateFile $stateFile
+Assert-True (-not (Test-Path $daysFile)) "scenario 29a: a failed first send must not mark the day"
+$env:FAKE_SEND_EXIT_CODE = '0'
+Send-DeployFailureAlert -Reason 'build:mirror failed (1)' -Suppressible -StateFile $stateFile
+$calls = @(Get-Calls)
+Assert-True ($calls.Count -eq 2) "scenario 29b (retried on the next run): expected 2 calls, got $($calls.Count)"
+
+# Scenario 30: gate and auth failures email EVERY time, and never touch the day record.
+foreach ($r in 'GATE CHECK FAILED: https://x returned 200', 'GATE CHECK INCONCLUSIVE: https://x returned 000', 'GIT AUTH FAILURE (128): credential error') {
+  Reset-Log
+  Reset-State
+  1..2 | ForEach-Object { Send-DeployFailureAlert -Reason $r -Suppressible -StateFile $stateFile }
+  $calls = @(Get-Calls)
+  Assert-True ($calls.Count -eq 2) "scenario 30 ($r): expected 2 calls, got $($calls.Count)"
+  Assert-True (-not (Test-Path $daysFile)) "scenario 30 ($r): day record must stay untouched"
+}
+
+# Scenario 31: valid JSON missing a field that is only WRITTEN later must alert, not throw.
+Reset-Log
+Reset-State
+'{"streakCount":2,"lastEscalatedAtStreak":0,"classKey":"' + (Get-FailureClassKey -Reason 'build:mirror failed (1)') + '"}' | Out-File -FilePath $stateFile -Encoding UTF8
+Send-DeployFailureAlert -Reason 'build:mirror failed (1)' -Suppressible -StateFile $stateFile
+$calls = @(Get-Calls)
+Assert-True ($calls.Count -eq 1) "scenario 31 (state missing lastFailureTime): expected 1 call, got $($calls.Count)"
+
+# Scenario 32: state written before 2026-12-24 (no 'emailed' field) still gets its recovery digest.
+Reset-Log
+Reset-State
+[pscustomobject]@{ streakCount = 4; lastEscalatedAtStreak = 3; classKey = (Get-FailureClassKey -Reason 'build:mirror failed (1)'); firstFailureTime = 'x'; lastFailureTime = 'x'; reason = 'build:mirror failed (1)' } | ConvertTo-Json | Out-File -FilePath $stateFile -Encoding UTF8
+Send-DeployRecoveryDigestIfSuppressed -StateFile $stateFile
+$calls = @(Get-Calls)
+Assert-True ($calls.Count -eq 1 -and $calls[0].Contains('recovered')) "scenario 32 (old-format state): expected 1 digest, got $($calls.Count)"
 
 # Scenario 26: a gate failure passed -Suppressible WITHOUT -Critical must still not suppress.
 # The first cut claimed caller+callee were independently sufficient ("defense in depth"); they

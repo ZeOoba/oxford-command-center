@@ -398,6 +398,7 @@ describe('runBrief wiring', () => {
     let alerts = 0;
     try {
       const res = await runBrief(baseSnap(), {
+        emailBrief: true,
         statePath: join(stateDir, 'state.json'),
         now: new Date('2026-07-09T11:00:00Z'), // brief gate open; ref year 2026
         send: async (email) => {

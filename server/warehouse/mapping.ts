@@ -43,6 +43,28 @@ export function sectionSide(section: string): 'income' | 'expense' | null {
   return null;
 }
 
+/** Ends every message that asks for a property mapping. */
+export const PROPERTY_MAPPING_NOTE =
+  'Map it for this property only. That applies to every line of the account, so do not use it if the statement lists the ' +
+  'account as both income and expense. For an import from before sides were stored, re-drop a ' +
+  'fresh export instead; otherwise the account must be moved to an income or expense section at the source.';
+
+/** What is known about a row's side when it is re-resolved. 'none': its section showed no side. 'either': imported before
+ *  migration 043 and 'excluded', so the side was never stored. */
+export type SideHint = 'income' | 'expense' | 'none' | 'either';
+
+/** The side to re-resolve a stored ledger row with: the one stored at ingest, else that of its classification. */
+export function rowSideHint(row: { statement_side: 'income' | 'expense' | 'none' | null; classification: string }): SideHint {
+  return row.statement_side ?? classificationSide(row.classification);
+}
+
+/** The side to save when a mapping rewrites a stored row's classification. For a row from before migration 043 the old
+ *  classification is the only record of its side, so it must be saved before it is overwritten. */
+export function sideToKeep(row: Parameters<typeof rowSideHint>[0]): 'income' | 'expense' | 'none' | null {
+  const hint = rowSideHint(row);
+  return hint === 'either' ? null : hint;
+}
+
 export function seedMappings(db: WarehouseDb, mappings: unknown[]): number {
   const ins = db.prepare(`
     INSERT OR IGNORE INTO account_mappings
@@ -98,6 +120,8 @@ export interface ResolvedMapping {
   classification: string;
   matchKind: 'manual' | 'seed' | 'unmapped';
   mappingId: number | null;
+  /** Unmapped only because a portfolio-wide ruling would have to guess the row's income/expense side (see below). */
+  sideUnclear?: true;
 }
 
 export function resolveMapping(
@@ -105,13 +129,12 @@ export function resolveMapping(
   rawAccount: string,
   propertyId?: string,
   section?: string,
-  /** Explicit income/expense side to constrain re-resolution to (overrides `section`). Pass the
-   *  side of a row's EXISTING classification on re-resolve so a dual-side SEED account (e.g. "Gas" as
-   *  both billback recovery AND utility opex) can only re-resolve within its original side — never
-   *  flipping its NOI sign. 'either' is treated as no constraint. A PROPERTY-SCOPED manual override
-   *  is EXEMPT from this guard (a reviewer's explicit, targeted cross-side reclassification wins
-   *  regardless of the hint); a GLOBAL manual override is side-constrained like a seed (see below). */
-  sideHint?: 'income' | 'expense' | 'either',
+  /** What is known about the side of a STORED row being re-resolved (rowSideHint); overrides `section`. It constrains
+   *  re-resolution so a dual-side SEED account (e.g. "Gas" as both billback recovery AND utility opex) can only
+   *  re-resolve within its original side, never flipping its NOI sign. A PROPERTY-SCOPED manual override is EXEMPT
+   *  from this guard (a reviewer's explicit, targeted cross-side reclassification wins regardless of the hint); a
+   *  GLOBAL manual override is side-constrained like a seed (see below). */
+  sideHint?: SideHint,
   /** Period string (e.g. '2025'). When provided, rows with a non-null period column must match
    *  exactly; rows with period IS NULL always match (they are unscoped). This enables period-scoped
    *  one-time exclusions (H4: FVC 2025 cell-tower easement) without affecting any other period. */
@@ -130,14 +153,16 @@ export function resolveMapping(
                ELSE 3
              END,
              property_id IS NULL,
-             period IS NULL
+             period IS NULL,
+             -- A repeated manual override is a correction: the newest wins. Seed ties (one account seeded on both the
+             -- income and expense side) keep their seed order.
+             CASE WHEN match_kind = 'manual' THEN -id ELSE id END
   `).all(key, propertyId ?? null, period ?? null) as
     Array<{ id: number; normalized_category: string; classification: string; match_kind: string; property_id: string | null; period: string | null }>;
 
-  // sideHint (the row's existing classification side, on re-resolve) takes precedence over a
-  // section header; 'either' means no constraint. Falls back to section-derived side for ingest.
+  // A known side in sideHint takes precedence over a section header; ingest passes only the section.
   const side =
-    sideHint !== undefined && sideHint !== 'either'
+    sideHint === 'income' || sideHint === 'expense'
       ? sideHint
       : section !== undefined
         ? sectionSide(section)
@@ -170,6 +195,17 @@ export function resolveMapping(
   }
   if (!row) {
     return { normalizedCategory: 'Unmapped', classification: 'opex', matchKind: 'unmapped', mappingId: null };
+  }
+  // Side unknown and a GLOBAL manual ruling names one: applying it could book an income line as an expense, or the
+  // reverse. That is so when the side was never stored ('either'), and, when the section showed no side, for an account
+  // seeded on the other side. Fail closed. Older manual rulings do not count: the winning one corrects them.
+  if (side === null && row.match_kind === 'manual' && row.property_id === null) {
+    const ruling = classificationSide(row.classification);
+    const other = ruling === 'income' ? 'expense' : 'income';
+    const seededOther = rows.some((r) => r.match_kind !== 'manual' && classificationSide(r.classification) === other);
+    if (ruling !== 'either' && (sideHint === 'either' || seededOther)) {
+      return { normalizedCategory: 'Unmapped', classification: 'excluded', matchKind: 'unmapped', mappingId: null, sideUnclear: true };
+    }
   }
   return {
     normalizedCategory: row.normalized_category,
