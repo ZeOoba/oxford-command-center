@@ -1,4 +1,13 @@
 {
+  "ask-over-warehouse": {
+    "agent_role": "Intelligence Agent (Claude Code cloud session), Gabriel-directed 2026-12-24 (\"Build Ask over warehouse\")",
+    "phase": "Ask panel reads the warehouse: nine read-only tools (server/ai/warehouse-tools.ts) injected into runAgent on the Brain Server only. No engine math, migration, contract, governor or deploy change. Branch claude/zealous-tesla-24wruk.",
+    "status": "review_needed",
+    "blocked_by": null,
+    "review_needed": true,
+    "detail": "Architect-owned edit: server/index.ts, one import and one runAgent option (warehouse: warehouseToolset(warehouseDbPath)). Acknowledged: Gabriel (architect) approved that edit in-turn 2026-12-24. architecture/system-overview.md tool count updated to match. Merge awaits Gabriel.",
+    "last_updated": "2026-12-24T20:16:06Z"
+  },
   "acq-ruleset-irr-addons": {
     "agent_role": "Engineering (Claude Code), acquisition engine, Gabriel-directed 2026-12-19 ('Port all add-ons')",
     "phase": "Acquisition ruleset 2.1.0: IRR floor add-ons (b) to (e) of acquisition-underwriting v4.53 / v4.60 and the v4.82 single/two-tenant tier of (b). Branch acq-ruleset-irr-addons. No DSCR, LTV, scorecard or existing floor value changed; no migration; no deploy run.",

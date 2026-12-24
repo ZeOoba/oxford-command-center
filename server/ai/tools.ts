@@ -33,6 +33,20 @@ export interface ToolResult {
   data: unknown;
   refs: EntityRefLite[];
 }
+
+/** What a warehouse tool sees: the snapshot already tightened by the live roster, and the roster text scan. */
+export interface WarehouseToolContext {
+  snapshot: PortfolioSnapshot;
+  confidentialScan?: (value: unknown) => { dealLabel: string } | null;
+}
+/** Server-only tools over the SQLite warehouse (server/ai/warehouse-tools.ts), injected into runAgent.
+ *  Only the TYPE lives here: this module also runs on the Cloudflare mirror, which has no warehouse.
+ *  `run` is synchronous on purpose (no await between the roster check and the next request). */
+export interface WarehouseToolset {
+  defs: ReadonlyArray<{ name: string; description: string; input_schema: { type: 'object'; properties: Record<string, unknown>; required?: string[] } }>;
+  labels: Readonly<Record<string, string>>;
+  run: (name: string, input: Record<string, unknown>, ctx: WarehouseToolContext) => ToolResult;
+}
 type Exec = (snapshot: PortfolioSnapshot, input: Record<string, unknown>) => ToolResult;
 
 /**
@@ -54,7 +68,7 @@ type Exec = (snapshot: PortfolioSnapshot, input: Record<string, unknown>) => Too
  * say). scripts/bake-mirror.ts's redactConfidential hit the identical case; that was a high-severity
  * refute finding there, so it is built in here rather than waiting to be rediscovered.
  */
-function confidentialScope(s: PortfolioSnapshot): {
+export function confidentialScope(s: PortfolioSnapshot): {
   ids: Set<string>;
   any: boolean;
   mentions: (text: string | null | undefined) => boolean;
@@ -72,7 +86,7 @@ function confidentialScope(s: PortfolioSnapshot): {
 }
 
 /** Stand-in for a detail line whose free text named a confidential deal. Never echoes the term. */
-const REDACTED_DETAIL = 'Detail withheld — references a confidential deal.';
+export const REDACTED_DETAIL = 'Detail withheld — references a confidential deal.';
 
 /** Shared confidentiality visibility rule for a counterparty (OI-225 refute finding: this was
  *  implemented only in get_relationships and silently absent from search_entities, so the exact

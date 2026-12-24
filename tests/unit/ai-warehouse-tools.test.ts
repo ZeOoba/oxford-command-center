@@ -1,0 +1,441 @@
+// @vitest-environment node
+//
+// Ask over the warehouse (server/ai/warehouse-tools.ts) and its injection into runAgent.
+// All names and amounts are synthetic.
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import type { PortfolioSnapshot } from '../../src/contracts/index';
+import { AcquisitionInput } from '../../src/contracts/acquisition';
+import { runAgent, type AgentEvent } from '../../server/ai/agent';
+import { TOOL_DEFS, type WarehouseToolContext } from '../../server/ai/tools';
+import { WAREHOUSE_TOOL_DEFS, warehouseToolset } from '../../server/ai/warehouse-tools';
+import { openWarehouse } from '../../server/warehouse/db';
+import type { WarehouseDb } from '../../server/warehouse/db';
+import { persistAndLogScore } from '../../server/warehouse/acq-engine';
+import { parseRuleset } from '../../server/warehouse/acquisition';
+import type { PcaOverlay } from '../../src/analytics/pca-intelligence';
+import { loadTestRct } from '../support/rct';
+
+const RULESET = parseRuleset(JSON.parse(readFileSync(resolve(process.cwd(), 'config/acquisition-ruleset.v1.json'), 'utf8')));
+const STRONG = {
+  dealId: 'x', price: 3_500_000, maxBuildingSf: 42_000, totalSf: 60_000, productType: 'shallow-bay-multi', officePct: 0.1,
+  clearHeightFt: 28, hasDriveIn: true, hasDock: true, dockCount: 6, driveInCount: 6, multiStory: false, truckCourtFt: 120,
+  constructionType: 'tilt-precast', yearBuilt: 2005, sfhaOnPad: false, groundLeased: false, envRemediationPctOfPrice: 0,
+  use: { automotive: false, childRelated: false, childSafetyReviewed: false },
+  allInBasis: 3_600_000, stabilizedYoc: 0.12, leveredIrr: 0.18, unleveredIrr10yr: 0.12, singleTenant: false, environmentalHeavyUse: false,
+  exitCapPct: 0.075, ust10yr: 0.043, ustAsOf: '2026-11-10', underwriteHorizonYrs: 5, clusterTier: 'owned-submarket', sellerMotivationScore: 0.8,
+  isVacant: false, inPlaceRentPsf: 4.5, marketRentPsf: 6.0, waltYears: 1.5, valueAddScore: 0.5,
+  ddKnown: { flood: true, zoning: true, roof: true, 'deferred-maintenance-capex': true },
+};
+
+let dir: string;
+let dbPath: string;
+let db: WarehouseDb;
+
+function ledger(propertyId: string, period: string, grain: 'year' | 'ytd', rows: Array<[string, string, number]>): void {
+  const id = db.prepare(
+    `INSERT INTO import_batches (file_name, file_hash, raw_path, imported_at, property_id, period_start, period_end, period_grain, basis, status, version)
+     VALUES (?, ?, 'x', '2026-02-01T00:00:00Z', ?, ?, ?, ?, 'cash', 'committed', 1)`,
+  ).run(`${propertyId}-${period}`, `${propertyId}-${period}`, propertyId, `${period}-01-01`, grain === 'year' ? `${period}-12-31` : `${period}-06-30`, grain).lastInsertRowid;
+  for (const [cat, cls, amount] of rows) {
+    db.prepare(
+      `INSERT INTO ledger_entries (import_id, property_id, period, raw_account, amount, normalized_category, classification, is_active) VALUES (?, ?, ?, ?, ?, ?, ?, 1)`,
+    ).run(id, propertyId, period, cat, amount, cat, cls);
+  }
+}
+
+const candidate = (id: string, source: string, address: string, notionDealId: string | null = null): void => {
+  db.prepare(`INSERT INTO acq_candidates (id, source, address, status, notion_deal_id) VALUES (?, ?, ?, 'active', ?)`).run(id, source, address, notionDealId);
+};
+const score = (id: string) => persistAndLogScore(db, id, AcquisitionInput.parse({ ...STRONG, dealId: id }), RULESET, loadTestRct());
+
+beforeAll(async () => {
+  dir = mkdtempSync(join(tmpdir(), 'ask-wh-'));
+  dbPath = join(dir, 'w.sqlite');
+  db = openWarehouse(dbPath);
+  for (const [id, name, sf] of [['alpha', '10 Alpha Rd, Testville', 10_000], ['beta', '20 Beta Rd, Testville', 20_000]] as const) {
+    db.prepare(`INSERT INTO property_master (id, name, rentable_sf, ownership_pct, property_manager) VALUES (?, ?, ?, 0.5, 'Manager One')`).run(id, name, sf);
+  }
+  ledger('alpha', '2024', 'year', [['Rent', 'revenue', 90_000], ['Taxes', 'opex', 10_000]]);
+  ledger('alpha', '2025', 'year', [['Rent', 'revenue', 100_000], ['Taxes', 'opex', 30_000]]);
+  ledger('alpha', '2026', 'ytd', [['Rent', 'revenue', 50_000], ['Taxes', 'opex', 5_000]]);
+  ledger('beta', '2025', 'year', [['Rent', 'revenue', 200_000], ['Taxes', 'opex', 40_000]]);
+  // Usable data in an unclassified cohort: the shape that makes buildInsuranceAnalysis INSERT a flag.
+  db.prepare(
+    `INSERT INTO property_insurance_policies (property_id, insurer, policy_number, effective_date, expiration_date, premium_annual, coverage_tiv, policy_type, source, source_date, ingested_by)
+     VALUES ('alpha', 'Carrier One', 'P1', '2026-01-01', '2027-01-01', 5000, 1000000, 'Flood', 't', '2026-01-01', 't')`,
+  ).run();
+  db.prepare(
+    `INSERT INTO property_tax_assessments (property_id, tax_year, jurisdiction, assessed_value, assessment_ratio, millage_rate, annual_tax_billed, source) VALUES ('alpha', 2025, 'Test County', 500000, 1, 20, 10000, 'portal')`,
+  ).run();
+  candidate('parcel:1', 'parcel-screen', '1 Parcel Way');
+  candidate('deal:page-pub', 'notion-pipeline', 'Public Flex', 'page-pub');
+  candidate('deal:page-sec', 'notion-pipeline', 'Hidden Harbor', 'page-sec');
+  candidate('deal:page-unk', 'notion-pipeline', 'Unmatched Place', 'page-unk');
+  candidate('manual:9', 'manual', 'Manual Place');
+  candidate('parcel:2', 'parcel-screen', '2 Rosterclaimed St');
+  for (const id of ['parcel:1', 'deal:page-pub', 'deal:page-sec', 'deal:page-unk', 'manual:9', 'parcel:2']) await score(id);
+});
+afterAll(() => { db.close(); rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => vi.unstubAllGlobals());
+
+const snapshot = (over: Record<string, unknown> = {}): PortfolioSnapshot =>
+  ({
+    meta: { asOf: '2026-06-01', scenario: 'Base' },
+    properties: [{ id: 'alpha', name: '10 Alpha Rd, Testville', estValue100: 400_000, oxfordOwnPct: 0.5 }],
+    deals: [
+      { id: 'pub', name: 'Public Flex', shortName: null, location: null, confidential: false, notionDealId: null },
+      { id: 'sec', name: 'Hidden Harbor', shortName: null, location: null, confidential: true, notionDealId: null },
+    ],
+    ...over,
+  }) as unknown as PortfolioSnapshot;
+
+const scan = (v: unknown) => (JSON.stringify(v).includes('Rosterclaimed') ? { dealLabel: 'X' } : null);
+const run = (name: string, input: Record<string, unknown> = {}, ctx: Partial<WarehouseToolContext> = {}) =>
+  warehouseToolset(() => dbPath).run(name, input, { snapshot: snapshot(), confidentialScan: scan, ...ctx });
+
+describe('warehouse tools: P&L', () => {
+  it('returns a property\'s history with period, grain and the 100% basis on the result', () => {
+    const r = run('get_property_financials', { property: 'ALPHA rd.' });
+    const d = r.data as { basis: string; properties: Array<{ periods: Array<Record<string, unknown>>; expensesByCategoryUsd: Record<string, unknown> }> };
+    expect(d.basis).toMatch(/100% of the property/);
+    expect(d.properties).toHaveLength(1);
+    expect(d.properties[0]!.periods.map((p) => [p.period, p.grain, p.noiUsd])).toEqual([['2024', 'year', 80_000], ['2025', 'year', 70_000], ['2026', 'ytd', 45_000]]);
+    expect(d.properties[0]!.periods[1]!.noiGrowth).toBe('-12.5%');
+    expect(d.properties[0]!.periods[2]).not.toHaveProperty('noiGrowth'); // partial vs full year
+    expect(d.properties[0]!.expensesByCategoryUsd['2025']).toEqual({ Taxes: 30_000 });
+    expect(r.refs).toEqual([{ type: 'property', id: 'alpha', label: '10 Alpha Rd, Testville' }]);
+  });
+
+  it('with no property, shows each one\'s latest FULL year, not the partial one, and cites only snapshot properties', () => {
+    const r = run('get_property_financials');
+    expect((r.data as { properties: Array<{ period: string }> }).properties.map((p) => p.period)).toEqual(['2025', '2025']);
+    expect(r.refs.map((x) => x.id)).toEqual(['alpha']); // beta is not in this snapshot
+  });
+
+  it('an unknown property names the choices instead of answering for everyone', () => {
+    const d = run('get_property_financials', { property: 'nowhere' }).data as { error: string; properties: string[] };
+    expect(d.error).toMatch(/No warehouse property/);
+    expect(d.properties).toHaveLength(2);
+    expect(run('get_property_financials', { property: '...' }).data).toHaveProperty('error'); // punctuation is not "all"
+  });
+
+  it('decomposes the NOI change between the two latest full years, expenses signed as NOI effects', () => {
+    const d = run('get_noi_drivers', { property: 'alpha' }).data as Record<string, unknown>;
+    expect(d).toMatchObject({ from: '2024', to: '2025', noiChangeUsd: -10_000 });
+    expect(d.drivers).toEqual([
+      { category: 'Taxes', noiEffectUsd: -20_000, shareOfChange: '200.0%' },
+      { category: 'Rent', noiEffectUsd: 10_000, shareOfChange: '-100.0%' },
+    ]);
+  });
+
+  it('refuses to compare a full year with a partial one, reversed periods, or an ambiguous property', () => {
+    expect((run('get_noi_drivers', { property: 'alpha', from: '2025', to: '2026' }).data as { error: string }).error).toMatch(/different lengths/);
+    expect(run('get_noi_drivers', { property: 'alpha', from: '2025', to: '2024' }).data).toHaveProperty('error');
+    expect((run('get_noi_drivers', { property: 'testville' }).data as { error: string }).error).toMatch(/More than one/);
+  });
+
+  it('ranks a cost metric with the direction spelled out and defaults to the latest full-year cohort', () => {
+    const d = run('get_property_benchmarks', { metric: 'taxesPerSf' }).data as { period: string; rankOrder: string; ranking: Array<{ value: number }>; cohort: string };
+    expect(d.period).toBe('2025');
+    expect(d.rankOrder).toMatch(/worst/);
+    expect(d.ranking.map((x) => x.value)).toEqual([3, 2]);
+    expect(d.cohort).toMatch(/not a market/);
+    expect(run('get_property_benchmarks', { metric: 'nope' }).data).toHaveProperty('metrics');
+  });
+});
+
+describe('warehouse tools: deal scores', () => {
+  const addresses = (ctx: Partial<WarehouseToolContext> = {}): string[] =>
+    (run('get_deal_scores', {}, ctx).data as { candidates: Array<{ address: string }> }).candidates.map((c) => c.address).sort();
+
+  it('shows parcel rows and deals cleared as public; drops confidential, unmatched, manual and roster-claimed ones', () => {
+    const r = run('get_deal_scores');
+    expect(addresses()).toEqual(['1 Parcel Way', 'Public Flex']);
+    expect(JSON.stringify(r)).not.toMatch(/Hidden|Unmatched|Manual Place|Rosterclaimed|page-sec/);
+    expect(r.refs).toEqual([{ type: 'deal', id: 'pub', label: 'Public Flex' }]);
+  });
+
+  it('drops a deal the moment the live roster tightens it', () => {
+    const s = snapshot();
+    s.deals = s.deals.map((d) => ({ ...d, confidential: true }));
+    expect(addresses({ snapshot: s })).toEqual(['1 Parcel Way']);
+  });
+
+  it.each([
+    ['4410 E. Sample Road, Exampleville, OH', '4410 SAMPLE RD'],
+    ['4400-4410 Sample Rd', '4400 Sample Road'],
+    ['Sample Street Portfolio', '77 N SAMPLE ST'],
+  ])('hides a parcel row for a confidential deal at %s when the county writes it %s', (location, parcel) => {
+    db.prepare(`UPDATE acq_candidates SET address = ? WHERE id = 'parcel:1'`).run(parcel);
+    try {
+      expect(addresses()).toContain(parcel); // visible until a confidential deal claims the street
+      const s = snapshot();
+      s.deals.push({ ...s.deals[1]!, id: 'k', name: 'Project Kestrel', location });
+      // A PUBLIC deal at the same address must not clear it either.
+      s.deals.push({ ...s.deals[0]!, id: 'p2', name: parcel });
+      expect(addresses({ snapshot: s })).not.toContain(parcel);
+    } finally {
+      db.prepare(`UPDATE acq_candidates SET address = '1 Parcel Way' WHERE id = 'parcel:1'`).run();
+    }
+  });
+
+  it('refuses while the deal pipeline is unreadable, since confidential deals may be missing from the list', () => {
+    const s = snapshot({ dataQuality: [{ entity: 'deals', field: 'pipeline', severity: 'error' }] });
+    expect(run('get_deal_scores', {}, { snapshot: s }).data).toEqual({ error: expect.stringMatching(/unavailable/) });
+  });
+
+  it('a search for a withheld deal reads exactly like a search for one that does not exist', () => {
+    expect(run('get_deal_scores', { query: 'hidden harbor' })).toEqual(run('get_deal_scores', { query: 'zzz' }));
+  });
+
+  it('a score from an older regime is a past result, with no top-level verdict', () => {
+    db.prepare(`UPDATE acq_score_inputs SET ruleset_version = '1.0.0' WHERE candidate_id = 'parcel:1'`).run();
+    const c = (run('get_deal_scores', { query: 'parcel way' }).data as { candidates: Array<Record<string, unknown>> }).candidates[0]!;
+    expect(c.scoreState).toBe('stale');
+    expect(c).not.toHaveProperty('verdict');
+    expect(c).not.toHaveProperty('composite');
+    expect(c).toHaveProperty('pastResult.verdict');
+    expect((c.outOfDateBecause as string[]).join()).toMatch(/1\.0\.0/);
+  });
+});
+
+describe('warehouse tools: registers and safety', () => {
+  it('tax separates the 100% bill from the Oxford-share saving', () => {
+    const d = run('get_property_tax', { property: 'alpha' }).data as { basis: string; assessments: unknown[]; opportunities: Array<{ savingsOxfordShareUsd: number }> };
+    expect(d.assessments).toHaveLength(1);
+    expect(d.basis).toMatch(/Oxford-share/);
+    expect(d.opportunities[0]!.savingsOxfordShareUsd).toBe(1_000); // (500k-400k) x 20/1000 x 50%
+  });
+
+  it('asking about insurance answers but never writes the engine\'s data-quality flag', () => {
+    const count = () => (db.prepare('SELECT COUNT(*) AS n FROM data_quality_issues').get() as { n: number }).n;
+    const before = count();
+    const d = run('get_insurance', { property: 'alpha' }).data as { byExpiry: Array<{ carrier: string }> };
+    expect(d.byExpiry.map((p) => p.carrier)).toEqual(['Carrier One']);
+    expect(count()).toBe(before);
+  });
+
+  it('condition text that names a confidential deal is withheld in place', () => {
+    db.prepare(`INSERT INTO pca_open_items (item_no, severity, property_text, issue, action_needed) VALUES (1, 'High', '10 Alpha Rd', 'Roof priced against Hidden Harbor', 'Call roofer')`).run();
+    db.prepare(`INSERT INTO pca_reports (report_id, property_key, property_label, property_master_id, report_date, usability_class, immediate_usd) VALUES ('r1', 'alpha', '10 Alpha Rd', 'alpha', '2026-01', 'current', 7000)`).run();
+    const text = JSON.stringify(run('get_property_condition', { property: 'alpha' }).data);
+    expect(text).toContain('Call roofer');
+    expect(text).toContain('7000');
+    expect(text).not.toContain('Hidden Harbor');
+  });
+
+  it('condition records for buildings not owned never appear, in rows, quotes, open items or the error list', () => {
+    db.prepare(`INSERT INTO pca_reports (report_id, property_key, property_label, report_date, usability_class, immediate_usd) VALUES ('r2', 'target', 'Diligence Target', '2026-01', 'current', 9)`).run();
+    db.prepare(`INSERT INTO pca_open_items (item_no, severity, property_text, issue) VALUES (2, 'High', 'Diligence Target', 'Sinkhole')`).run();
+    for (const input of [{}, { property: 'target' }, { property: 'zzz' }]) {
+      expect(JSON.stringify(run('get_property_condition', input))).not.toMatch(/Diligence|Sinkhole/);
+    }
+    expect(run('get_property_condition', { property: 'target' })).toEqual(run('get_property_condition', { property: 'zzz' }));
+  });
+
+  // The tool opens its own connection, so extra rows are committed and then removed.
+  const withRows = (insert: () => void, undo: string[], check: () => void): void => {
+    insert();
+    try { check(); } finally { for (const q of undo) db.prepare(q).run(); }
+  };
+
+  it('condition figures carry the same curated corrections as the screen', () => {
+    // fixtures/synthetic pca-overlay corrects report R08 to $900 immediate, $0 short-term.
+    const table = JSON.parse(readFileSync(resolve(process.cwd(), 'config/local/pca-overlay.json'), 'utf8')) as { overlay: PcaOverlay };
+    const c = table.overlay.corrections.find((x) => x.set.immediateUsd !== undefined)!;
+    withRows(
+      () => db.prepare(`INSERT INTO pca_reports (report_id, property_key, property_master_id, property_label, report_date, usability_class, immediate_usd, short_term_usd) VALUES (?, ?, 'beta', 'x', '2025-10', 'current', 99000, 88000)`).run(c.reportId, c.propertyKey),
+      [`DELETE FROM pca_reports WHERE report_id = '${c.reportId}'`],
+      () => {
+        const d = run('get_property_condition', { property: 'beta' }).data as { reports: Array<Record<string, unknown>> };
+        expect(d.reports[0]!.immediateUsd).toBe(Math.round(c.set.immediateUsd!));
+        expect(d.reports[0]!.immediateUsd).not.toBe(99_000);
+      },
+    );
+  });
+
+  it('deal scores rank a clean PURSUE above flagged rows with a higher composite, and leave out killed ones', () => {
+    const verdict = (id: string): string => (db.prepare('SELECT s.verdict AS v FROM acq_candidates c JOIN acq_scores s ON s.id = c.current_score_id WHERE c.id = ?').get(id) as { v: string }).v;
+    const set = (id: string, v: string, composite: number): void => {
+      db.prepare('UPDATE acq_scores SET verdict = ?, composite = ? WHERE id = (SELECT current_score_id FROM acq_candidates WHERE id = ?)').run(v, composite, id);
+    };
+    const before = verdict('parcel:1');
+    const addresses = (): string[] => (run('get_deal_scores').data as { candidates: Array<{ address: string }> }).candidates.map((c) => c.address);
+    try {
+      set('parcel:1', 'PURSUE', 80); set('deal:page-pub', 'GATE-FLAGGED', 95);
+      expect(addresses()).toEqual(['1 Parcel Way', 'Public Flex']);
+      set('deal:page-pub', 'KILLED', 95);
+      expect(addresses()).toEqual(['1 Parcel Way']);
+    } finally { set('parcel:1', before, 90); set('deal:page-pub', before, 90); }
+  });
+
+  it('health anomalies come from the latest comparable period, so a trailing ytd does not hide them', () => {
+    const d = run('get_property_health', { property: 'alpha' }).data as { properties: Array<{ anomalyPeriod: string; anomalies: unknown[] }> };
+    expect(d.properties[0]!.anomalyPeriod).toBe('2025');
+    expect(d.properties[0]!.anomalies.length).toBeGreaterThan(0); // taxes tripled 2024 to 2025
+  });
+
+  it('an assessed value travels with its ratio', () => {
+    withRows(
+      () => db.prepare(`INSERT INTO property_tax_assessments (property_id, tax_year, jurisdiction, assessed_value, assessment_ratio, annual_tax_billed, source) VALUES ('beta', 2025, 'Test County', 350000, 0.35, 9000, 'portal')`).run(),
+      [`DELETE FROM property_tax_assessments WHERE property_id = 'beta'`],
+      () => {
+        const text = JSON.stringify(run('get_property_tax', { property: 'beta' }).data);
+        expect(text).toMatch(/"assessedValueUsd":350000,"assessmentRatio":"35\.0%"/);
+        expect(text).toMatch(/only when assessmentRatio is 100%/);
+      },
+    );
+  });
+
+  it('a shared number prefix is not the same property, and a match without P&L is named, not skipped', () => {
+    withRows(
+      () => { for (const [id, name] of [['a110', '110 Alpha Rd'], ['a10b', '10 Alpha Rd Annex']]) db.prepare(`INSERT INTO property_master (id, name, rentable_sf) VALUES (?, ?, 1000)`).run(id, name); },
+      [`DELETE FROM property_master WHERE id IN ('a110', 'a10b')`],
+      () => {
+        const d = run('get_property_financials', { property: '10 alpha' }).data as { noHistoryFor: string[]; properties: unknown[] };
+        expect(d.properties).toHaveLength(1);
+        expect(d.noHistoryFor).toEqual(['10 Alpha Rd Annex']);
+        // One has a ledger and one does not: still ambiguous, never quietly answered for the one with data.
+        expect((run('get_noi_drivers', { property: '10 alpha' }).data as { error: string }).error).toMatch(/More than one/);
+      },
+    );
+  });
+
+  it('insurance says when the total holds expired terms or a premium that is not on file', () => {
+    withRows(
+      () => {
+        const add = db.prepare(`INSERT INTO property_insurance_policies (property_id, insurer, policy_number, effective_date, expiration_date, premium_annual, coverage_tiv, policy_type, source, source_date, ingested_by) VALUES (?, 'Carrier Two', ?, '2019-01-01', '2020-01-01', ?, 1000000, ?, 't', '2026-01-01', 't')`);
+        add.run('beta', 'B1', 9000, 'Property'); add.run('beta', 'B2', null, 'Umbrella');
+      },
+      [`DELETE FROM property_insurance_policies WHERE property_id = 'beta'`],
+      () => {
+        const d = run('get_insurance', { property: 'beta' }).data as { totalCovers: Record<string, number>; byExpiry: Array<{ premiumUsd: unknown }> };
+        expect(d.totalCovers).toMatchObject({ policies: 2, expired: 2, premiumNotOnFile: 1 });
+        expect(d.byExpiry.map((p) => p.premiumUsd)).toContain('not on file');
+      },
+    );
+  });
+
+  it('bills paid from lender escrow carry the warning in every tool that quotes NOI', () => {
+    const batch = (db.prepare(`SELECT id FROM import_batches WHERE property_id = 'alpha' AND period_start = '2025-01-01'`).get() as { id: number }).id;
+    withRows(
+      () => db.prepare(`INSERT INTO ledger_entries (import_id, property_id, period, raw_account, amount, normalized_category, classification, is_active) VALUES (?, 'alpha', '2025', 'Insurance escrow', 9000, 'Insurance', 'excluded', 1)`).run(batch),
+      [`DELETE FROM ledger_entries WHERE raw_account = 'Insurance escrow'`],
+      () => {
+        for (const [name, input] of [['get_property_financials', { property: 'alpha' }], ['get_noi_drivers', { property: 'alpha' }], ['get_property_benchmarks', { metric: 'noi' }], ['get_property_health', { property: 'alpha' }], ['get_manager_scorecards', {}]] as const) {
+          const text = JSON.stringify(run(name, input).data);
+          expect(text, name).toMatch(/escrow/i);
+          expect(text, name).toContain('9000');
+        }
+      },
+    );
+  });
+
+  it('benchmarks name an owned entity that could not be ranked', () => {
+    db.prepare(`INSERT INTO property_master (id, name) VALUES ('solar', 'Solar Entity')`).run();
+    ledger('solar', '2025', 'year', [['Rent', 'revenue', 7_000]]);
+    try {
+      expect(run('get_property_benchmarks', { metric: 'noi' }).data).toMatchObject({ notRanked: ['Solar Entity'] });
+    } finally {
+      db.prepare(`DELETE FROM ledger_entries WHERE property_id = 'solar'`).run();
+      db.prepare(`DELETE FROM import_batches WHERE property_id = 'solar'`).run();
+      db.prepare(`DELETE FROM property_master WHERE id = 'solar'`).run();
+    }
+  });
+
+  it('every tool answers on an empty warehouse, and none throws', () => {
+    const p = join(dir, 'empty.sqlite');
+    openWarehouse(p).close();
+    const t = warehouseToolset(() => p);
+    for (const def of WAREHOUSE_TOOL_DEFS) {
+      const out = JSON.stringify(t.run(def.name, { metric: 'noi' }, { snapshot: snapshot() }).data);
+      expect(out, def.name).not.toMatch(/lookup failed|Unknown tool/);
+      expect(t.labels[def.name], def.name).toBeTruthy();
+    }
+  });
+
+  it('a missing warehouse is an unavailable answer: no file created, no path leaked', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const p = join(dir, 'absent.sqlite');
+    const r = warehouseToolset(() => p).run('get_insurance', {}, { snapshot: snapshot() });
+    expect(JSON.stringify(r)).toMatch(/not available/);
+    expect(JSON.stringify(r)).not.toContain(dir);
+    expect(existsSync(p)).toBe(false);
+    vi.restoreAllMocks();
+  });
+});
+
+const sse = (...frames: object[]): string => frames.map((f) => `event: x\ndata: ${JSON.stringify(f)}\n\n`).join('');
+const toolTurn = (name: string, input: object): string => sse(
+  { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 't1', name } },
+  { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: JSON.stringify(input) } },
+  { type: 'content_block_stop', index: 0 },
+  { type: 'message_delta', delta: { stop_reason: 'tool_use' } },
+);
+const TEXT_TURN = sse(
+  { type: 'content_block_start', index: 0, content_block: { type: 'text' } },
+  { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'ok' } },
+  { type: 'message_delta', delta: { stop_reason: 'end_turn' } },
+);
+
+async function ask(first: string, over: Partial<Parameters<typeof runAgent>[0]> = {}) {
+  const bodies: Array<{ system: Array<{ text: string }>; tools: Array<{ name: string }>; messages: unknown }> = [];
+  vi.stubGlobal('fetch', vi.fn(async (_u: string, init: { body: string }) => {
+    bodies.push(JSON.parse(init.body));
+    return new Response(bodies.length === 1 ? first : TEXT_TURN, { status: 200 });
+  }));
+  const events: AgentEvent[] = [];
+  await runAgent({ question: 'q', snapshot: snapshot(), apiKey: 'k', emit: (e) => void events.push(e), ...over });
+  return { bodies, events };
+}
+
+describe('runAgent with the warehouse toolset', () => {
+  it('offers the tools and rules, runs the tool, labels the step, and sends the figure back', async () => {
+    const { bodies, events } = await ask(toolTurn('get_noi_drivers', { property: 'alpha' }), { warehouse: warehouseToolset(() => dbPath) });
+    expect(bodies[0]!.tools.map((t) => t.name)).toEqual([...TOOL_DEFS, ...WAREHOUSE_TOOL_DEFS].map((t) => t.name));
+    expect(bodies[0]!.system[0]!.text).toMatch(/WAREHOUSE:/);
+    expect(events).toContainEqual({ type: 'tool', name: 'get_noi_drivers', label: 'breaking down the NOI change' });
+    expect(JSON.stringify(bodies[1]!.messages)).toContain('-10000');
+    expect(events.at(-1)).toMatchObject({ type: 'done', refs: [{ id: 'alpha' }] });
+  });
+
+  it('without it (the mirror), no warehouse tool or rule is sent', async () => {
+    const { bodies } = await ask(TEXT_TURN);
+    expect(bodies[0]!.tools).toHaveLength(TOOL_DEFS.length);
+    expect(bodies[0]!.system[0]!.text).not.toMatch(/WAREHOUSE/);
+  });
+
+  it('a warehouse tool sees deals as the live roster claims them, not as the snapshot flags them', async () => {
+    const { bodies } = await ask(toolTurn('get_deal_scores', {}), {
+      warehouse: warehouseToolset(() => dbPath), confidentialScan: scan, dealClaimed: (d) => d.id === 'pub',
+    });
+    expect(bodies).toHaveLength(2);
+    expect(JSON.stringify(bodies[1]!.messages)).not.toContain('Public Flex');
+  });
+
+  it('a throwing roster scan still halts the run after a warehouse tool', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    let calls = 0;
+    const { bodies, events } = await ask(toolTurn('get_deal_scores', {}), {
+      warehouse: warehouseToolset(() => dbPath),
+      confidentialScan: () => { if (calls++ === 0) return null; throw new Error('roster unreadable'); },
+    });
+    expect(bodies).toHaveLength(1);
+    expect(events.at(-1)?.type).toBe('error');
+    vi.restoreAllMocks();
+  });
+
+  it('warehouse tool names do not collide with the spine tools', () => {
+    const names = [...TOOL_DEFS, ...WAREHOUSE_TOOL_DEFS].map((t) => t.name);
+    expect(new Set(names).size).toBe(names.length);
+  });
+
+  it('the runtime-agnostic modules never import the server-only toolset', () => {
+    for (const f of ['server/ai/agent.ts', 'server/ai/tools.ts', 'functions/api/ai.ts']) {
+      expect(readFileSync(resolve(process.cwd(), f), 'utf8'), f).not.toMatch(/from '[^']*(warehouse-tools|warehouse\/db|better-sqlite3)'/);
+    }
+  });
+});
