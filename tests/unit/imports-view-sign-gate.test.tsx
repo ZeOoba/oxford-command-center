@@ -98,6 +98,16 @@ describe('ImportsView — sign-undecidable verification control', () => {
 
   const REFUSAL = 'sign convention undecidable for 1 statement side(s): no sign flip was applied';
 
+  it('a side-unclear refusal shows its reason together with the mapping form', () => {
+    actionMutate.mockImplementation((_v, opts) => opts.onSuccess({ ok: false, unmapped: ['Gas'], reason: 'side-unclear', error: 'map it for this property only' }));
+    open('pending-review', []);
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    expect(screen.getByText('map it for this property only')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Add mapping' })).toBeTruthy();
+    const scope = screen.getByRole('checkbox') as HTMLInputElement; // a global mapping would only be refused again
+    expect([scope.checked, scope.disabled]).toEqual([true, true]);
+  });
+
   it('verifying the sign clears the stale approve refusal text', () => {
     actionMutate.mockImplementation((_v, opts) => opts.onSuccess({ ok: false, unmapped: [], reason: 'sign-undecidable', error: REFUSAL }));
     resolveMutate.mockImplementation((_id, opts) => opts?.onSuccess?.({ ok: true }));

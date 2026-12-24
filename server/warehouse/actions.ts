@@ -6,7 +6,7 @@
 // it deliberately (kept in sync by hand to avoid touching the committed pipeline here).
 import { Classification } from '../../src/contracts/warehouse';
 import type { WarehouseDb } from './db';
-import { accountKey, classificationSide, resolveMapping } from './mapping';
+import { accountKey, PROPERTY_MAPPING_NOTE, resolveMapping, rowSideHint, sideToKeep } from './mapping';
 import { computeInputsVersion, logVerdicts, verdictsFromAnomalies, verdictsFromScores } from './calibration';
 import { detectAnomalies } from './anomalies';
 import { propertyPeriodMetrics } from './metrics';
@@ -19,7 +19,7 @@ export type ApproveResult =
       ok: false;
       unmapped: string[];
       error?: string;
-      reason?: 'property-unresolved' | 'property-mismatch' | 'sign-undecidable' | 'newer-version-committed';
+      reason?: 'property-unresolved' | 'property-mismatch' | 'side-unclear' | 'sign-undecidable' | 'newer-version-committed';
     };
 
 /** Shared tails of the property refusals' error text, so the unblock path each states works in every reachable case.
@@ -44,8 +44,9 @@ const aliasFilename = (key: string): string =>
   'case-insensitively; containing it is not enough)';
 
 /** The one ledger read that drives the empty, unresolved and mismatch gates and the re-resolution. */
-const LEDGER_ROWS_SQL = 'SELECT id, raw_account, classification, property_id FROM ledger_entries WHERE import_id=? ORDER BY id';
-type LedgerRow = { id: number; raw_account: string; classification: string; property_id: string };
+const LEDGER_ROWS_SQL = 'SELECT id, raw_account, classification, statement_side, property_id FROM ledger_entries WHERE import_id=? ORDER BY id';
+type StatementSide = 'income' | 'expense' | 'none' | null;
+type LedgerRow = { id: number; raw_account: string; classification: string; statement_side: StatementSide; property_id: string };
 
 /** The rows NOT keyed to the batch's own property ('unknown', or another property), with their distinct keys sorted
  *  and quoted for the refusal text. */
@@ -96,17 +97,18 @@ interface BatchRow {
  *    checks, so the reviewer is never asked to map accounts or verify a sign for a batch that cannot commit. The empty,
  *    unresolved and mismatch checks all read ONE ledger read, which the re-resolution reuses;
  *  - unmapped accounts remain (`unmapped` lists them);
+ *  - reason 'side-unclear' (with the accounts in `unmapped`): a portfolio-wide ruling puts an account on the income or
+ *    expense side, but the row does not show which side it came from (resolveMapping's sideUnclear).
  *  - reason 'sign-undecidable': ingest held the batch with no sign flip applied and the reviewer has not yet
  *    marked the sign-undecidable issue verified.
  *
- * Re-resolution of SEED/learned mappings is CONSTRAINED to each row's EXISTING classification side
- * (derived via classificationSide). The ledger does not store the source section, but it DOES store
- * the row's classification — and that pins which side of the statement the row belongs to. A
+ * Re-resolution of SEED/learned mappings is CONSTRAINED to the side of the statement each row was printed on
+ * (statement_side, stored at ingest). Only a row from before migration 043 falls back to the side of its classification. A
  * dual-side account (the real PFI seed carries "Gas"/"Electric"/"Water" as BOTH a tenant-billback
  * recovery on the income side AND a utility opex on the expense side) would otherwise re-resolve
  * via an UNDEFINED tiebreak (rows[0] of two tied global seed rows) and could flip an expense row
  * to the income/recovery mapping — silently inverting its NOI sign contribution (income adds, opex
- * subtracts). Passing the existing side guards against that for single- and dual-side SEED rows.
+ * subtracts). Passing the row's side (rowSideHint) guards against that for single- and dual-side SEED rows.
  *
  * A PROPERTY-SCOPED manual override is exempt from the side guard: it is a targeted, deliberate human
  * ruling for that property, and approve's contract is to apply it — INCLUDING a deliberate cross-side
@@ -262,22 +264,32 @@ function checkAndCommit(db: WarehouseDb, importId: number): ApproveResult {
 
   const resolved = rows.map((r) => ({
     id: r.id,
-    // Constrain re-resolution of SEED and GLOBAL-manual rows to the row's existing classification
-    // side so a dual-side account can only re-resolve within its original side (no NOI sign flip). A
-    // PROPERTY-SCOPED manual override still wins regardless of side (resolveMapping exempts a scoped
-    // manual from the sideHint guard) — a reviewer's targeted cross-side reclassification is honored.
-    // 'either'-side classes (e.g. 'excluded'/unknown) pass no constraint — resolution unchanged.
+    // Constrain re-resolution of SEED and GLOBAL-manual rows to the side the row was printed on, so a dual-side account
+    // never flips its NOI sign. A PROPERTY-SCOPED manual override still wins regardless of side (resolveMapping exempts
+    // it): a reviewer's targeted cross-side reclassification is honored. An unknown side is refused below, not guessed.
     m: resolveMapping(
       db,
       r.raw_account,
       batch.property_id ?? undefined,
       undefined,
-      classificationSide(r.classification),
+      rowSideHint(r),
       period,
     ),
     rawAccount: r.raw_account,
+    side: sideToKeep(r),
   }));
   const unmapped = resolved.filter((r) => r.m.matchKind === 'unmapped').map((r) => r.rawAccount);
+  const unclear = [...new Set(resolved.filter((r) => r.m.sideUnclear).map((r) => r.rawAccount))];
+  if (unclear.length > 0) {
+    return {
+      ok: false,
+      unmapped: unclear, // only these: a plainly unmapped account is asked for next, and takes any mapping
+      reason: 'side-unclear',
+      error:
+        `this import does not show whether these accounts are income or expense, so the portfolio-wide mapping was not applied: ` +
+        `${unclear.join(', ')}. ${PROPERTY_MAPPING_NOTE} ${REDROP_NOTE}`,
+    };
+  }
   if (unmapped.length > 0) return { ok: false, unmapped };
 
   // Sign gate. Ingest held this batch because a statement side's sign convention was undecidable and NO flip
@@ -302,10 +314,10 @@ function checkAndCommit(db: WarehouseDb, importId: number): ApproveResult {
 
   // Writes. Still inside the IMMEDIATE transaction approveImport opened, so a throw below rolls every write back.
   const upd = db.prepare(
-    'UPDATE ledger_entries SET normalized_category=?, classification=?, mapping_id=?, is_active=1 WHERE id=? AND import_id=?',
+    'UPDATE ledger_entries SET normalized_category=?, classification=?, mapping_id=?, statement_side=?, is_active=1 WHERE id=? AND import_id=?',
   );
   let activated = 0;
-  for (const r of resolved) activated += upd.run(r.m.normalizedCategory, r.m.classification, r.m.mappingId, r.id, importId).changes;
+  for (const r of resolved) activated += upd.run(r.m.normalizedCategory, r.m.classification, r.m.mappingId, r.side, r.id, importId).changes;
   if (activated !== rows.length) {
     throw new Error(
       `approveImport: activated ${activated} of ${rows.length} ledger rows of import #${importId}; the ledger changed under ` +
@@ -382,6 +394,8 @@ export interface AddMappingInput {
 export interface AddMappingResult {
   mappingId: number;
   rederived: number;
+  /** Imports with rows this mapping could not be applied to, because their income/expense side is unknown. */
+  sideUnclear: number;
 }
 
 /**
@@ -389,26 +403,19 @@ export interface AddMappingResult {
  * precedence) and re-derive ACTIVE ledger rows whose normalized account key matches, scoped
  * to a property when given. accountKey() can't run in SQL, so candidates are filtered in JS.
  *
- * A GLOBAL override's re-derive is CONSTRAINED to the override's income/expense side (classificationSide)
- * — the same dual-side guard approveImport applies on re-resolution (H3 + finding 4). A dual-side account
- * (the real PFI seed carries "Gas"/"Electric"/"Water" as BOTH a tenant-billback recovery on the income
- * side AND a utility opex on the expense side) can have two ACTIVE rows under one account key — one income,
- * one expense. A side-blind UPDATE would push the override's classification onto BOTH, flipping the
- * income-side recovery row to opex and INVERTING its NOI sign contribution (income adds, opex subtracts).
- * So a GLOBAL override re-derives a row only when its side is compatible with the row's EXISTING side: an
- * 'either'-side override (e.g. 'excluded'/unknown) and an 'either'-side row carry NO constraint (mirrors
- * classificationSide returning 'either' → no side filter in resolveMapping); otherwise the two sides must
- * match. A PROPERTY-SCOPED override (propertyId given) is a targeted, deliberate ruling and re-derives
- * EVERY matching row of that property regardless of side — exactly how resolveMapping resolves a scoped
- * manual on approve, so the in-place and approve paths stay consistent.
+ * Each candidate is re-resolved with the same call approveImport makes, and changes only if THIS mapping wins, so the
+ * in-place and approve paths agree. A GLOBAL override therefore never touches a row covered by a property ruling
+ * or a row on the opposite income/expense side (a dual-side account such as "Gas" is a recovery on one side and opex on
+ * the other, and a side-blind update would invert its NOI sign: H3 + finding 4). A row whose side is unknown is left
+ * alone and flagged with a 'side-unclear' issue, which closes once a later mapping settles the row. A PROPERTY-SCOPED
+ * override is a deliberate ruling and applies to every matching row of that property, whatever its side.
  */
 export function addMappingOverride(db: WarehouseDb, input: AddMappingInput): AddMappingResult {
   // Validate the class BEFORE deriving its side: an unrecognized classification would map to
-  // 'either' (classificationSide's default), silently disabling the side guard below and re-opening
+  // 'either' (classificationSide's default), silently disabling resolveMapping's side guard and re-opening
   // the dual-side NOI-sign flip. Fail closed on a typo — never write an out-of-enum classification.
   Classification.parse(input.classification);
   const key = accountKey(input.account);
-  const overrideSide = classificationSide(input.classification);
   return db.transaction(() => {
     const ins = db
       .prepare(`
@@ -420,27 +427,39 @@ export function addMappingOverride(db: WarehouseDb, input: AddMappingInput): Add
 
     const candidates = (
       input.propertyId
-        ? db.prepare('SELECT id, raw_account, classification FROM ledger_entries WHERE is_active=1 AND property_id=?').all(input.propertyId)
-        : db.prepare('SELECT id, raw_account, classification FROM ledger_entries WHERE is_active=1').all()
-    ) as Array<{ id: number; raw_account: string; classification: string }>;
+        ? db.prepare('SELECT id, import_id, property_id, period, raw_account, classification, statement_side FROM ledger_entries WHERE is_active=1 AND property_id=?').all(input.propertyId)
+        : db.prepare('SELECT id, import_id, property_id, period, raw_account, classification, statement_side FROM ledger_entries WHERE is_active=1').all()
+    ) as Array<{ id: number; import_id: number; property_id: string; period: string; raw_account: string; classification: string; statement_side: StatementSide }>;
 
-    const upd = db.prepare('UPDATE ledger_entries SET normalized_category=?, classification=?, mapping_id=? WHERE id=?');
+    const upd = db.prepare('UPDATE ledger_entries SET normalized_category=?, classification=?, mapping_id=?, statement_side=? WHERE id=?');
     let rederived = 0;
+    const touched = new Map<number, { propertyId: string; unclear: boolean }>(); // by import id
     for (const c of candidates) {
       if (accountKey(c.raw_account) !== key) continue;
-      // Side guard for GLOBAL overrides ONLY: a portfolio-wide default must never re-derive a row on
-      // the OPPOSITE income-statement side (that would invert its NOI sign). 'either' on either side
-      // imposes no constraint; otherwise the sides must match. A PROPERTY-SCOPED override (input.propertyId
-      // set) is a targeted, deliberate human ruling and re-derives EVERY matching row of that property
-      // regardless of side — identical to how resolveMapping resolves the two override kinds on approve,
-      // so the in-place and approve paths stay consistent (no path-dependent NOI drift).
-      if (!input.propertyId) {
-        const rowSide = classificationSide(c.classification);
-        if (overrideSide !== 'either' && rowSide !== 'either' && overrideSide !== rowSide) continue;
-      }
-      upd.run(input.normalizedCategory, input.classification, mappingId, c.id);
+      const won = resolveMapping(db, c.raw_account, c.property_id, undefined, rowSideHint(c), c.period);
+      touched.set(c.import_id, { propertyId: c.property_id, unclear: won.sideUnclear === true || touched.get(c.import_id)?.unclear === true });
+      if (won.mappingId !== mappingId) continue;
+      upd.run(input.normalizedCategory, input.classification, mappingId, sideToKeep(c), c.id);
       rederived += 1;
     }
-    return { mappingId, rederived };
+    const detail =
+      `a portfolio-wide mapping of '${key}' was not applied to this import: its rows do not show whether they are income or ` +
+      `expense. ${PROPERTY_MAPPING_NOTE}`;
+    const flag = db.prepare(`
+      INSERT INTO data_quality_issues (import_id, property_id, kind, detail, severity)
+      SELECT @importId, @propertyId, 'side-unclear', @detail, 'warn'
+      WHERE NOT EXISTS (SELECT 1 FROM data_quality_issues
+        WHERE import_id = @importId AND kind = 'side-unclear' AND detail = @detail AND status = 'open')`);
+    const settle = db.prepare(`
+      UPDATE data_quality_issues SET status='resolved', resolved_at=datetime('now')
+      WHERE import_id = ? AND kind = 'side-unclear' AND detail = ? AND status = 'open'`);
+    let sideUnclear = 0;
+    for (const [importId, t] of touched) {
+      if (t.unclear) {
+        flag.run({ importId, propertyId: t.propertyId, detail });
+        sideUnclear += 1;
+      } else settle.run(importId, detail);
+    }
+    return { mappingId, rederived, sideUnclear };
   })();
 }

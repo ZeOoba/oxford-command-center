@@ -32,7 +32,7 @@ export function MappingsView({ imports }: { imports: ImportSummary[] }) {
   const [category, setCategory] = useState<string>('Repairs & Maintenance');
   const [classification, setClassification] = useState<Classification>('opex');
   const [propertyId, setPropertyId] = useState<string>('');
-  const [lastResult, setLastResult] = useState<{ rederived: number } | null>(null);
+  const [lastResult, setLastResult] = useState<{ rederived: number; sideUnclear: number } | null>(null);
 
   const canSubmit = account.trim().length > 0 && !addMapping.isPending;
 
@@ -48,7 +48,7 @@ export function MappingsView({ imports }: { imports: ImportSummary[] }) {
       },
       {
         onSuccess: (res) => {
-          setLastResult({ rederived: res.rederived });
+          setLastResult({ rederived: res.rederived, sideUnclear: res.sideUnclear });
           setAccount('');
         },
       },
@@ -77,9 +77,10 @@ export function MappingsView({ imports }: { imports: ImportSummary[] }) {
       />
       <div className="flex flex-col gap-4 p-4">
         <p className="text-xs leading-relaxed" style={{ color: 'var(--text-tertiary)', maxWidth: 640 }}>
-          A manual override beats the seed mapping for an account and immediately re-derives every active
-          ledger row whose account key matches. Scope it to a single property when a chart name means
-          different things across entities; leave it global otherwise.
+          A manual override beats the seed mapping for an account and immediately re-derives the matching active
+          ledger rows. Scope it to a single property when a chart name means different things across entities;
+          leave it global otherwise. A global override never replaces a property override and never moves a row
+          printed under an income or expense section to the other side.
         </p>
 
         <div>
@@ -126,6 +127,12 @@ export function MappingsView({ imports }: { imports: ImportSummary[] }) {
             {lastResult && (
               <span className="text-2xs" style={{ color: 'var(--text-pos)' }}>
                 Override saved — {lastResult.rederived} active ledger row{lastResult.rederived === 1 ? '' : 's'} re-derived.
+              </span>
+            )}
+            {lastResult && lastResult.sideUnclear > 0 && (
+              <span className="text-2xs" style={{ color: 'var(--color-warn)' }}>
+                Not applied in {lastResult.sideUnclear} import{lastResult.sideUnclear === 1 ? '' : 's'}: the rows do not show whether
+                they are income or expense. See the side-unclear issues in Imports.
               </span>
             )}
           </div>
