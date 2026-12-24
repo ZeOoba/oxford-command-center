@@ -212,6 +212,7 @@ describe('runBrief — body "As of" and day-counts track the run date, not the w
     const emails: { subject: string; html: string }[] = [];
     const res = await runBrief(s, {
       statePath,
+      emailBrief: true,
       now: new Date('2026-07-09T11:00:00Z'), // 07:00 ET → run/ET date 2026-07-09
       send: async (email) => { emails.push(email); return { ok: true, via: 'com' }; },
     });
@@ -448,6 +449,7 @@ describe('runBrief — body header surfaces the workbook data month alongside th
 
     const emails: { subject: string; html: string }[] = [];
     await runBrief(s, {
+      emailBrief: true,
       statePath,
       now: new Date('2026-07-12T15:00:00Z'), // 11:00 ET → run date 2026-07-12
       send: async (email) => { emails.push(email); return { ok: true, via: 'com' }; },
@@ -488,6 +490,7 @@ describe('runBrief — loan-maturity countdown is run-date-relative from the mat
 
     const emails: { subject: string; html: string }[] = [];
     await runBrief(s, {
+      emailBrief: true,
       statePath,
       now: new Date('2026-07-12T15:00:00Z'), // 11:00 ET → run date 2026-07-12
       send: async (email) => { emails.push(email); return { ok: true, via: 'com' }; },
