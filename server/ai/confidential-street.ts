@@ -27,7 +27,7 @@ const STATE_PART = new RegExp(`^(?:${ST})\\.?(?: \\d{5}(?:-\\d{4})?)?$`);
 const STATE_END = new RegExp(` (?:(?:${ST})\\.? \\d{5}(?:-\\d{4})?|(?!CT|NE)(?:${ST})\\.?)$`);
 /** Words that do not say which deal, in a deal's NAME. */
 const COMMON_NAME = new Set(('holdings llc lp inc corp company partners group realty capital fund phase deal new old office land retail storage logistics distribution ' +
-  'multifamily multi tenant single acquisition opportunity off market').split(' '));
+  'multifamily multi tenant single acquisition opportunity off market light class value add shallow bay').split(' '));
 /** A part holding one of these names a property, not a town. */
 const PROPERTY_NOUN = new Set('center centre commons portfolio industrial flex warehouse plaza building buildings business crossing logistics distribution storage'.split(' '));
 const ORDINALS = 'zeroth first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth thirteenth fourteenth fifteenth sixteenth seventeenth eighteenth nineteenth twentieth'.split(' ');
@@ -110,7 +110,7 @@ function hasLine(t: string[], want: Line[]): boolean {
 
 /** The parts people separate with commas, dashes, bars, brackets and semicolons. */
 const partsOf = (text: string): string[] =>
-  text.split(/\s[-–—]\s|[–—,;|()\n]/).map((x) => x.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  text.split(/\s[-–—/]\s|[–—,;|()\n:]/).map((x) => x.replace(/\s+/g, ' ').trim()).filter(Boolean);
 const phrase = (part: string): string => tokens(part).join(' ');
 const isState = (part: string | undefined): boolean => part !== undefined && (STATE_PART.test(part) || STATE_NAMES.has(phrase(part).replace(/ \d{5}( \d{4})?$/, '')));
 const isCounty = (part: string): boolean => !/\d/.test(part) && /\b(?:county|township|twp|parish)\.?$/i.test(part);
@@ -135,55 +135,80 @@ function townsAt(address: string): string[] {
  * Towns the snapshot itself confirms. A deal's words are dropped from matching ONLY when they are a whole part
  * of its name or address and that part is in this set; anything unconfirmed stays and hides. Guessing the town
  * from one title's layout does not work: "Kestrel — Exampleville, OH" and "Exampleville — Kestrel, OH" look
- * alike (review 2026-12-24: every rule that guessed dropped some deal's real name). So a town comes from an
- * address field, a market field, or the same tail on two differently named deals.
+ * alike (review 2026-12-24: every rule that guessed dropped some deal's real name). And a confidential deal
+ * never vouches for itself: its title and address teach nothing, or "4410 Sample Rd (Kestrel)" would make
+ * "Kestrel" a town. Only owned properties, public deals and market fields do.
  */
 export function knownTowns(snapshot: PortfolioSnapshot): Set<string> {
   const out = new Set<string>();
   const add = (address: string | null | undefined): void => { if (address) for (const t of townsAt(address)) out.add(t); };
   for (const p of snapshot.properties ?? []) add(p.name);
-  const tails = new Map<string, Set<string>>();
   for (const d of snapshot.deals) {
-    add(d.location);
     const market = d.market ? partsOf(d.market)[0]?.replace(STATE_END, '') : undefined;
     if (market && townLike(market)) out.add(phrase(market));
+    if (d.confidential) continue;
+    add(d.location);
     const first = phrase(partsOf(d.name)[0] ?? '');
-    for (const t of townsAt(d.name)) if (t !== first) tails.set(t, (tails.get(t) ?? new Set()).add(first));
+    for (const t of townsAt(d.name)) if (t !== first) out.add(t);
   }
-  for (const [t, names] of tails) if (names.size > 1) out.add(t);
   return out;
 }
 
-/** A deal's name or address without its state, county and confirmed town. */
-function ownParts(text: string, towns: ReadonlySet<string>): string[] {
-  const parts = partsOf(text).filter((x, i) => !(i > 0 && isState(x)) && !isCounty(x)).map((x) => x.replace(STATE_END, ''));
-  return parts.filter((x) => !towns.has(phrase(x)));
+/** A deal's name or address without its state, county and confirmed town. A title that opens with a town and
+ *  ends with another ("Dublinton — Exampleville, OH") is named after the first, so that one stays. */
+function ownParts(text: string, towns: ReadonlySet<string>, isName: boolean): string[] {
+  const parts = partsOf(text).filter((x, i) => i === 0 || !(isState(x) || isCounty(x))).map((x) => x.replace(STATE_END, ''));
+  const isTown = parts.map((x) => towns.has(phrase(x)));
+  return parts.filter((_, i) => !isTown[i] || (isName && i === 0 && isTown.lastIndexOf(true) > 0));
 }
+
+const ALIAS = /^(?:f\/?k\/?a|a\/?k\/?a|d\/?b\/?a|formerly)\.?\s+/i;
 
 /**
  * What people call the deal when they do not type its whole title: "Kestrel Center" for "Kestrel Center —
- * Exampleville, OH". Used as a mention term, so a part that is only common words ("Industrial") or only a
- * confirmed town is left out: it would withhold unrelated text.
+ * Exampleville, OH", "Kestrel" for "Project Kestrel". Used as mention terms, so a part that is only common
+ * words ("Industrial") or only a confirmed town is left out: it would withhold unrelated text.
  */
 export function shortDealNames(name: string, towns: ReadonlySet<string>): string[] {
   const distinct = (x: string): boolean => tokens(x).some((w) => telling(w) && !COMMON_NAME.has(w));
-  // Commas join a name ("Smith, Jones Portfolio") as often as they end one, so they split only before a town.
-  const groups = name.split(/\s[-–—]\s|[–—|()\n]/).map((g) => {
-    const raw = g.split(',').map((x) => x.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  const known = (x: string | undefined): boolean => x !== undefined && towns.has(phrase(x));
+  // Commas join a name ("Smith, Jones Portfolio") as often as they end one, so they split only before a town or street.
+  const groups = name.split(/\s[-–—/]\s|[–—|()\n:]/).filter((g) => g.trim()).map((g, i) => {
+    let raw = g.split(',').map((x) => x.replace(/\s+/g, ' ').trim()).filter(Boolean);
+    const street = raw.findIndex((x, j) => j > 0 && numberedStreet(x));
     const had = raw.length;
-    while (raw.length > 0 && ((had > 1 && isState(raw.at(-1))) || isCounty(raw.at(-1)!))) raw.pop();
-    let tail = raw.length < had;
+    if (street > 0) raw = raw.slice(0, street);
+    while (raw.length > 0 && ((had > 1 && isState(raw.at(-1))) || (raw.length + i > 1 && isCounty(raw.at(-1)!)))) raw.pop();
+    let tail = street < 0 && raw.length < had;
     const end = raw.at(-1);
     if (end && STATE_END.test(end) && !/\d/.test(end)) { raw[raw.length - 1] = end.replace(STATE_END, ''); tail = true; }
     const town = raw.at(-1);
-    if (town && (towns.has(phrase(town)) || (tail && raw.length > 1 && townLike(town)))) raw.pop();
-    else if (tail && raw.length === 1 && town && townLike(town)) return { text: town, maybeTown: true };
-    return { text: raw.join(', ').replace(/^(?:f\/?k\/?a|a\/?k\/?a|d\/?b\/?a|formerly)\.?\s+/i, ''), maybeTown: false, alias: /^(?:f\/?k\/?a|a\/?k\/?a|d\/?b\/?a|formerly)\b/i.test(g.trim()) };
-  }).map((g, i) => ({ ...g, first: i === 0 })).filter((g) => distinct(g.text));
-  const sure = groups.filter((g) => !g.maybeTown);
-  const named = (g: { text: string }): boolean => tokens(g.text).some((w) => PLACE_NOUN.has(w) || PROPERTY_NOUN.has(w));
-  const pick = sure.filter((g, i) => i === 0 || g.alias || named(g));
-  return (pick.length > 0 ? pick : groups.filter((g) => g.first)).map((g) => g.text).filter((x) => x !== name);
+    if (raw.length > 1 && (known(town) || (tail && town && townLike(town)))) raw.pop();
+    const text = raw.join(', ');
+    // A lone part before a state may be the town or, when the title opens with the town, the name.
+    return { text: text.replace(ALIAS, ''), town: raw.length === 1 && known(text), maybe: raw.length === 1 && tail && townLike(text), alias: ALIAS.test(text) };
+  });
+  const usable = groups.filter((g) => distinct(g.text));
+  const others = usable.filter((g) => !g.town);
+  const sure = others.filter((g) => !g.maybe);
+  const isNamed = (x: string): boolean => tokens(x).some((w) => PLACE_NOUN.has(w) || PROPERTY_NOUN.has(w));
+  let pick = sure.filter((g, i) => i === 0 || g.alias || isNamed(g.text) || numberedStreet(sure[i - 1]!.text));
+  // Nothing certain but a street or a town: the uncertain part is then the only name there is.
+  if (pick.every((g) => numberedStreet(g.text)) && (pick.length > 0 || groups[0]?.town || groups[0]?.maybe)) pick = [...pick, ...others.filter((g) => g.maybe)];
+  if (pick.length === 0 && groups[0]?.town && groups.slice(1).some((g) => g.town)) pick = usable.slice(0, 1);
+  const terms = pick.flatMap((g) => [g.text, g.text.replace(/^project\s+/i, '').replace(/,?\s+(?:llc|lp|inc|corp|co)\.?$/i, '')]);
+  return [...new Set(terms)].filter((x) => x !== name && distinct(x));
+}
+
+/** Does the text use one of these names as words? "Ash" is in "the Ash deal" and "Ash's roof", not in "cash". */
+export function usesName(text: string | null | undefined, names: readonly string[]): boolean {
+  if (!text || names.length === 0) return false;
+  const t = tokens(text);
+  const hay = ` ${t.join(' ')} `;
+  return names.some((n) => {
+    const p = phrase(n);
+    return p !== '' && (hay.includes(` ${p} `) || hay.includes(` ${p}s `) || t.includes(p.replace(/ /g, '')));
+  });
 }
 
 const shared = (a: Set<string>, b: Set<string>): number => [...a].filter((x) => b.has(x)).length;
@@ -201,7 +226,7 @@ export interface StreetMatcher {
 export function streetMatcher(snapshot: PortfolioSnapshot): StreetMatcher {
   const towns = knownTowns(snapshot);
   const deals = snapshot.deals.filter((d) => d.confidential).map((d) => {
-    const parts = [...ownParts(d.name, towns), ...(d.shortName ? partsOf(d.shortName) : []), ...(d.location ? ownParts(d.location, towns) : [])].map(tokens);
+    const parts = [...ownParts(d.name, towns, true), ...(d.shortName ? partsOf(d.shortName) : []), ...(d.location ? ownParts(d.location, towns, false) : [])].map(tokens);
     const each = parts.map(keys);
     return { words: new Set(each.flatMap((k) => [...k.words])), numbers: new Set(each.flatMap((k) => [...k.numbers])), lines: parts.flatMap(lines) };
   });

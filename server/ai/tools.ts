@@ -1,6 +1,6 @@
 import type { PortfolioSnapshot, ScenarioName } from '../../src/contracts/index';
 import { mentionsAnyTerm } from '../briefing/confidential-normalize';
-import { knownTowns, shortDealNames } from './confidential-street';
+import { knownTowns, shortDealNames, usesName } from './confidential-street';
 import {
   buildAnalytics,
   portfolioKpis,
@@ -76,15 +76,16 @@ export function confidentialScope(s: PortfolioSnapshot): {
 } {
   const confidential = s.deals.filter((d) => d.confidential);
   const ids = new Set(confidential.map((d) => d.id));
-  const towns = knownTowns(s);
   const names = confidential
-    // What people type too: Notion titles end "— City, ST", and nobody writes that part in a note.
-    .flatMap((d) => [d.name, ...shortDealNames(d.name, towns), d.shortName])
+    .flatMap((d) => [d.name, d.shortName])
     .filter((n): n is string => !!n);
+  // What people type: Notion titles end "— City, ST", and nobody writes that part in a note.
+  const towns = confidential.length > 0 ? knownTowns(s) : new Set<string>();
+  const typed = confidential.flatMap((d) => shortDealNames(d.name, towns));
   return {
     ids,
     any: confidential.length > 0,
-    mentions: (text) => mentionsAnyTerm(text, names),
+    mentions: (text) => mentionsAnyTerm(text, names) || usesName(text, typed),
   };
 }
 
