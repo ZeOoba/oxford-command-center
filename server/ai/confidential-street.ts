@@ -15,15 +15,21 @@ const ROUTE = new Set('us state county route rt rte sr cr highway hwy interstate
 /** Words that say nothing about WHICH property, unless a suffix follows ("Park Ave", "North St"). */
 const GENERIC = new Set([...SUFFIX, ...ROUTE, ...('n s e w ne nw se sw north south east west northeast northwest southeast southwest ' +
   'suite ste unit units bldg bldgs building buildings lot lots parcel parcels portfolio project property properties site industrial flex warehouse ' +
-  'center centre business park the and for with near sqft acre acres usa').split(' ')]);
+  'center centre business park the and for with near sqft acre acres usa tbd').split(' ')]);
 const DIRECTION = new Set('n s e w ne nw se sw north south east west northeast northwest southeast southwest'.split(' '));
-const PLACE_NOUN = new Set([...SUFFIX, 'building', 'buildings', 'bldg', 'property', 'portfolio', 'site', 'parcel', 'warehouse']);
-const STATE = ('al ak az ar ca co ct de dc fl ga hi id il in ia ks ky la me md ma mi mn ms mo mt ne nv nh nj nm ny nc nd oh ok or pa ri sc sd tn tx ut vt va wa wv wi wy ' +
-  'alabama arizona arkansas california colorado connecticut delaware florida georgia illinois indiana iowa kansas kentucky louisiana maryland massachusetts michigan minnesota ' +
-  'mississippi missouri nebraska nevada ohio oklahoma oregon pennsylvania tennessee texas virginia washington wisconsin').split(' ').join('|');
-/** ", OH", ", OH 43215", " OH 43215", with an optional county note after it. A bare " NE" is not a state. */
-const STATE_TAIL = new RegExp(`(?:,\\s*(?:${STATE})\\.?(?:\\s+\\d{5}(?:-\\d{4})?)?|\\s(?:${STATE})\\.?\\s+\\d{5}(?:-\\d{4})?)\\s*(?:\\([^)]*\\))?\\s*$`, 'i');
-const COUNTRY_TAIL = /[,\s]+(?:usa|u\.s\.a\.?|united states(?: of america)?)\s*$/i;
+const PLACE_NOUN = new Set([...SUFFIX, 'building', 'buildings', 'bldg', 'property', 'portfolio', 'site', 'parcel', 'warehouse', 'center', 'centre', 'commons', 'park']);
+const STATE = 'alabama arizona arkansas california colorado connecticut delaware florida georgia illinois indiana iowa kansas kentucky louisiana maryland massachusetts michigan minnesota ' +
+  'mississippi missouri nebraska nevada ohio oklahoma oregon pennsylvania tennessee texas virginia washington wisconsin';
+const ST = 'AL|AK|AZ|AR|CA|CO|CT|DC|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY';
+const STATE_NAMES = new Set(STATE.split(' '));
+/** "OH", "OH 43215", and the same at the end of "Exampleville OH 43215". Upper case only, so "Co." is a company. */
+const STATE_PART = new RegExp(`^(?:${ST})\\.?(?: \\d{5}(?:-\\d{4})?)?$`);
+const STATE_END = new RegExp(` (?:(?:${ST})\\.? \\d{5}(?:-\\d{4})?|(?!CT|NE)(?:${ST})\\.?)$`);
+/** Words that do not say which deal, in a deal's NAME. */
+const COMMON_NAME = new Set(('holdings llc lp inc corp company partners group realty capital fund phase deal new old office land retail storage logistics distribution ' +
+  'multifamily multi tenant single acquisition opportunity off market').split(' '));
+/** A part holding one of these names a property, not a town. */
+const PROPERTY_NOUN = new Set('center centre commons portfolio industrial flex warehouse plaza building buildings business crossing logistics distribution storage'.split(' '));
 const ORDINALS = 'zeroth first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth thirteenth fourteenth fifteenth sixteenth seventeenth eighteenth nineteenth twentieth'.split(' ');
 
 /** Accent-, case- and punctuation-free tokens; "4410B" and "4410sample" split, "5th" and "fifth" agree. */
@@ -42,8 +48,10 @@ const isSuffix = (t: string[], i: number): boolean => {
   const w = t[i] ?? '';
   return SUFFIX.has(w) || (w.endsWith('s') && SUFFIX.has(w.slice(0, -1))) || ((w === 'highway' || w === 'hwy') && !/^\d/.test(t[i + 1] ?? ''));
 };
-const isStreet = (part: string): boolean => { const t = tokens(part); return t.some((w) => /^\d/.test(w)) || t.some((_, i) => i > 0 && isSuffix(t, i)); };
 const telling = (w: string | undefined): boolean => w !== undefined && w.length >= 3 && !/^\d/.test(w) && !GENERIC.has(w);
+
+/** A word that can be a street's own name: "Sample", "5th". */
+const streetName = (w: string | undefined): boolean => telling(w) || /^\d+th$/.test(w ?? '');
 
 interface Keys { words: Set<string>; numbers: Set<string> }
 
@@ -56,7 +64,7 @@ function keys(t: string[]): Keys {
       else if (ROUTE.has(t[i - 1] ?? '') || ROUTE.has(t[i - 2] ?? '')) numbers.add(`route ${w}`); // "US 9", "County Rd 9"
     } else if (isSuffix(t, i + 1) && !(ROUTE.has(w) && /^\d/.test(t[i + 2] ?? ''))) {
       words.add(w); // the street's own name, whatever word it is
-    } else if (telling(w)) {
+    } else if (streetName(w)) {
       words.add(w);
     }
     if (telling(w) && telling(t[i + 1])) words.add(w + t[i + 1]!); // "Red Branch" is also written "Redbranch"
@@ -85,7 +93,7 @@ function lines(t: string[]): Line[] {
     if (!/^\d+$/.test(number)) return [];
     if (p[i + 1] === 'highway' && /^\d+$/.test(p[i + 2] ?? '')) return [{ number, rest: `highway${p[i + 2]}` }];
     let end = i + 1;
-    while (telling(p[end])) end++;
+    while (streetName(p[end])) end++;
     return end > i + 1 ? [{ number, rest: p.slice(i + 1, end).join('') }] : [];
   });
 }
@@ -100,32 +108,82 @@ function hasLine(t: string[], want: Line[]): boolean {
   }));
 }
 
-/** A deal name without the locality Notion appends ("Kestrel Center — Exampleville, OH"). People write the
- *  bare name. Kept whole when the tail is itself a street ("Exampleville — 4410 Sample Rd, OH"). */
-export function bareDealName(raw: string): string {
-  const name = raw.replace(/\s+/g, ' ').trim(); // also keeps the tail patterns linear on padded text
-  const m = STATE_TAIL.exec(name);
-  if (!m) return name;
-  const rest = name.slice(0, m.index);
-  const at = Math.max(rest.lastIndexOf(','), ...[...rest.matchAll(/\s[—–-]\s/g)].map((x) => x.index));
-  if (at <= 0 || isStreet(rest.slice(at + 1))) return name;
-  return rest.slice(0, at).trim() || name;
+/** The parts people separate with commas, dashes, bars, brackets and semicolons. */
+const partsOf = (text: string): string[] =>
+  text.split(/\s[-–—]\s|[–—,;|()\n]/).map((x) => x.replace(/\s+/g, ' ').trim()).filter(Boolean);
+const phrase = (part: string): string => tokens(part).join(' ');
+const isState = (part: string | undefined): boolean => part !== undefined && (STATE_PART.test(part) || STATE_NAMES.has(phrase(part).replace(/ \d{5}( \d{4})?$/, '')));
+const isCounty = (part: string): boolean => !/\d/.test(part) && /\b(?:county|township|twp|parish)\.?$/i.test(part);
+/** Could this part be a town? Not when it has a number, a street suffix or a property noun. */
+const townLike = (part: string): boolean => {
+  const t = tokens(part);
+  return t.length > 0 && !t.some((w, i) => /^\d/.test(w) || PROPERTY_NOUN.has(w) || (i > 0 && isSuffix(t, i)));
+};
+const numberedStreet = (part: string | undefined): boolean => lines(tokens(part ?? '')).length > 0;
+
+/** The town parts of one address, by position: just before the state, or last after a numbered street. */
+function townsAt(address: string): string[] {
+  const parts = partsOf(address).filter((x) => !isCounty(x));
+  return parts.flatMap((x, i) => {
+    const bare = x.replace(STATE_END, '');
+    const last = i === parts.length - 1 && i > 0 && numberedStreet(parts[i - 1]);
+    return !(i > 0 && isState(x)) && townLike(bare) && (bare !== x || isState(parts[i + 1]) || last) ? [phrase(bare)] : [];
+  });
 }
 
-/** The street part of a location: city, state and ZIP would match every property in the same town. */
-function streetText(location: string): string {
-  const whole = location.replace(/\s+/g, ' ').trim().replace(COUNTRY_TAIL, '');
-  const local = whole.replace(STATE_TAIL, '');
-  let parts = local.split(',').map((x) => x.trim()).filter(Boolean);
-  if (parts.length === 1 && local !== whole) {
-    // "4410 Sample Rd Exampleville OH 43215": the town follows the last suffix with no comma.
-    const m = /^(.*\d.*[a-z]{3,}.*\s(?:road|rd|street|st|avenue|ave|drive|dr|boulevard|blvd|parkway|pkwy|lane|ln|court|ct|way|pike|highway|hwy))\.?\s+([a-z .'-]+)$/i.exec(parts[0]!);
-    if (m && !tokens(m[2]!).some((_, i, t) => isSuffix(t, i))) parts = [m[1]!]; // a second street is not a town
+/**
+ * Towns the snapshot itself confirms. A deal's words are dropped from matching ONLY when they are a whole part
+ * of its name or address and that part is in this set; anything unconfirmed stays and hides. Guessing the town
+ * from one title's layout does not work: "Kestrel — Exampleville, OH" and "Exampleville — Kestrel, OH" look
+ * alike (review 2026-12-24: every rule that guessed dropped some deal's real name). So a town comes from an
+ * address field, a market field, or the same tail on two differently named deals.
+ */
+export function knownTowns(snapshot: PortfolioSnapshot): Set<string> {
+  const out = new Set<string>();
+  const add = (address: string | null | undefined): void => { if (address) for (const t of townsAt(address)) out.add(t); };
+  for (const p of snapshot.properties ?? []) add(p.name);
+  const tails = new Map<string, Set<string>>();
+  for (const d of snapshot.deals) {
+    add(d.location);
+    const market = d.market ? partsOf(d.market)[0]?.replace(STATE_END, '') : undefined;
+    if (market && townLike(market)) out.add(phrase(market));
+    const first = phrase(partsOf(d.name)[0] ?? '');
+    for (const t of townsAt(d.name)) if (t !== first) tails.set(t, (tails.get(t) ?? new Set()).add(first));
   }
-  // With a town after it, the first part is the street even when it has no number or suffix ("Broadway,
-  // Exampleville"), unless what follows is only a county.
-  const first = parts.length > 1 && !(parts.length === 2 && /\bcounty\b/i.test(parts[1]!));
-  return parts.filter((x, i) => (i === 0 && first) || isStreet(x)).join(' , ');
+  for (const [t, names] of tails) if (names.size > 1) out.add(t);
+  return out;
+}
+
+/** A deal's name or address without its state, county and confirmed town. */
+function ownParts(text: string, towns: ReadonlySet<string>): string[] {
+  const parts = partsOf(text).filter((x, i) => !(i > 0 && isState(x)) && !isCounty(x)).map((x) => x.replace(STATE_END, ''));
+  return parts.filter((x) => !towns.has(phrase(x)));
+}
+
+/**
+ * What people call the deal when they do not type its whole title: "Kestrel Center" for "Kestrel Center —
+ * Exampleville, OH". Used as a mention term, so a part that is only common words ("Industrial") or only a
+ * confirmed town is left out: it would withhold unrelated text.
+ */
+export function shortDealNames(name: string, towns: ReadonlySet<string>): string[] {
+  const distinct = (x: string): boolean => tokens(x).some((w) => telling(w) && !COMMON_NAME.has(w));
+  // Commas join a name ("Smith, Jones Portfolio") as often as they end one, so they split only before a town.
+  const groups = name.split(/\s[-–—]\s|[–—|()\n]/).map((g) => {
+    const raw = g.split(',').map((x) => x.replace(/\s+/g, ' ').trim()).filter(Boolean);
+    const had = raw.length;
+    while (raw.length > 0 && ((had > 1 && isState(raw.at(-1))) || isCounty(raw.at(-1)!))) raw.pop();
+    let tail = raw.length < had;
+    const end = raw.at(-1);
+    if (end && STATE_END.test(end) && !/\d/.test(end)) { raw[raw.length - 1] = end.replace(STATE_END, ''); tail = true; }
+    const town = raw.at(-1);
+    if (town && (towns.has(phrase(town)) || (tail && raw.length > 1 && townLike(town)))) raw.pop();
+    else if (tail && raw.length === 1 && town && townLike(town)) return { text: town, maybeTown: true };
+    return { text: raw.join(', ').replace(/^(?:f\/?k\/?a|a\/?k\/?a|d\/?b\/?a|formerly)\.?\s+/i, ''), maybeTown: false, alias: /^(?:f\/?k\/?a|a\/?k\/?a|d\/?b\/?a|formerly)\b/i.test(g.trim()) };
+  }).map((g, i) => ({ ...g, first: i === 0 })).filter((g) => distinct(g.text));
+  const sure = groups.filter((g) => !g.maybeTown);
+  const named = (g: { text: string }): boolean => tokens(g.text).some((w) => PLACE_NOUN.has(w) || PROPERTY_NOUN.has(w));
+  const pick = sure.filter((g, i) => i === 0 || g.alias || named(g));
+  return (pick.length > 0 ? pick : groups.filter((g) => g.first)).map((g) => g.text).filter((x) => x !== name);
 }
 
 const shared = (a: Set<string>, b: Set<string>): number => [...a].filter((x) => b.has(x)).length;
@@ -141,9 +199,11 @@ export interface StreetMatcher {
 
 /** Reads the confidential deals once; build one per tool call. */
 export function streetMatcher(snapshot: PortfolioSnapshot): StreetMatcher {
+  const towns = knownTowns(snapshot);
   const deals = snapshot.deals.filter((d) => d.confidential).map((d) => {
-    const t = tokens([bareDealName(d.name), d.shortName && bareDealName(d.shortName), d.location && streetText(d.location)].filter(Boolean).join(' , '));
-    return { ...keys(t), lines: lines(t) };
+    const parts = [...ownParts(d.name, towns), ...(d.shortName ? partsOf(d.shortName) : []), ...(d.location ? ownParts(d.location, towns) : [])].map(tokens);
+    const each = parts.map(keys);
+    return { words: new Set(each.flatMap((k) => [...k.words])), numbers: new Set(each.flatMap((k) => [...k.numbers])), lines: parts.flatMap(lines) };
   });
   return {
     address: (text) => {

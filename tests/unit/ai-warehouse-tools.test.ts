@@ -413,31 +413,44 @@ describe('warehouse tools: registers and safety', () => {
           db.prepare(`UPDATE property_insurance_policies SET policy_type = 'Umbrella with Kestrel Commerce Center' WHERE policy_number = 'P1'`).run();
           db.prepare(`UPDATE property_master SET property_manager = 'Kestrel Commerce Center Mgmt'`).run();
           db.prepare(`UPDATE ledger_entries SET normalized_category = 'Shared with Kestrel Commerce Center' WHERE normalized_category = 'Taxes'`).run();
+          ledger('alpha', '2023', 'year', [['Rent', 'revenue', 1], ['Kestrel Commerce Center legal', 'opex', 500]]); // gone in 2024
+          ledger('beta', '2024', 'year', [['Rent', 'revenue', 190_000]]);
+          db.prepare(`UPDATE ledger_entries SET normalized_category = 'Kestrel Commerce Center legal' WHERE property_id = 'beta' AND period = '2025' AND classification = 'opex'`).run(); // new-category anomaly
           quote('alpha', 'alpha', 'Alpha', 'Bundle price with Kestrel Commerce Center');
           db.prepare(`INSERT INTO pca_open_items (item_no, severity, property_text, issue) VALUES (50, 'High', '10 Alpha Rd / Kestrel Commerce Center', 'x'), (51, 'High', '10 Alpha Rd / redbranch', 'x')`).run();
         },
         [...UNDO, `UPDATE property_insurance_policies SET policy_type = 'Flood' WHERE policy_number = 'P1'`, `UPDATE property_master SET property_manager = 'Manager One'`,
-          `UPDATE ledger_entries SET normalized_category = 'Taxes' WHERE normalized_category LIKE 'Shared%'`],
+          `DELETE FROM ledger_entries WHERE (property_id = 'alpha' AND period = '2023') OR (property_id = 'beta' AND period = '2024')`,
+          `DELETE FROM import_batches WHERE (property_id = 'alpha' AND period_start = '2023-01-01') OR (property_id = 'beta' AND period_start = '2024-01-01')`,
+          `UPDATE ledger_entries SET normalized_category = 'Taxes' WHERE normalized_category LIKE 'Shared%' OR normalized_category LIKE 'Kestrel%'`],
         () => {
           const ctx = { snapshot: townDeal() };
-          for (const [name, input] of [['get_insurance', {}], ['get_property_condition', {}], ['get_manager_scorecards', {}], ['get_property_financials', { property: 'alpha' }], ['get_noi_drivers', { property: 'alpha' }]] as const) {
+          for (const [name, input] of [['get_insurance', {}], ['get_property_condition', {}], ['get_manager_scorecards', {}], ['get_property_financials', { property: 'alpha' }], ['get_noi_drivers', { property: 'alpha' }], ['get_property_health', {}]] as const) {
             expect(JSON.stringify(run(name, input, ctx)), name).not.toMatch(/Kestrel|red ?branch/i);
           }
           expect(run('get_insurance', { property: 'ins kestrel' }, ctx).data).toHaveProperty('error');
           const fin = run('get_property_financials', { property: 'alpha' }, ctx).data as { properties: Array<{ expensesByCategoryUsd: Record<string, Record<string, number>> }> };
           expect(Object.values(fin.properties[0]!.expensesByCategoryUsd['2025']!)).toEqual([30_000]); // the amount stays
+          const health = run('get_property_health', { property: 'beta' }, ctx).data as { properties: Array<{ anomalies: Array<{ detail: string }> }> };
+          expect(health.properties[0]!.anomalies.map((a) => a.detail)).toContain('Detail withheld — references a confidential deal.');
+          // one hidden category keeps one number across years
+          const keyOf = (y: string): string => Object.keys(fin.properties[0]!.expensesByCategoryUsd[y]!)[0]!;
+          expect(keyOf('2024')).toBe(keyOf('2025'));
         },
       );
     });
 
     it('the insurance median is not quoted when a policy was left out of it', () => {
       withRows(
-        () => { for (let i = 0; i < 6; i++) policy(i === 0 ? 'ins-kestrel-prop' : `ins-site${'abcdef'[i]}-prop`, `Z${i}`); db.prepare(`UPDATE property_insurance_policies SET expiration_date = '2099-01-01' WHERE policy_number LIKE 'Z%'`).run(); },
+        () => { for (let i = 0; i < 7; i++) policy(i === 0 ? 'ins-kestrel-prop' : `ins-site${'abcdefg'[i]}-prop`, `Z${i}`); db.prepare(`UPDATE property_insurance_policies SET expiration_date = '2099-01-01' WHERE policy_number LIKE 'Z%'`).run(); },
         UNDO,
         () => {
           const med = (s: PortfolioSnapshot) => (run('get_insurance', {}, { snapshot: s }).data as { medianRatePer100InsuredValue: unknown }).medianRatePer100InsuredValue;
           expect(med(snapshot())).toBeTypeOf('number');
           expect(med(townDeal())).toBe('not available');
+          // a hidden policy the median never counted does not take it away
+          db.prepare(`UPDATE property_insurance_policies SET policy_type = 'General Liability' WHERE policy_number = 'Z0'`).run();
+          expect(med(townDeal())).toBeTypeOf('number');
         },
       );
     });

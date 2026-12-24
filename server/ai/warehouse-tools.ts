@@ -199,6 +199,17 @@ function cleaner(ctx: WarehouseToolContext, down = pipelineDown(ctx)): (t: strin
   };
 }
 
+/** A withheld expense category keeps one number for the whole answer, so amounts stay apart and years line up. */
+function categoryLabels(clean: (t: string | null) => string | null): (category: string) => string {
+  const seen = new Map<string, string>();
+  let withheld = 0;
+  return (k) => {
+    const label = seen.get(k) ?? (clean(k) === k ? k : `${REDACTED_DETAIL} (${++withheld})`);
+    seen.set(k, label);
+    return label;
+  };
+}
+
 const lastImport = (db: WarehouseDb): string | null =>
   (db.prepare(`SELECT MAX(imported_at) AS at FROM import_batches WHERE status = 'committed'`).get() as { at: string | null }).at;
 
@@ -233,7 +244,7 @@ function propertyFinancials(r: Run): ToolResult {
   if (groups.size === 0) return EMPTY_LEDGER;
   const head = { basis: LEDGER_BASIS, lastImportedAt: lastImport(r.db), ...without(r, sel.ids, groups) };
   const refs = propertyRefs(r.ctx.snapshot, groups.keys());
-  const clean = cleaner(r.ctx, false);
+  const label = categoryLabels(cleaner(r.ctx, false));
 
   if (!sel.ids) {
     const rows = [...groups.values()].map((series) => {
@@ -261,7 +272,7 @@ function propertyFinancials(r: Run): ToolResult {
           ...(shown.length < series.length ? { truncated: `latest ${shown.length} of ${series.length} periods` } : {}),
           expenseCategoriesCover: `latest ${Math.min(3, shown.length)} periods`,
           expensesByCategoryUsd: Object.fromEntries(
-            shown.slice(-3).map((m) => [m.period, Object.fromEntries(Object.entries(m.categories).sort((a, b) => b[1] - a[1]).map(([k, v], i) => [clean(k) === k ? k : `${REDACTED_DETAIL} (${i + 1})`, usd(v)]))]),
+            shown.slice(-3).map((m) => [m.period, Object.fromEntries(Object.entries(m.categories).sort((a, b) => b[1] - a[1]).map(([k, v]) => [label(k), usd(v)]))]),
           ),
           sinceFirstPeriod: since.comparable
             ? { from: since.anchorPeriod, to: since.latestPeriod, noiGrowth: fmtPct(since.noiGrowth), revenueGrowth: fmtPct(since.revenueGrowth), noiCagr: fmtPct(since.noiCagr) }
@@ -295,7 +306,7 @@ function noiDrivers(r: Run): ToolResult {
   if (a.grainHint === null || a.grainHint !== b.grainHint) {
     return { data: { error: `${a.period} (${a.grainHint ?? 'unknown'}) and ${b.period} (${b.grainHint ?? 'unknown'}) cover different lengths and cannot be compared.`, available }, refs: [] };
   }
-  const clean = cleaner(r.ctx, false);
+  const label = categoryLabels(cleaner(r.ctx, false));
   const d = decomposeNoiChange(noiImpactByCategory(a), noiImpactByCategory(b));
   return {
     data: {
@@ -307,7 +318,7 @@ function noiDrivers(r: Run): ToolResult {
         ? { warningEscrow: `${ESCROW_CAVEAT} A tax or insurance change here can be a booking change, not a saving.`, notBookedUsd: { [a.period]: usd(a.escrowNotInNoi ?? 0), [b.period]: usd(b.escrowNotInNoi ?? 0) } }
         : {}),
       sign: 'Positive raised NOI; negative lowered it.',
-      ...(() => { const c = cap(d.drivers, 12); return { drivers: c.rows.map((x) => ({ category: clean(x.category), noiEffectUsd: usd(x.delta), shareOfChange: x.contributionPct === null ? null : fmtPct(x.contributionPct) })), ...(c.truncated ? { truncated: c.truncated } : {}) }; })(),
+      ...(() => { const c = cap(d.drivers, 12); return { drivers: c.rows.map((x) => ({ category: label(x.category), noiEffectUsd: usd(x.delta), shareOfChange: x.contributionPct === null ? null : fmtPct(x.contributionPct) })), ...(c.truncated ? { truncated: c.truncated } : {}) }; })(),
     },
     refs: propertyRefs(r.ctx.snapshot, [b.propertyId]),
   };
@@ -362,6 +373,7 @@ function propertyHealth(r: Run): ToolResult {
   if ('error' in sel) return sel.error;
   const metrics = propertyPeriodMetrics(r.db);
   const inScope = (id: string): boolean => !sel.ids || sel.ids.has(id);
+  const clean = cleaner(r.ctx, false); // an anomaly quotes the expense category
   // Score over the FULL cohort, then filter: quartiles are relative to every property.
   const scores = scoreProperties(r.db, metrics).filter((s) => inScope(s.propertyId));
   if (scores.length === 0) return EMPTY_LEDGER;
@@ -375,11 +387,11 @@ function propertyHealth(r: Run): ToolResult {
       note: 'Rules-engine output. capitalAction is advisory, not a decision. Anomalies compare anomalyPeriod with the period before it of the same length.',
       ...without(r, sel.ids, series),
       properties: scores.map((s) => ({
-        property: s.propertyName ?? s.propertyId, period: s.period, health: Math.round(s.health), healthBand: s.healthBand,
+        property: s.propertyName ?? s.propertyId, period: s.period, health: s.health, healthBand: s.healthBand,
         attention: s.attentionBand, capitalAction: s.capitalAction, noiPerSfQuartile: s.noiPerSfQuartile, reasons: s.reasons, anomalyPeriod: pairs.get(s.propertyId)?.[1].period ?? null, comparedWith: pairs.get(s.propertyId)?.[0].period ?? null,
         ...escrow(series.get(s.propertyId)?.find((m) => m.period === s.period)),
         ...growthEscrow(pairs.get(s.propertyId) ?? null),
-        anomalies: anomalies.filter((a) => a.propertyId === s.propertyId).map((a) => ({ severity: a.severity, period: a.period, detail: a.detail })),
+        anomalies: anomalies.filter((a) => a.propertyId === s.propertyId).map((a) => ({ severity: a.severity, period: a.period, detail: clean(a.detail) })),
       })),
     },
     refs: propertyRefs(r.ctx.snapshot, scores.map((s) => s.propertyId)),
@@ -548,8 +560,10 @@ function insurance(r: Run): ToolResult {
   const street = streetMatcher(r.ctx.snapshot);
   const cleared = (t: string | null): boolean => clean(t) === t && !street.address(t);
   const book = rep.renewalCalendar.filter((p) => masters.has(p.propertyId ?? '') || (cleared(p.property) && cleared(p.propertyId)));
-  // The engine's median counts every policy, so with one left out it would describe more than is shown.
-  const median = book.length === rep.renewalCalendar.length && rep.benchmark.sufficient;
+  // With a policy the median counts left out, the median would describe more than is shown.
+  const inBook = new Set(book.map((p) => p.policyId));
+  const median = rep.benchmark.sufficient
+    && rep.renewalCalendar.every((p) => inBook.has(p.policyId) || p.cohort !== 'property-package' || p.ratePer100Tiv === null || p.renewalBucket === 'expired');
   // Some policies are keyed to a label with no property_master row, so match the policy's own label too.
   const ids = new Set(masterRows(r.db).filter((p) => [p.id, p.name, p.address].some((f) => q !== '' && named(f, q))).map((p) => p.id));
   const policies = raw === '' ? book : book.filter((p) => (p.propertyId !== null && ids.has(p.propertyId)) || (q !== '' && named(p.property, q)));
