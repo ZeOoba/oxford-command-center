@@ -9,7 +9,7 @@ import { Card, CardHeader } from '@/primitives/Card';
 import { Badge } from '@/primitives/Badge';
 import { Button } from '@/primitives/Button';
 import { useAddMapping, useWarehouseLive, type ImportSummary } from './hooks';
-import { CategorySelect, ClassificationSelect, SectionLabel } from './ImportsView';
+import { CategorySelect, ClassificationSelect, NotAppliedNotice, SectionLabel } from './ImportsView';
 import type { Classification } from '@contracts/warehouse';
 import { ActionError } from '@/primitives/ActionError';
 
@@ -130,10 +130,7 @@ export function MappingsView({ imports }: { imports: ImportSummary[] }) {
               </span>
             )}
             {lastResult && lastResult.sideUnclear > 0 && (
-              <span className="text-2xs" style={{ color: 'var(--color-warn)' }}>
-                Not applied in {lastResult.sideUnclear} import{lastResult.sideUnclear === 1 ? '' : 's'}: the rows do not show whether
-                they are income or expense. See the side-unclear issues in Imports.
-              </span>
+              <NotAppliedNotice imports={lastResult.sideUnclear} />
             )}
           </div>
         </div>

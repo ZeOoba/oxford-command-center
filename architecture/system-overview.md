@@ -45,7 +45,7 @@ Property Financials folder (32 P&L .xlsx/.xlsm files, OneDrive)
   → server/warehouse/raw-store.ts     SHA-256 immutable raw copy
   → server/warehouse/mapping.ts       Account → classification (manual>seed>learned)
   → server/warehouse/ingest.ts        Transactional commit pipeline
-  → better-sqlite3 (WAL)             SQLite warehouse, 38 numbered migrations (001–037; two share 017) (see database-schema.md)
+  → better-sqlite3 (WAL)             SQLite warehouse, 43 numbered migrations (001–043; two share 017, 042 is reserved) (see database-schema.md)
   → server/warehouse/metrics.ts       Pure in-memory computation layer
   → server/warehouse/growth.ts        NOI trend / CAGR / since-acquisition
   → server/warehouse/drivers.ts       ΔNOI decomposition
@@ -82,7 +82,7 @@ server/index.ts         Hono 4 app, 127.0.0.1:8911 (BRAIN_SERVER_PORT), request 
   server/warehouse/     SQLite financial warehouse (Spine B)
     db.ts               open + migrate (WAREHOUSE_DB env var)
     migrate.ts          Migration runner -- numbered SQL files applied in order
-    migrations/         001_initial.sql ... 037_acq_current_scored_at.sql
+    migrations/         001_initial.sql ... 043_ledger_statement_side.sql
     ingest.ts           Full pipeline: detect->parse->map->foot->commit
     api.ts              /api/warehouse Hono router (injected db getter)
     sub-routers.ts      Sub-router mount list (debt, insurance, tax, capital, lease-market, brain, ...)
@@ -180,7 +180,7 @@ Not tracked in this file (it went stale within days of being written). Current s
 |------|--------|
 | Gate steps | `package.json` scripts `gate` (11 steps, local) and `gate:ci` (CI subset); description in `CLAUDE.md` section 6 |
 | CI | `.github/workflows/ci.yml`, `order-fragility.yml`, `full-gate-selfhosted.yml` |
-| Warehouse schema | `server/warehouse/migrations/` (001 through 037) and `architecture/database-schema.md` |
+| Warehouse schema | `server/warehouse/migrations/` (001 through 043) and `architecture/database-schema.md` |
 | Phase status | `CLAUDE.md` section 3 |
 | Merge history | `git log` |
 

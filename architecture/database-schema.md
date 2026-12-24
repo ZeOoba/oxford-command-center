@@ -186,7 +186,7 @@ CREATE INDEX IF NOT EXISTS idx_ledger_prop_period
 ```
 
 **`period`:** Year string (e.g., `'2025'`). Grain inferred from filename; annual only for now.
-**`statement_side`:** The side of the section the row was printed under, stored at ingest; `'none'` = the section shows neither. NULL = imported before migration 043: re-resolution falls back to the side of `classification`, and saves it here when a mapping rewrites the row.
+**`statement_side`:** The side of the section the row was printed under, stored at ingest; `'none'` = the section shows neither. NULL = imported before migration 043: re-resolution falls back to the side of `classification`, and saves it here when a mapping rewrites the row. For such a row the saved side can therefore come from an earlier ruling rather than the statement.
 **`is_active`:** 0 = superseded (the old version's entries); 1 = current. Always filter `WHERE is_active = 1`.
 **`amount`:** Sign-normalized: revenue/recovery/other-income are positive, opex is negative.
 **Grain discipline:** Never compare YTD periods to full-year periods. The metrics layer enforces this.

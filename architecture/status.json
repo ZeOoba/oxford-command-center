@@ -1237,6 +1237,15 @@
     "review_detail": "Architect-owned package.json edit: one new script `check:shared-contract` (tsx scripts/check-shared-contract.ts) inserted after `check:schema-drift` and before `test` in both `gate` and `gate:ci` (the position gate-scripts.test.ts requires); no existing step changed. server/warehouse/entity-xref.ts (architect-owned) adds exported ENTITY_TYPES / MATCH_METHODS / ENTITY_SYSTEMS lists and types `system` as a union, with no behavior change: the same ten systems migration 030 already allowed. CLAUDE.md section 6 gains one line for check:shared-contract (gate-scripts.test.ts requires it), and README.md gains the matching two table rows; Gabriel authorized the CLAUDE.md line in-turn 2026-12-17. No migration, no config/*.json change, no change to src/contracts/governor-constants.ts. Acknowledged: Gabriel (architect) approved in-turn 2026-12-17 for package.json and, to close a refute finding, for server/warehouse/ edits, both relayed to this session by the parent session (cross-repo communication review); not typed directly into this session.",
     "last_updated": "2026-12-17T23:00:00Z"
   },
+  "manual-mapping-precedence": {
+    "agent_role": "Engineering (Claude Code) - Gabriel-directed in-turn 2026-12-24",
+    "phase": "Manual account-mapping rulings: the narrower and the newer one hold, and a portfolio-wide one never guesses a row's income/expense side.",
+    "status": "in_progress",
+    "blocked_by": null,
+    "review_needed": true,
+    "detail": "Branch fix/manual-mapping-precedence. Touches ARCHITECT-OWNED server/warehouse/migrations/043_ledger_statement_side.sql (additive, no backfill; Gabriel approved storing the side in-turn 2026-12-24), architecture/*.md and the README migration count. 042 is held by feat/status-feed-pm: do not renumber. Adversarial review: refute-financial-change wf_f85c5ed4-8a2, clean.",
+    "last_updated": "2026-12-24T22:00:00Z"
+  },
   "recorded-sales-comps": {
     "agent_role": "Engineering (Claude Code) - recorded county sales into comps, Gabriel-directed 2026-12-17 (cross-repo item 3)",
     "phase": "Display-only: mirror the ora-county-sales-monitor's Notion Comps and Coverage into recorded_sales / recorded_sales_coverage (migration 041) and label comps recorded vs web-researched with the monitor's coverage state.",

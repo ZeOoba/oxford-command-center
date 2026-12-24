@@ -7,12 +7,13 @@ import type { ImportDetail, ImportSummary } from '../../src/modules/intel/hooks'
 
 const resolveMutate = vi.fn();
 const actionMutate = vi.fn();
+const addMutate = vi.fn();
 const detail: { data: ImportDetail | undefined } = { data: undefined };
 
 vi.mock('../../src/modules/intel/hooks', () => ({
   useImportDetail: () => ({ isLoading: false, data: detail.data }),
   useImportAction: () => ({ mutate: actionMutate, isPending: false }),
-  useAddMapping: () => ({ mutate: vi.fn(), isPending: false }),
+  useAddMapping: () => ({ mutate: addMutate, isPending: false }),
   useResolveIssue: () => ({ mutate: resolveMutate, isPending: false }),
 }));
 
@@ -22,6 +23,7 @@ afterEach(() => {
   cleanup();
   resolveMutate.mockReset();
   actionMutate.mockReset();
+  addMutate.mockReset();
 });
 
 const summary: ImportSummary = {
@@ -106,6 +108,18 @@ describe('ImportsView — sign-undecidable verification control', () => {
     expect(screen.getByRole('button', { name: 'Add mapping' })).toBeTruthy();
     const scope = screen.getByRole('checkbox') as HTMLInputElement; // a global mapping would only be refused again
     expect([scope.checked, scope.disabled]).toEqual([true, true]);
+  });
+
+  it('says when a mapping added here could not be applied to other imports, and keeps saying it after the retry', () => {
+    actionMutate
+      .mockImplementationOnce((_v, opts) => opts.onSuccess({ ok: false, unmapped: ['Late Fee'] }))
+      .mockImplementationOnce((_v, opts) => opts.onSuccess({ ok: true }));
+    addMutate.mockImplementation((_v, opts) => opts.onSuccess({ mappingId: 1, rederived: 0, sideUnclear: 1 }));
+    open('pending-review', []);
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add mapping' }));
+    expect(actionMutate).toHaveBeenCalledTimes(2);
+    expect(screen.getByText(/Not applied in 1 import:/)).toBeTruthy();
   });
 
   it('verifying the sign clears the stale approve refusal text', () => {
