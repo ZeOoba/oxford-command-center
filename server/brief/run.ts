@@ -47,6 +47,12 @@ export interface RunDeps {
   now?: Date;
   send?: (email: Email, to: string[]) => Promise<SendResult>;
   /**
+   * Email the daily digest. Default: only when BRIEF_EMAIL_ENABLED=1 (Gabriel 2026-12-24: the ORA
+   * morning brief is the one daily brief email). Off, the digest is still rendered once a day and
+   * saved beside brief-health.json. Critical alert emails ignore this switch and always send.
+   */
+  emailBrief?: boolean;
+  /**
    * Optional macro provider. When supplied, the brief pipeline extracts the live DGS10 rate
    * and threads it into evaluateConditions as cachedMarketRate, making the refi-spread signal
    * use the current rate rather than the 0.065 fallback. Fail-open: any error is swallowed
@@ -62,6 +68,7 @@ export async function runBrief(
   const now = deps.now ?? new Date();
   const send = deps.send ?? ((e: Email, to: string[]) => sendEmail(e, to));
   const { state, recovered: stateRecovered }: { state: AlertState; recovered: boolean } = loadStateChecked(deps.statePath);
+  const emailBrief = deps.emailBrief ?? process.env.BRIEF_EMAIL_ENABLED === '1';
   const nowEt = etNow(now);
   // Day-count / "As of" reference = the RUN date (ET send date; REPORT_DATE-pinnable), NOT
   // snapshot.meta.asOf — the frozen workbook data date pinned the body dateline and every
@@ -221,37 +228,39 @@ export async function runBrief(
     const otherHoldings = a.kpis.otherHoldingsCount.value
       ? ` · +${fmtUsdCompact(a.kpis.otherHoldingsValue.value)} other holdings (residence)`
       : '';
-    const r = await send(
-      renderBrief({
-        asOf: refDate,
-        briefDate: nowEt.date,
-        dataMonth: workbookDataMonth(),
-        freshness: snapshot.dataQuality.length ? `${snapshot.dataQuality.length} data-quality flag(s)` : 'no data-quality flags',
-        insights,
-        criticalDates,
-        dealCounts,
-        kpis: {
-          noi: portfolioNoiText(a.kpis),
-          value: fmtUsdCompact(a.kpis.value.value) + otherHoldings,
-          occupancy: fmtPct(a.kpis.occupancy.value),
-          cash: fmtUsdCompact(snapshot.cash.totalCash),
-          dscrSummary: briefDscrSummary(snapshot.properties),
-        },
-        tasks: snapshot.tasks
-          .filter((t) => t.status === 'overdue' || t.status === 'pending')
-          .slice(0, 12)
-          .map((t) => ({ label: t.label, status: t.status })),
-        dashboardUrl: DASHBOARD_URL,
-      }),
-      BRIEF_RECIPIENTS,
-    );
+    const email = renderBrief({
+      asOf: refDate,
+      briefDate: nowEt.date,
+      dataMonth: workbookDataMonth(),
+      freshness: snapshot.dataQuality.length ? `${snapshot.dataQuality.length} data-quality flag(s)` : 'no data-quality flags',
+      insights,
+      criticalDates,
+      dealCounts,
+      kpis: {
+        noi: portfolioNoiText(a.kpis),
+        value: fmtUsdCompact(a.kpis.value.value) + otherHoldings,
+        occupancy: fmtPct(a.kpis.occupancy.value),
+        cash: fmtUsdCompact(snapshot.cash.totalCash),
+        dscrSummary: briefDscrSummary(snapshot.properties),
+      },
+      tasks: snapshot.tasks
+        .filter((t) => t.status === 'overdue' || t.status === 'pending')
+        .slice(0, 12)
+        .map((t) => ({ label: t.label, status: t.status })),
+      dashboardUrl: DASHBOARD_URL,
+    });
 
-    if (r.ok) {
-      briefSent = true;
+    const saveError = saveBriefCopy(email);
+    if (saveError) failures.push(`brief copy: ${saveError}`);
+    const r = emailBrief ? await send(email, BRIEF_RECIPIENTS) : null;
+    if (r && !r.ok) failures.push(`brief: ${r.error ?? r.via}`);
+
+    // The day is done once the digest reached its destination: the inbox when emailing, the saved
+    // copy when not. Otherwise lastBriefDate stays put and the next hourly run tries again.
+    if (r ? r.ok : saveError === null) {
+      briefSent = r !== null;
       state.lastBriefDate = nowEt.date;
       state.dealStages = Object.fromEntries(snapshot.deals.map((d) => [d.id, d.stage]));
-    } else {
-      failures.push(`brief: ${r.error ?? r.via}`);
     }
   }
 
@@ -308,6 +317,19 @@ function upcomingDates(
     .filter((x) => x.days >= 0 && x.days <= 90);
 
   return [...fromLeases, ...fromLoans, ...fromDeals].sort((a, b) => a.days - b.days);
+}
+
+/** Save the rendered digest as brief-latest.html beside brief-health.json (gitignored data/).
+ *  Returns null on success, else the reason. */
+function saveBriefCopy(email: Email): string | null {
+  try {
+    const dir = dirname(healthPath());
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'brief-latest.html'), `<!-- ${email.subject} -->\n${email.html}`, 'utf8');
+    return null;
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err);
+  }
 }
 
 function writeHealth(h: object): void {

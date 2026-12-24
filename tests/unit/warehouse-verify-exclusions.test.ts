@@ -21,9 +21,10 @@ describe('verify approve-path exclusions', () => {
     }
   });
 
-  it('still fails a listed file on a property refusal or when nothing is unmapped', () => {
+  it('still fails a listed file on any refusal that gives a reason, or when nothing is unmapped', () => {
     expect(isExcludedUnmappedRefusal(LISTED, { reason: 'property-unresolved', unmapped: ['x'] }, LIST)).toBe(false);
     expect(isExcludedUnmappedRefusal(LISTED, { reason: 'property-mismatch', unmapped: ['x'] }, LIST)).toBe(false);
+    expect(isExcludedUnmappedRefusal(LISTED, { reason: 'side-unclear', unmapped: ['x'] }, LIST)).toBe(false);
     expect(isExcludedUnmappedRefusal(LISTED, { unmapped: [] }, LIST)).toBe(false);
   });
 

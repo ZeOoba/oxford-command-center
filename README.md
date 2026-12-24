@@ -68,7 +68,7 @@ flowchart TB
     PARSE["Spine A<br/>workbook parser"]
     BRAIN["Spine A<br/>live snapshot"]
     ING["Spine B<br/>P&L ingest"]
-    DB[("Spine B: SQLite warehouse<br/>42 migration files (001-041)")]
+    DB[("Spine B: SQLite warehouse<br/>43 migration files (001-043)")]
     ENG["Spine B<br/>analytics engines"]
     BAKE["Mirror bake"]
     PAGES["Cloudflare Pages<br/>behind Access"]
@@ -298,7 +298,7 @@ hourly run. Details: [CI and gates](docs/diagrams/README.md#ci-and-gates).
 | Path | Contents |
 |---|---|
 | [`src/`](src/) | React client: `contracts/` (Zod, the typed boundary), `analytics/` (pure derivations), `data/` (Query hooks, SSE wiring, seed fixtures), `brain/` (command palette, drawers, AI panel), `modules/` (destination and panel folders), `shell/` (app shell and module registry), `primitives/`, `charts/`, `tokens/`, `lib/` |
-| [`server/`](server/) | Hono backend: `workbook/` (Excel parser), `warehouse/` (Spine B: ingest, engines; 42 SQL migration files in `warehouse/migrations/`, numbered 001-041), `ai/`, `sources/` (Notion, M365, QuickBooks, document index), `macro/` (FRED + seeded fallback), `reconcile/`, `brief/` and `briefing/`, `edge/` (Oxford Edge), `property-financials/` (read-only dataset loader and tax timing), `notion/` (capital write-back), `ar/`, `alerts/`, `insights/`, plus the request-boundary files `host-guard.ts`, `cors-policy.ts`, `access-authz.ts`, `rate-limit.ts` |
+| [`server/`](server/) | Hono backend: `workbook/` (Excel parser), `warehouse/` (Spine B: ingest, engines; 43 SQL migration files in `warehouse/migrations/`, numbered 001-043), `ai/`, `sources/` (Notion, M365, QuickBooks, document index), `macro/` (FRED + seeded fallback), `reconcile/`, `brief/` and `briefing/`, `edge/` (Oxford Edge), `property-financials/` (read-only dataset loader and tax timing), `notion/` (capital write-back), `ar/`, `alerts/`, `insights/`, plus the request-boundary files `host-guard.ts`, `cors-policy.ts`, `access-authz.ts`, `rate-limit.ts` |
 | [`functions/`](functions/) | Cloudflare Pages Functions: `api/ai.ts`, `api/whoami.ts`, `api/warehouse/acquisition/score.ts`, shared Access JWT verification in `_shared/` |
 | [`scripts/`](scripts/) | Extraction, reconciliation, warehouse backfill/verify/drift/backup, importers, mirror bake and deploy, governance and drift gates, git-hook installers, Windows scheduled-task registration and their PowerShell smoke tests |
 | [`architecture/`](architecture/) | Architecture-lock docs plus `ownership.json` / `status.json`, enforced by `scripts/governance-check.ts` |
@@ -361,7 +361,7 @@ either has a working default or disables one feature when unset.
 | Acquisition scoring | `RCT_PIN_KEY` (scoring and the BUY gate fail closed without it) |
 | Macro | `FRED_API_KEY` |
 | Documents (RAG) | `DOCUMENTS_DIR`, `DOC_INDEX_PATH`, `DOCUMENTS_INCLUDE_DIRS`, `DOCUMENTS_PATH_INCLUDE`, `DOCUMENTS_EXCLUDE`, `DOCUMENTS_ALLOW_UNSCOPED`, `DOCUMENTS_MAX_DEPTH`, `DOCUMENTS_MAX_FILES`, `DOCUMENTS_MAX_FILE_MB`, `DOCUMENTS_MAX_CHUNKS_PER_DOC`, `DOCUMENTS_EMBED_BATCH`, `DOCUMENTS_EMBED_LIMIT`, `DOCUMENTS_DROP_NONLEASE`, `DOCUMENTS_NONLEASE_PATTERNS` |
-| Alerts and brief | `ALERT_INBOX_PATH`, `ALERT_STATE_PATH`, `ALERT_CONFIRM_CLEAR_RUNS`, `BRIEF_ENABLED`, `BRIEF_HEALTH_PATH`, `BRIEF_OUTBOX_DIR`, `BRIEF_SEND_SCRIPT`, `BRIEF_DASHBOARD_URL` |
+| Alerts and brief | `ALERT_INBOX_PATH`, `ALERT_STATE_PATH`, `ALERT_CONFIRM_CLEAR_RUNS`, `BRIEF_ENABLED`, `BRIEF_EMAIL_ENABLED`, `BRIEF_HEALTH_PATH`, `BRIEF_OUTBOX_DIR`, `BRIEF_SEND_SCRIPT`, `BRIEF_DASHBOARD_URL` |
 | AR | `AR_INBOX`, `AR_MAPPING_CACHE`, `AR_ONLY_LEASES` |
 | Mirror and confidentiality | `MIRROR_INCLUDE_CONFIDENTIAL` (process environment only, never `.env`), `BRAIN_BAKE_SOURCE_URL`, `CONFIDENTIAL_TERMS_PATH`, `CONFIDENTIAL_TERMS_ALLOW_PLACEHOLDER` |
 | Gates | `REFUTE_BASE` |

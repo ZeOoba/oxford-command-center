@@ -57,6 +57,14 @@
   TERMINATING error that deploy-mirror.ps1's bare catch swallowed -- no email AND no outbox,
   the exact outcome this file exists to prevent); and Test-SuppressibleReason is enforced inside
   Send-DeployFailureAlert, not just at the call site.
+
+  One a day (2026-12-24, Gabriel): December still produced 65 mirror emails, mostly "still failing"
+  escalations every 3 hourly runs, plus fresh alerts each time a flapping failure recovered and came
+  back. Each suppressible failure class now emails at most once per calendar day (failure or
+  still-failing), tracked in alert-days.json beside the state file so a recovery does not reset it.
+  A day is only marked when the send succeeded. A recovery email goes out only for a streak that
+  itself emailed AND repeated. The never-suppressible classes (GATE CHECK *, GIT AUTH FAILURE) are
+  untouched and still email on every occurrence.
 #>
 
 function Test-OfflineSignature {
@@ -181,6 +189,33 @@ function Clear-OfflineSuppressionState {
   Remove-Item -Path $StateFile -ErrorAction SilentlyContinue
 }
 
+# Per-class "already emailed today" record. Unreadable or unwritable = treated as not emailed, so a
+# storage fault can only cause an extra email, never silence.
+function Get-AlertDaysPath {
+  param([Parameter(Mandatory=$true)][string]$StateFile)
+  return Join-Path (Split-Path -Parent $StateFile) 'alert-days.json'
+}
+
+function Test-AlertedToday {
+  param([Parameter(Mandatory=$true)][string]$StateFile, [Parameter(Mandatory=$true)][string]$ClassKey)
+  $days = Get-OfflineSuppressionState -StateFile (Get-AlertDaysPath -StateFile $StateFile)
+  if ($null -eq $days) { return $false }
+  $entry = $days.PSObject.Properties[$ClassKey]
+  return ($null -ne $entry) -and ("$($entry.Value)" -eq (Get-Date -Format 'yyyy-MM-dd'))
+}
+
+function Set-AlertedToday {
+  param([Parameter(Mandatory=$true)][string]$StateFile, [Parameter(Mandatory=$true)][string]$ClassKey)
+  $path = Get-AlertDaysPath -StateFile $StateFile
+  $today = Get-Date -Format 'yyyy-MM-dd'
+  $next = [ordered]@{}
+  $days = Get-OfflineSuppressionState -StateFile $path
+  # Keep only today's entries, so the file cannot grow.
+  if ($null -ne $days) { foreach ($p in $days.PSObject.Properties) { if ("$($p.Value)" -eq $today) { $next[$p.Name] = $today } } }
+  $next[$ClassKey] = $today
+  Save-OfflineSuppressionState -StateFile $path -State ([pscustomobject]$next)
+}
+
 # Shared mailer: retry + outbox-fallback logic, extracted so both the normal failure path and
 # the suppression/escalation/recovery paths below send through the exact same tested routine.
 function Send-RawRetriedAlert {
@@ -189,6 +224,7 @@ function Send-RawRetriedAlert {
     [Parameter(Mandatory=$true)][string]$Body
   )
   $ts = Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz'
+  $script:LastAlertSendOk = $false  # read by the once-a-day marker; stdout is not a safe return channel here
 
   # -BodyFile, not -Body: splatting a string containing an embedded double-quote as a native
   # -Body argument corrupts or breaks the child powershell.exe invocation (confirmed by repro
@@ -201,13 +237,13 @@ function Send-RawRetriedAlert {
     & powershell @sendArgs
     $sendExit = $LASTEXITCODE
 
-    if ($sendExit -eq 0) { return }
+    if ($sendExit -eq 0) { $script:LastAlertSendOk = $true; return }
 
     if ($sendExit -eq 2 -or $sendExit -eq 4) {
       Start-Sleep -Seconds 5
       & powershell @sendArgs
       $sendExit = $LASTEXITCODE
-      if ($sendExit -eq 0) { return }
+      if ($sendExit -eq 0) { $script:LastAlertSendOk = $true; return }
     }
   }
   finally {
@@ -231,8 +267,7 @@ function Send-DeployFailureAlert {
     # Set by callers only for the narrow offline-fetch/pull signature -- everything else
     # (build failures, wrangler deploy failures, gate-check failures) always alerts immediately.
     [switch]$Suppressible,
-    [string]$StateFile = (Join-Path $repo 'data\alert-state\offline-suppression.json'),
-    [int]$EscalationThreshold = 3
+    [string]$StateFile = (Join-Path $repo 'data\alert-state\offline-suppression.json')
   )
   if ($Critical) { $Suppressible = $false }  # GATE CHECK FAILED must never be suppressed.
 
@@ -272,9 +307,9 @@ function Send-DeployFailureAlert {
   # Suppressible (offline-signature) path: the first occurrence of a new streak still alerts
   # immediately (matches prior behavior for a one-off blip); repeats within the same streak are
   # logged but not emailed, until either the streak clears (Send-DeployRecoveryDigestIfSuppressed
-  # sends one digest) or it persists past $EscalationThreshold (a re-escalation alert every
-  # $EscalationThreshold further occurrences, not just once -- a divergence that never
-  # self-heals must keep getting noticed, not go silent for its entire remaining duration).
+  # sends one digest) or it is still failing on a later calendar day (one still-failing email a day,
+  # every day -- a divergence that never self-heals must keep getting noticed). A class that already
+  # emailed today stays quiet even if it recovered in between.
   #
   # Ordering matters in both branches below: Send-RawRetriedAlert always runs BEFORE
   # Save-OfflineSuppressionState. A prior draft saved state first -- if that save threw
@@ -293,7 +328,12 @@ function Send-DeployFailureAlert {
   # (smoke scenario 25). Treat malformed state as "no state": alert immediately, start fresh.
   if ($null -ne $state) {
     $props = $state.PSObject.Properties
-    $usable = $props['streakCount'] -and $props['lastEscalatedAtStreak'] -and $props['classKey']
+    # Every field assigned below must exist too: assigning a missing property throws the same way
+    # (review 2026-12-24: a state file without lastFailureTime silenced its class for good).
+    $usable = $true
+    foreach ($field in 'streakCount', 'lastEscalatedAtStreak', 'classKey', 'firstFailureTime', 'lastFailureTime', 'reason') {
+      if (-not $props[$field]) { $usable = $false }
+    }
     if (-not $usable) { $state = $null }
   }
 
@@ -313,8 +353,15 @@ function Send-DeployFailureAlert {
       lastEscalatedAtStreak = 0
       classKey              = $classKey
       reason                = $Reason
+      emailed               = $false
+    }
+    if (Test-AlertedToday -StateFile $StateFile -ClassKey $classKey) {
+      Save-OfflineSuppressionState -StateFile $StateFile -State $state
+      Write-Host "[$ts] '$classKey' failed again after recovering and already emailed today -- suppressed."
+      return
     }
     Send-RawRetriedAlert -Subject $subject -Body $body
+    if ($script:LastAlertSendOk) { $state.emailed = $true; Set-AlertedToday -StateFile $StateFile -ClassKey $classKey }
     Save-OfflineSuppressionState -StateFile $StateFile -State $state
     return
   }
@@ -322,8 +369,10 @@ function Send-DeployFailureAlert {
   $state.streakCount++
   $state.lastFailureTime = $ts
   $state.reason = $Reason
+  # State written before 2026-12-24 has no 'emailed'; every such streak began with an email.
+  if (-not $state.PSObject.Properties['emailed']) { $state | Add-Member -NotePropertyName emailed -NotePropertyValue $true }
 
-  if (($state.streakCount - $state.lastEscalatedAtStreak) -ge $EscalationThreshold) {
+  if (-not (Test-AlertedToday -StateFile $StateFile -ClassKey $classKey)) {
     $state.lastEscalatedAtStreak = $state.streakCount
     # Wording note: suppression now covers every non-gate failure class, not just the offline
     # signature, so the subject no longer claims one. Test-OfflineSignature still distinguishes
@@ -339,9 +388,10 @@ function Send-DeployFailureAlert {
       "Reason:                $Reason",
       "Classification:        $(if (Test-OfflineSignature -Reason $Reason) { 'offline/network signature' } else { 'build, deploy, or other non-network failure' })",
       '',
-      "This has now persisted past $EscalationThreshold consecutive hourly runs -- no longer treating it as a transient blip. You will get another alert like this every $EscalationThreshold further consecutive failures until it recovers -- this does not go silent."
+      "You will get one email like this per day until it recovers -- this does not go silent."
     ) -join "`n"
     Send-RawRetriedAlert -Subject $escSubject -Body $escBody
+    if ($script:LastAlertSendOk) { $state.emailed = $true; Set-AlertedToday -StateFile $StateFile -ClassKey $classKey }
     Save-OfflineSuppressionState -StateFile $StateFile -State $state
     return
   }
@@ -361,7 +411,10 @@ function Send-DeployRecoveryDigestIfSuppressed {
   $state = Get-OfflineSuppressionState -StateFile $StateFile
   if ($null -eq $state) { return }
 
-  if ($state.streakCount -le 1 -and $state.lastEscalatedAtStreak -eq 0) {
+  # A streak that never emailed (same class already emailed today) has nothing to follow up on.
+  $emailedProp = $state.PSObject.Properties['emailed']
+  $neverEmailed = ($null -ne $emailedProp) -and (-not $emailedProp.Value)
+  if ($neverEmailed -or ($state.streakCount -le 1 -and $state.lastEscalatedAtStreak -eq 0)) {
     Clear-OfflineSuppressionState -StateFile $StateFile
     return
   }

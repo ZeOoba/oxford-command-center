@@ -311,7 +311,7 @@ export function warehouseRoutes(getDb: () => WarehouseDb): Hono {
         });
       }
       // approve: a refusal carrying an unmapped list or a policy `reason` (a newer version already committed,
-      // property-unresolved / property-mismatch gates, sign-undecidable gate) is a 409 (the client resolves the
+      // property-unresolved / property-mismatch gates, side-unclear / sign-undecidable gates) is a 409 (the client resolves the
       // mappings / verifies the sign, or rejects the import and re-drops a fresh export); any other failure (not found /
       // not pending / no ledger rows, including an empty import whose property is unresolved) is a 404.
       return busyAs503(() => {
