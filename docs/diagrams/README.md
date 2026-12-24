@@ -456,9 +456,9 @@ flowchart TB
 - **The cost-table pin** (`check:rct-pin`) confirms that the local replacement-cost table is the ratified one.
 - **Full mode** needs `MIRROR_INCLUDE_CONFIDENTIAL=1` and a passed pre-deploy Access probe. A full
   request without the probe is refused, not downgraded.
-- **The brief** runs only when `BRIEF_ENABLED=1`, which the scheduled script sets. It sends at most one
-  daily brief per calendar day through Outlook on the workstation, plus an email for each new critical
-  alert, and records its health in `data/brief-health.json`.
+- **The brief** runs only when `BRIEF_ENABLED=1`, which the scheduled script sets. It saves one
+  daily digest per calendar day to `data/brief-latest.html` (emailed too only when `BRIEF_EMAIL_ENABLED=1`),
+  emails each new critical alert through Outlook on the workstation, and records its health in `data/brief-health.json`.
 - **`warehouse.json`** holds computed warehouse responses for the mirror. It is off on the hourly run and
   baked only with `BAKE_WAREHOUSE=1` (`deploy-mirror.ps1 -IncludeWarehouse`). Hourly full runs carry
   the last file forward while it is under 26 hours old; redacted runs always drop it.

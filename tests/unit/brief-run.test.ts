@@ -1,8 +1,8 @@
 import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
-import { existsSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import Database from 'better-sqlite3';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { PortfolioSnapshot } from '../../src/contracts/index';
 import { runBrief } from '../../server/brief/run';
 
@@ -10,10 +10,15 @@ import { runBrief } from '../../server/brief/run';
 // directory that does not exist so this suite stays hermetic ('missing' is a quiet skip) instead of depending on
 // whichever dataset (real or synthetic) the checkout holds. Restored after the file.
 const prevPfDir = process.env.PROPERTY_FINANCIALS_DIR;
+// The digest email is off by default since 2026-12-24; the suite covers the emailing path unless a test says otherwise.
+const prevEmail = process.env.BRIEF_EMAIL_ENABLED;
 beforeAll(() => {
+  process.env.BRIEF_EMAIL_ENABLED = '1';
   process.env.PROPERTY_FINANCIALS_DIR = join(tmpdir(), `ora-pf-absent-${process.pid}`);
 });
 afterAll(() => {
+  if (prevEmail === undefined) delete process.env.BRIEF_EMAIL_ENABLED;
+  else process.env.BRIEF_EMAIL_ENABLED = prevEmail;
   if (prevPfDir === undefined) delete process.env.PROPERTY_FINANCIALS_DIR;
   else process.env.PROPERTY_FINANCIALS_DIR = prevPfDir;
 });
@@ -51,6 +56,31 @@ describe('runBrief', () => {
     expect(brief).not.toContain('2026-06-04');
     const res2 = await runBrief(baseSnap(), { statePath, now: new Date('2026-07-09T15:00:00Z'), send: async () => ({ ok: true, via: 'com' }) });
     expect(res2.briefSent).toBe(false);
+  });
+
+  it('digest email is OFF by default: saved once to brief-latest.html, day recorded, critical alerts still emailed', async () => {
+    const statePath = join(dir(), 'state.json');
+    const copy = join(dirname(process.env.BRIEF_HEALTH_PATH as string), 'brief-latest.html');
+    rmSync(copy, { force: true });
+    const snap = baseSnap();
+    (snap.insurance as unknown[]) = [{ id: 'ins1', property: 'P', coverage: 'GL', carrier: 'C', expires: null, premium: 0, daysToExpiry: null, status: 'Cancelled', notes: null, flags: [] }];
+    const sent: string[] = [];
+    const send = async (email: { subject: string }) => { sent.push(email.subject); return { ok: true, via: 'com' as const }; };
+    delete process.env.BRIEF_EMAIL_ENABLED;
+    try {
+      const res = await runBrief(snap, { statePath, now: new Date('2026-07-09T11:00:00Z'), send });
+      expect(res.briefSent).toBe(false);
+      expect(res.alertsSent).toBeGreaterThan(0);
+      expect(sent.length).toBe(res.alertsSent);
+      expect(sent.some((s) => s.includes('Daily Brief'))).toBe(false);
+      expect(readFileSync(copy, 'utf8')).toContain('2026-07-09');
+      expect(JSON.parse(readFileSync(statePath, 'utf8')).lastBriefDate).toBe('2026-07-09');
+      rmSync(copy);
+      await runBrief(snap, { statePath, now: new Date('2026-07-09T15:00:00Z'), send });
+      expect(existsSync(copy)).toBe(false); // same day: not rendered again
+    } finally {
+      process.env.BRIEF_EMAIL_ENABLED = '1';
+    }
   });
 
   it('a CORRUPT state file does not re-email every open critical: suppressed once, then quiet, new criticals still alert', async () => {
