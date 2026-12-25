@@ -384,7 +384,7 @@ export function loadOverlay(): Overlay {
       // Raise only. A read must never LOWER the flag: lowering it here let any in-process reader
       // (a lease-run GET, the briefing) re-arm an outside truncation as a valid write base
       // (adversarial review 2026-10-30, C10). Only a publish by mutateOverlay lowers it.
-      if (!isBlank(o)) lastSeenContent.set(overlayPath(), true);
+      raiseSeen(overlayPath(), o);
       return o;
     }
   } catch (err) {
@@ -424,16 +424,36 @@ function isBlank(o: Overlay): boolean {
 }
 
 /**
- * Per path: whether the overlay this process last loaded or published there carried content. Lets
+ * Per path: what the overlay this process last loaded or published there carried. Lets readOverlay and
  * mutateOverlay tell a deliberately empty overlay (never had content, or this process published the
  * empty result itself) from one an outside writer truncated or deleted after this process saw data.
+ * Enrichment is tracked apart from content: a file that kept only leaseRunAssumptions is not blank, but
+ * it has lost everything the snapshot shows.
  */
-const lastSeenContent = new Map<string, boolean>();
+interface Seen { content: boolean; enrichment: boolean }
+const lastSeen = new Map<string, Seen>();
+const seenIn = (o: Overlay): Seen => ({ content: !isBlank(o), enrichment: !hasNoEnrichment(o as unknown as Record<string, unknown>) });
+
+/** Raise only: a read never lowers what this process has seen (see loadOverlay). */
+function raiseSeen(path: string, o: Overlay): void {
+  const now = seenIn(o);
+  const was = lastSeen.get(path);
+  lastSeen.set(path, { content: now.content || !!was?.content, enrichment: now.enrichment || !!was?.enrichment });
+}
+
+/** True when `o` lacks data this process last saw at `path`. */
+function lostSeen(path: string, o: Overlay): boolean {
+  const now = seenIn(o);
+  const was = lastSeen.get(path);
+  return !!was && ((was.content && !now.content) || (was.enrichment && !now.enrichment));
+}
+
 /**
  * What a save would silently erase: top-level keys the Overlay shape does not carry, and per-entry
  * drops inside a domain (a hand edit with one bad entry). judgeOverlayText only refuses when a WHOLE
  * domain drops, which is right for the CLI readers; a write-back REWRITES the file, so any dropped
- * entry is gone for good (adversarial review 2026-10-30, C14). Value coercion that keeps the entry
+ * entry is gone for good (adversarial review 2026-10-30, C14), and readOverlay's caller holds a good
+ * copy the drop would replace. Value coercion that keeps the entry
  * (money strings, negative buckets to 0) is the loader's documented contract and is not counted.
  */
 function entryLosses(raw: Record<string, unknown>, loaded: Overlay): string[] {
@@ -449,7 +469,7 @@ function entryLosses(raw: Record<string, unknown>, loaded: Overlay): string[] {
 }
 
 function noteContent(path: string, o: Overlay): void {
-  lastSeenContent.set(path, !isBlank(o));
+  lastSeen.set(path, seenIn(o));
 }
 
 // Saves run one at a time, in call order. The rename below retries a transient lock for up to
@@ -493,6 +513,49 @@ export function mutateOverlay(mutate: (o: Overlay) => Overlay): Promise<Overlay>
   return run;
 }
 
+/**
+ * Queued read of overlay.json for a long-lived reader (Brain.refresh). It waits its turn behind
+ * pending saves, so it never returns a state older than a write this process already published.
+ *
+ * Unlike loadOverlay it does not fail open: it REJECTS on what mutateOverlay refuses to write over (an
+ * unusable file, an entry or key the loader would drop, saved data that is suddenly gone) and on a read
+ * error, and the caller keeps the copy it has. A transient lock is retried first.
+ */
+export function readOverlay(): Promise<Overlay> {
+  const run = saveQueue.then(async () => {
+    const path = overlayPath();
+    let overlay: Overlay = { ...EMPTY_OVERLAY };
+    if ((await strictIdentity(path)) !== null) {
+      const judged = judgeOverlayText(path, await readTextWithRetry(path), {});
+      if (judged.refuse) throw new Error(judged.reason);
+      const lost = entryLosses(judged.raw, judged.overlay);
+      if (lost.length > 0) throw new Error(`${path} has entries the loader would drop (${lost.join(', ')}). Fix them in the file.`);
+      overlay = judged.overlay;
+    }
+    if (lostSeen(path, overlay)) {
+      throw new Error(`${path} is missing or has lost its saved data, but this server last saw data in it. Restore it (or restart the server if the reset was deliberate).`);
+    }
+    raiseSeen(path, overlay);
+    return overlay;
+  });
+  saveQueue = run.catch(() => undefined);
+  return run;
+}
+
+export const READ_MAX_ATTEMPTS = 4;
+/** Read, waiting out the brief Windows AV/indexer/OneDrive lock (20, 40, 60 ms) that rename-retry covers for writes. */
+async function readTextWithRetry(path: string): Promise<string> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return readFileSync(path, 'utf8');
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code ?? '';
+      if (attempt >= READ_MAX_ATTEMPTS || !['EPERM', 'EBUSY', 'EACCES'].includes(code)) throw e;
+      await new Promise((resolve) => setTimeout(resolve, 20 * attempt));
+    }
+  }
+}
+
 /** Like fileIdentity, but only a MISSING file is null — any other stat error is thrown, so a locked
  *  file is never mistaken for an absent one (which would make an empty overlay the write base). */
 async function strictIdentity(path: string): Promise<string | null> {
@@ -512,15 +575,15 @@ async function readModifyWrite(mutate: (o: Overlay) => Overlay): Promise<Overlay
     const before = await strictIdentity(path);
     let base: Overlay;
     if (before === null) {
-      if (lastSeenContent.get(path)) {
+      if (lostSeen(path, EMPTY_OVERLAY)) {
         throw new Error(`${path} disappeared after this server last saw data in it — refusing to write an empty-based overlay. Restore it first (or restart the server if the reset was deliberate).`);
       }
       base = { ...EMPTY_OVERLAY };
     } else {
       const judged = judgeOverlayText(path, readFileSync(path, 'utf8'), {});
       if (judged.refuse) throw new Error(judged.reason);
-      if (isBlank(judged.overlay) && lastSeenContent.get(path)) {
-        throw new Error(`${path} is empty but this server last saw data in it (truncated?) — refusing to write over it. Restore it first (or restart the server if the reset was deliberate).`);
+      if (lostSeen(path, judged.overlay)) {
+        throw new Error(`${path} is empty or has lost its saved data, but this server last saw data in it (truncated?) — refusing to write over it. Restore it first (or restart the server if the reset was deliberate).`);
       }
       const lost = entryLosses(judged.raw, judged.overlay);
       if (lost.length > 0) {

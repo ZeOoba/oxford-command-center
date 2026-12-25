@@ -24,7 +24,8 @@ import { loadCache, saveCache, cacheKey } from '../server/ar/mapping-cache';
 import { loadArOnlyLeases } from '../server/ar/ar-only-leases';
 import { mergeByLease } from '../server/ar/merge-buckets';
 import { filterAgainstPersisted, type DatedArrearsWrite } from '../server/ar/resolve-latest';
-import { parseSnapshotForImport, type SnapshotForImport } from '../server/ar/parse-snapshot-for-import';
+import { fetchFreshSnapshotForImport } from '../server/ar/fetch-fresh-snapshot';
+import type { SnapshotForImport } from '../server/ar/parse-snapshot-for-import';
 import type { TenantArrears } from '../src/contracts/index';
 import { ORA_JSON_MUTATION_HEADERS } from '../src/contracts/client-header';
 import { refuseIfSynthetic } from '../server/real-data-status';
@@ -53,9 +54,8 @@ with pdfplumber.open(sys.argv[1]) as pdf:
 // ─── Snapshot / lease lookup ──────────────────────────────────────────────────
 
 async function fetchSnapshotForImport(): Promise<SnapshotForImport> {
-  let resp: Response;
   try {
-    resp = await fetch(`${SERVER}/api/snapshot`);
+    return await fetchFreshSnapshotForImport(SERVER);
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : String(e);
     if (msg.includes('ECONNREFUSED') || msg.includes('fetch failed')) {
@@ -65,8 +65,6 @@ async function fetchSnapshotForImport(): Promise<SnapshotForImport> {
     }
     throw e;
   }
-  if (!resp.ok) throw new Error(`/api/snapshot returned ${resp.status}`);
-  return parseSnapshotForImport(await resp.json());
 }
 
 /** Pretty-print an as-of value for a console warning; 'undated' for null/undefined/unparseable. */
@@ -318,6 +316,7 @@ async function main(): Promise<void> {
   // the check-then-act gap step 5b alone can't close. Re-fetching now and re-filtering closes it with
   // one more cheap round-trip rather than trusting a staleness check that's now potentially stale
   // itself.
+  await saveCache(cache); // keep the reviewed matches if the server cannot confirm its balances here
   const freshArrears = (await fetchSnapshotForImport()).tenantArrears;
   const recheck = filterAgainstPersisted(toWrite, freshArrears);
   if (recheck.rejectedStale.length > 0 || recheck.undatedConflict.length > 0) {
