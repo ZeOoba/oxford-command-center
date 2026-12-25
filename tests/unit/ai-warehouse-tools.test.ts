@@ -2,7 +2,7 @@
 //
 // Ask over the warehouse (server/ai/warehouse-tools.ts) and its injection into runAgent.
 // All names and amounts are synthetic.
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -150,11 +150,11 @@ describe('warehouse tools: P&L', () => {
 
 describe('warehouse tools: deal scores', () => {
   const addresses = (ctx: Partial<WarehouseToolContext> = {}): string[] =>
-    (run('get_deal_scores', {}, ctx).data as { candidates: Array<{ address: string }> }).candidates.map((c) => c.address).sort();
+    (run('get_deal_scores', {}, ctx).data as { candidates: Array<{ deal: string }> }).candidates.map((c) => c.deal).sort();
 
-  it('shows parcel rows and deals cleared as public; drops confidential, unmatched, manual and roster-claimed ones', () => {
+  it('shows deals cleared as public; drops county rows, confidential, unmatched, manual and roster-claimed ones', () => {
     const r = run('get_deal_scores');
-    expect(addresses()).toEqual(['1 Parcel Way', 'Public Flex']);
+    expect(addresses()).toEqual(['Public Flex']);
     expect(JSON.stringify(r)).not.toMatch(/Hidden|Unmatched|Manual Place|Rosterclaimed|page-sec/);
     expect(r.refs).toEqual([{ type: 'deal', id: 'pub', label: 'Public Flex' }]);
   });
@@ -162,25 +162,18 @@ describe('warehouse tools: deal scores', () => {
   it('drops a deal the moment the live roster tightens it', () => {
     const s = snapshot();
     s.deals = s.deals.map((d) => ({ ...d, confidential: true }));
-    expect(addresses({ snapshot: s })).toEqual(['1 Parcel Way']);
+    expect(addresses({ snapshot: s })).toEqual([]);
   });
 
-  it.each([
-    ['4410 E. Sample Road, Exampleville, OH', '4410 SAMPLE RD'],
-    ['4400-4410 Sample Rd', '4400 Sample Road'],
-    ['Sample Street Portfolio', '77 N SAMPLE ST'],
-  ])('hides a parcel row for a confidential deal at %s when the county writes it %s', (location, parcel) => {
-    db.prepare(`UPDATE acq_candidates SET address = ? WHERE id = 'parcel:1'`).run(parcel);
+  it('a public deal does not clear a candidate that shares a confidential deal\'s address', () => {
+    db.prepare(`UPDATE acq_candidates SET address = '4410 SAMPLE RD' WHERE id = 'manual:9'`).run();
     try {
-      expect(addresses()).toContain(parcel); // visible until a confidential deal claims the street
       const s = snapshot();
-      s.deals.push({ ...s.deals[1]!, id: 'k', name: 'Project Kestrel', location });
-      // A PUBLIC deal at the same address must not clear it either.
-      s.deals.push({ ...s.deals[0]!, id: 'p2', name: parcel });
-      expect(addresses({ snapshot: s })).not.toContain(parcel);
-    } finally {
-      db.prepare(`UPDATE acq_candidates SET address = '1 Parcel Way' WHERE id = 'parcel:1'`).run();
-    }
+      s.deals.push({ ...s.deals[0]!, id: 'p2', name: '4410 SAMPLE RD' });
+      expect(addresses({ snapshot: s })).toContain('4410 SAMPLE RD');
+      s.deals.push({ ...s.deals[1]!, id: 'k', name: 'Project Kestrel', location: '4410 E. Sample Road, Exampleville, OH' });
+      expect(addresses({ snapshot: s })).toEqual(['Public Flex']);
+    } finally { db.prepare(`UPDATE acq_candidates SET address = 'Manual Place' WHERE id = 'manual:9'`).run(); }
   });
 
   it('refuses while the deal pipeline is unreadable, since confidential deals may be missing from the list', () => {
@@ -193,8 +186,8 @@ describe('warehouse tools: deal scores', () => {
   });
 
   it('a score from an older regime is a past result, with no top-level verdict', () => {
-    db.prepare(`UPDATE acq_score_inputs SET ruleset_version = '1.0.0' WHERE candidate_id = 'parcel:1'`).run();
-    const c = (run('get_deal_scores', { query: 'parcel way' }).data as { candidates: Array<Record<string, unknown>> }).candidates[0]!;
+    db.prepare(`UPDATE acq_score_inputs SET ruleset_version = '1.0.0' WHERE candidate_id = 'deal:page-pub'`).run();
+    const c = (run('get_deal_scores', { query: 'public flex' }).data as { candidates: Array<Record<string, unknown>> }).candidates[0]!;
     expect(c.scoreState).toBe('stale');
     expect(c).not.toHaveProperty('verdict');
     expect(c).not.toHaveProperty('composite');
@@ -219,13 +212,12 @@ describe('warehouse tools: registers and safety', () => {
     expect(count()).toBe(before);
   });
 
-  it('condition text that names a confidential deal is withheld in place', () => {
+  it('condition figures are sent without the typed text beside them', () => {
     db.prepare(`INSERT INTO pca_open_items (item_no, severity, property_text, issue, action_needed) VALUES (1, 'High', '10 Alpha Rd', 'Roof priced against Hidden Harbor', 'Call roofer')`).run();
     db.prepare(`INSERT INTO pca_reports (report_id, property_key, property_label, property_master_id, report_date, usability_class, immediate_usd) VALUES ('r1', 'alpha', '10 Alpha Rd', 'alpha', '2026-01', 'current', 7000)`).run();
     const text = JSON.stringify(run('get_property_condition', { property: 'alpha' }).data);
-    expect(text).toContain('Call roofer');
     expect(text).toContain('7000');
-    expect(text).not.toContain('Hidden Harbor');
+    expect(text).not.toMatch(/Hidden Harbor|Call roofer/);
   });
 
   it('condition records for buildings not owned never appear, in rows, quotes, open items or the error list', () => {
@@ -263,14 +255,16 @@ describe('warehouse tools: registers and safety', () => {
     const set = (id: string, v: string, composite: number): void => {
       db.prepare('UPDATE acq_scores SET verdict = ?, composite = ? WHERE id = (SELECT current_score_id FROM acq_candidates WHERE id = ?)').run(v, composite, id);
     };
-    const before = verdict('parcel:1');
-    const addresses = (): string[] => (run('get_deal_scores').data as { candidates: Array<{ address: string }> }).candidates.map((c) => c.address);
+    const before = verdict('manual:9');
+    const snap = snapshot();
+    snap.deals.push({ ...snap.deals[0]!, id: 'p9', name: 'Manual Place' });
+    const deals = (): string[] => (run('get_deal_scores', {}, { snapshot: snap }).data as { candidates: Array<{ deal: string }> }).candidates.map((c) => c.deal);
     try {
-      set('parcel:1', 'PURSUE', 80); set('deal:page-pub', 'GATE-FLAGGED', 95);
-      expect(addresses()).toEqual(['1 Parcel Way', 'Public Flex']);
+      set('manual:9', 'PURSUE', 80); set('deal:page-pub', 'GATE-FLAGGED', 95);
+      expect(deals()).toEqual(['Manual Place', 'Public Flex']);
       set('deal:page-pub', 'KILLED', 95);
-      expect(addresses()).toEqual(['1 Parcel Way']);
-    } finally { set('parcel:1', before, 90); set('deal:page-pub', before, 90); }
+      expect(deals()).toEqual(['Manual Place']);
+    } finally { set('manual:9', before, 90); set('deal:page-pub', before, 90); }
   });
 
   it('health anomalies come from the latest comparable period, so a trailing ytd does not hide them', () => {
@@ -439,10 +433,10 @@ describe('warehouse tools: registers and safety', () => {
     it('partial answers name what is missing, under a key that says why', () => {
       expect(run('get_property_benchmarks', { metric: 'noi', period: '2024' }).data).toMatchObject({ noDataForThisPeriod: ['20 Beta Rd, Testville'] });
       expect(run('get_property_tax', { property: 'testville' }).data).toMatchObject({ noAssessmentFor: ['20 Beta Rd, Testville'] });
-      expect(run('get_insurance', { property: 'testville' }).data).toMatchObject({ noPolicyFor: ['20 Beta Rd, Testville'] });
+      expect(run('get_insurance', { property: 'testville' }).data).toMatchObject({ noMatchedPolicyFor: ['20 Beta Rd, Testville'] });
     });
 
-    it('warranties use the curated facts the screen uses, and reports carry their data flags', () => {
+    it('warranties use the curated facts the screen uses, and reports say how many data flags the screen shows', () => {
       const table = JSON.parse(readFileSync(resolve(process.cwd(), 'config/local/pca-overlay.json'), 'utf8')) as { overlay: PcaOverlay; extraAssetFacts: ExtraAssetFact[] };
       const x = table.extraAssetFacts.find((f) => f.supersedes !== null && f.warrantyEndYear !== null)!;
       const key = x.supersedesPropertyKey ?? x.propertyKey;
@@ -454,10 +448,10 @@ describe('warehouse tools: registers and safety', () => {
         },
         [`DELETE FROM asset_facts WHERE row_seq = 900`, `DELETE FROM pca_reports WHERE report_id = 'ZF'`],
         () => {
-          const d = run('get_property_condition', { property: 'beta' }).data as { warranties: Array<{ warrantyEnds: number }>; reports: Array<{ dataFlags: string[]; reservesInflatedUsd: number }> };
+          const d = run('get_property_condition', { property: 'beta' }).data as { warranties: Array<{ warrantyEnds: number }>; reports: Array<{ dataFlagsOnScreen: number; reservesInflatedUsd: number }> };
           expect(d.warranties.map((w) => w.warrantyEnds)).toContain(x.warrantyEndYear);
           expect(d.warranties.map((w) => w.warrantyEnds)).not.toContain(2001);
-          expect(d.reports[0]!.dataFlags).toHaveLength(table.overlay.flags[flagKey]!.length);
+          expect(d.reports[0]!.dataFlagsOnScreen).toBe(table.overlay.flags[flagKey]!.length);
           expect(d.reports[0]!.reservesInflatedUsd).toBe(250_000);
         },
       );
@@ -483,6 +477,284 @@ describe('warehouse tools: registers and safety', () => {
     expect(JSON.stringify(r)).not.toContain(dir);
     expect(existsSync(p)).toBe(false);
     vi.restoreAllMocks();
+  });
+});
+
+// Regressions for refute run wf_6fbe7a6d-43e. Every name and address is synthetic.
+describe('warehouse tools: refute wf_6fbe7a6d-43e', () => {
+  const rows = (inserts: Array<[string, ...unknown[]]>, undo: string[], check: () => void): void => {
+    for (const [sql, ...args] of inserts) db.prepare(sql).run(...args);
+    try { check(); } finally { for (const q of undo) db.prepare(q).run(); }
+  };
+  const withDeal = (deal: Record<string, unknown>): PortfolioSnapshot => {
+    const s = snapshot();
+    s.deals.push({ ...s.deals[1]!, id: 'k', name: 'Project Kestrel', location: null, ...deal });
+    return s;
+  };
+  const policy = `INSERT INTO property_insurance_policies (property_id, insurer, policy_number, effective_date, expiration_date, premium_annual, coverage_tiv, policy_type, source, source_date, ingested_by) VALUES (?, ?, 'X1', '2026-01-01', '2027-01-01', 700, 1000, ?, 't', '2026-01-01', 't')`;
+  it.each(['Harborview', 'ins-88targetct-property'])('a policy filed under a label with no owned property (%s) is never named or searchable', (label) => {
+    rows([[policy, label, 'Carrier Three', 'Property']], [`DELETE FROM property_insurance_policies WHERE policy_number = 'X1'`], () => {
+      const s = withDeal({ name: 'Harborview Industrial Portfolio', shortName: 'Harborview', location: '88 Target Ct' });
+      const all = run('get_insurance', {}, { snapshot: s });
+      expect(JSON.stringify(all)).not.toMatch(/harborview|88targetct/i);
+      expect(all.data).toMatchObject({ totalPremiumUsd: 5_000 });
+      const miss = JSON.stringify(run('get_insurance', { property: 'zzz' }, { snapshot: s }).data);
+      expect(miss).not.toMatch(/harborview|88targetct/i);
+      expect(JSON.stringify(run('get_insurance', { property: label }, { snapshot: s }).data)).toBe(miss.replace('zzz', label));
+    });
+  });
+
+  it('insurance free text that names a confidential deal is withheld', () => {
+    rows([[policy, 'beta', 'Hidden Harbor Mutual', 'Property']], [`DELETE FROM property_insurance_policies WHERE policy_number = 'X1'`], () => {
+      expect(JSON.stringify(run('get_insurance'))).not.toContain('Hidden Harbor');
+    });
+  });
+
+  it('a corrected report date drives the age, and a report it makes stale leaves the due list', () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'ask-cwd-'));
+    mkdirSync(join(cwd, 'config', 'local'), { recursive: true });
+    const provenance = { sourceFile: 't', sourceDate: '2026-01-01', priceBasis: 'PCA_CONSULTANT_ESTIMATE', status: 'STALE' };
+    writeFileSync(join(cwd, 'config', 'local', 'pca-overlay.json'), JSON.stringify({ overlay: { corrections: [{ propertyKey: 'beta', reportId: 'z4', set: { reportDate: '2019-05' }, reason: 't', provenance }], flags: {}, rentRolls: [] }, extraAssetFacts: [] }));
+    const spy = vi.spyOn(process, 'cwd').mockReturnValue(cwd);
+    try {
+      rows(
+        [[`INSERT INTO pca_reports (report_id, property_key, property_master_id, property_label, report_date, usability_class) VALUES ('z4', 'beta', 'beta', 'x', '2025-05', 'current')`],
+          [`INSERT INTO pca_components (report_id, row_seq, system, rul, total_usd, basis) VALUES ('z4', 1, 'Roof', 2, 250000, 'estimate')`]],
+        [`DELETE FROM pca_components WHERE report_id = 'z4'`, `DELETE FROM pca_reports WHERE report_id = 'z4'`],
+        () => {
+          const d = run('get_property_condition', { property: 'beta' }).data as { asOf: string; reports: unknown[]; componentsDue: unknown[] };
+          expect(d.reports[0]).toMatchObject({ reportDate: '2019-05', status: 'STALE', ageYears: Number(d.asOf.slice(0, 4)) - 2019 });
+          expect(d.componentsDue).toEqual([]);
+        },
+      );
+    } finally { spy.mockRestore(); rmSync(cwd, { recursive: true, force: true }); }
+  });
+
+  it('which quotes are cut at the limit does not depend on insertion order', () => {
+    const add = (n: number): [string, ...unknown[]] => [`INSERT INTO capex_quotes (quote_key, title, property_key, property_label, property_master_id, doc_date, quoted_usd) VALUES (?, 'Roof proposal', 'beta', 'x', 'beta', '2026-01-01', ?)`, `tie-${String(n).padStart(2, '0')}`, n * 1000];
+    const ns = Array.from({ length: 26 }, (_, i) => i + 1);
+    const seen = [ns, [...ns].reverse()].map((order) => {
+      let out: unknown;
+      rows(order.map(add), [`DELETE FROM capex_quotes WHERE quote_key LIKE 'tie-%'`], () => { out = (run('get_property_condition', { property: 'beta' }).data as { quotes: unknown }).quotes; });
+      return out;
+    });
+    expect(seen[0]).toHaveLength(25);
+    expect(seen[1]).toEqual(seen[0]);
+  });
+
+  // gamma: year-to-date only, two pulls covering different months, the later one with escrow not booked.
+  const withGamma = (check: () => void, manager = 'Manager Two'): void => {
+    db.prepare(`INSERT INTO property_master (id, name, rentable_sf, ownership_pct, property_manager) VALUES ('gamma', '30 Gamma Rd', 10000, 0.25, ?)`).run(manager);
+    ledger('gamma', '2025', 'ytd', [['Rent', 'revenue', 110_000]]);
+    ledger('gamma', '2026', 'ytd', [['Rent', 'revenue', 30_000], ['Insurance', 'excluded', 8_000]]);
+    db.prepare(`UPDATE ledger_entries SET raw_account = 'Insurance escrow' WHERE property_id = 'gamma' AND classification = 'excluded'`).run();
+    try { check(); } finally { for (const t of ['ledger_entries', 'import_batches']) db.prepare(`DELETE FROM ${t} WHERE property_id = 'gamma'`).run(); db.prepare(`DELETE FROM property_master WHERE id = 'gamma'`).run(); }
+  };
+
+  it('manager averages warn when a level or a growth figure rests on partial years', () => {
+    type Card = { manager: string; warningGrain?: string; growthWarnings?: Array<Record<string, unknown>>; escrowCaveats?: Array<Record<string, unknown>> };
+    const card = (name: string): Card => (run('get_manager_scorecards').data as { managers: Card[] }).managers.find((m) => m.manager === name)!;
+    for (const manager of ['Manager One', 'Manager Two']) {
+      withGamma(() => {
+        const c = card(manager);
+        expect(c.warningGrain, manager).toMatch(/partial-year/); // mixed with full years, or nothing but partial ones
+        expect(c.growthWarnings, manager).toContainEqual({ property: '30 Gamma Rd', warningYtd: expect.any(String) });
+        expect(c.escrowCaveats, manager).toContainEqual(expect.objectContaining({ property: '30 Gamma Rd', noiOverstatedByAboutUsd: 8_000 }));
+      }, manager);
+    }
+    expect(card('Manager One')).not.toHaveProperty('warningGrain');
+    expect(card('Manager One')).not.toHaveProperty('growthWarnings');
+  });
+
+  it('health states the grain and never calls two year-to-date periods the same length', () => {
+    withGamma(() => {
+      const d = run('get_property_health', { property: 'gamma' }).data as { note: string; properties: Array<Record<string, unknown>> };
+      expect(d.note).not.toMatch(/same length/);
+      expect(d.properties[0]).toMatchObject({ grain: 'ytd', anomalyPeriod: '2026', comparedWith: '2025', warningYtd: expect.any(String) });
+    });
+  });
+
+  it('year-to-date growth carries its own warning in the P&L history', () => {
+    withGamma(() => {
+      const p = (run('get_property_financials', { property: 'gamma' }).data as { properties: Array<{ periods: Array<Record<string, unknown>>; sinceFirstPeriod: Record<string, unknown> }> }).properties[0]!;
+      expect(p.periods[1]).toMatchObject({ warningYtd: expect.any(String) });
+      expect(p.sinceFirstPeriod).toMatchObject({ warningYtd: expect.any(String) });
+    });
+    const alpha = JSON.stringify(run('get_property_financials', { property: 'alpha' }).data);
+    expect(alpha).not.toContain('warningYtd');
+  });
+
+  it('an accounting-basis change is flagged on every growth figure, not only in the drivers', () => {
+    const set = (b: string) => db.prepare(`UPDATE import_batches SET basis = ? WHERE property_id = 'alpha' AND period_start = '2025-01-01'`).run(b);
+    set('accrual');
+    try {
+      const p = (run('get_property_financials', { property: 'alpha' }).data as { properties: Array<{ periods: Array<Record<string, unknown>>; sinceFirstPeriod: unknown }> }).properties[0]!;
+      const flagged = { warningBasis: expect.stringMatching(/cash to accrual/) };
+      expect(p.periods[1]).toMatchObject(flagged);
+      expect(p.sinceFirstPeriod).toMatchObject(flagged);
+      expect((run('get_property_health', { property: 'alpha' }).data as { properties: unknown[] }).properties[0]).toMatchObject(flagged);
+      expect((run('get_manager_scorecards').data as { managers: Array<{ growthWarnings: unknown[] }> }).managers[0]!.growthWarnings).toContainEqual(expect.objectContaining(flagged));
+      expect(run('get_noi_drivers', { property: 'alpha' }).data).toMatchObject(flagged);
+    } finally { set('cash'); }
+  });
+
+});
+
+// Narrowed 2026-12-24 (Gabriel, after refute wf_e63dbe12-d69): what these tools never send needs no matching.
+// Every name and address is synthetic.
+describe('warehouse tools: refute wf_e63dbe12-d69', () => {
+  type Row = Record<string, unknown>;
+  const rows = (inserts: Array<[string, ...unknown[]]>, undo: string[], check: () => void): void => {
+    try { for (const [sql, ...args] of inserts) db.prepare(sql).run(...args); check(); } finally { for (const q of undo) db.prepare(q).run(); }
+  };
+  const POLICY = `INSERT INTO property_insurance_policies (property_id, insurer, policy_number, effective_date, expiration_date, premium_annual, coverage_tiv, policy_type, source, source_date, ingested_by) VALUES (?, ?, ?, '2026-01-01', '2027-01-01', ?, 1000, ?, 't', '2026-01-01', 't')`;
+  const REPORT = `INSERT INTO pca_reports (report_id, property_key, property_master_id, property_label, report_date, usability_class) VALUES (?, 'beta', 'beta', 'x', ?, 'current')`;
+  const COMPONENT = `INSERT INTO pca_components (report_id, row_seq, system, rul, total_usd, basis) VALUES (?, ?, 'Roof', 2, ?, 'estimate')`;
+  const withOverlay = (overlay: Row, extraAssetFacts: Row[], check: () => void): void => {
+    const cwd = mkdtempSync(join(tmpdir(), 'ask-cwd-'));
+    mkdirSync(join(cwd, 'config', 'local'), { recursive: true });
+    writeFileSync(join(cwd, 'config', 'local', 'pca-overlay.json'), JSON.stringify({ overlay: { corrections: [], flags: {}, rentRolls: [], ...overlay }, extraAssetFacts }));
+    const spy = vi.spyOn(process, 'cwd').mockReturnValue(cwd);
+    try { check(); } finally { spy.mockRestore(); rmSync(cwd, { recursive: true, force: true }); }
+  };
+  const condition = (): Row & { reports: Row[]; componentsDue: Row[]; warranties: Row[] } => run('get_property_condition', { property: 'beta' }).data as never;
+
+  it('deal scores show only deals cleared as public, under the deal\'s own name, even with nothing confidential on file', () => {
+    const s = snapshot();
+    s.deals = [s.deals[0]!];
+    db.prepare(`UPDATE acq_candidates SET county = 'Typed County', market = 'Typed Market' WHERE id = 'deal:page-pub'`).run();
+    const r = run('get_deal_scores', {}, { snapshot: s });
+    expect((r.data as { candidates: Row[] }).candidates.map((c) => c.deal)).toEqual(['Public Flex']);
+    expect(JSON.stringify(r)).not.toMatch(/Parcel Way|Rosterclaimed|Typed/);
+  });
+
+  it('engine-written score reasons are not withheld over a number that happens to match an address', () => {
+    const s = snapshot();
+    s.deals.push({ ...s.deals[1]!, id: 'k', name: 'Project Kestrel', location: '100 Quarry Ct, Exampleville, OH' });
+    const text = JSON.stringify(run('get_deal_scores', {}, { snapshot: s }).data);
+    expect(text).toMatch(/Composite [\d.]+\/100/);
+  });
+
+  it('typed notes are never sent, whoever they name; the figures beside them are', () => {
+    rows(
+      [
+        [`INSERT INTO pca_open_items (item_no, severity, property_text, issue, action_needed) VALUES (90, 'High', '10 Alpha Rd', 'Typed issue', 'Typed action')`],
+        [`INSERT INTO capex_quotes (quote_key, title, property_key, property_master_id, property_label, vendor, quoted_usd, scope_summary) VALUES ('n1', 'Typed title', 'alpha', 'alpha', 'x', 'Vendor One', 4321, 'Typed scope')`],
+        [`INSERT INTO tax_appeals (id, property_id, tax_year, status, est_savings_annual, notes) VALUES ('ap1', 'alpha', 2025, 'filed', 987, 'Typed note')`],
+        [`UPDATE property_tax_assessments SET source = 'Typed source' WHERE property_id = 'alpha'`],
+      ],
+      ['DELETE FROM pca_open_items WHERE item_no = 90', `DELETE FROM capex_quotes WHERE quote_key = 'n1'`, 'DELETE FROM tax_appeals', `UPDATE property_tax_assessments SET source = 'portal' WHERE property_id = 'alpha'`],
+      () => {
+        const text = JSON.stringify([run('get_property_condition'), run('get_property_condition', { property: 'alpha' }), run('get_property_tax')]);
+        expect(text).not.toMatch(/Typed/);
+        expect(text).toMatch(/Vendor One/);
+        expect(text).toMatch(/4321/);
+        expect(text).toMatch(/987/);
+        expect(text).toMatch(/Property Condition screen/); // says where the notes are
+      },
+    );
+  });
+
+  it('a policy not tied to an owned property is never sent, and the answer does not call the building uninsured', () => {
+    rows([[POLICY, 'Somewhere Else', 'Carrier Three', 'U1', 700, 'Property'], [POLICY, 'ins-20beta-prop', 'Carrier Four', 'U2', 800, 'Property']], [`DELETE FROM property_insurance_policies WHERE policy_number LIKE 'U%'`], () => {
+      const d = run('get_insurance').data as Row;
+      expect(JSON.stringify(d)).not.toMatch(/Somewhere|20beta|Carrier (Three|Four)/);
+      expect(d).toMatchObject({ totalPremiumUsd: 5_000, noMatchedPolicyFor: ['20 Beta Rd, Testville'], coverage: expect.stringMatching(/may still be insured/) });
+      expect(d.coverage).toBe((run('get_insurance', { property: 'alpha' }).data as Row).coverage); // constant, so it discloses nothing
+      const miss = run('get_insurance', { property: 'beta' }).data as Row;
+      expect(JSON.stringify(miss)).not.toMatch(/No policies are loaded/);
+    });
+  });
+
+  it('a short label that shares one street word with a confidential deal is withheld', () => {
+    rows([[POLICY, 'beta', 'Quarry Mutual', 'U3', 700, 'Property']], [`DELETE FROM property_insurance_policies WHERE policy_number = 'U3'`], () => {
+      const s = snapshot();
+      s.deals.push({ ...s.deals[1]!, id: 'k', name: 'Project Kestrel', location: '7 Quarry Ct, Exampleville, OH' });
+      expect(JSON.stringify(run('get_insurance', {}, { snapshot: s }))).not.toContain('Quarry');
+      expect(JSON.stringify(run('get_insurance'))).toContain('Quarry Mutual');
+    });
+  });
+
+  it('growth in the P&L history says when it may be an escrow booking change', () => {
+    const batch = (db.prepare(`SELECT id FROM import_batches WHERE property_id = 'alpha' AND period_start = '2024-01-01'`).get() as { id: number }).id;
+    rows(
+      [[`INSERT INTO ledger_entries (import_id, property_id, period, raw_account, amount, normalized_category, classification, is_active) VALUES (?, 'alpha', '2024', 'Insurance escrow', 9000, 'Insurance', 'excluded', 1)`, batch]],
+      [`DELETE FROM ledger_entries WHERE raw_account = 'Insurance escrow'`],
+      () => {
+        const p = (run('get_property_financials', { property: 'alpha' }).data as { properties: Array<{ periods: Row[]; sinceFirstPeriod: Row }> }).properties[0]!;
+        const flagged = { growthCaveat: expect.any(String), notBookedUsd: { 2024: 9000, 2025: 0 } };
+        expect(p.periods[1]).toMatchObject(flagged);
+        expect(p.sinceFirstPeriod).toMatchObject(flagged);
+      },
+    );
+  });
+
+  it('a manager average lists only the properties in it, says who is left out, and flags mixed accounting', () => {
+    const add = (id: string, name: string, sf: number | null): void => { db.prepare(`INSERT INTO property_master (id, name, rentable_sf, property_manager) VALUES (?, ?, ?, 'Manager Three')`).run(id, name, sf); };
+    add('m1', '1 First Rd', 10_000); add('m2', '2 Second Rd', 10_000); add('m3', '3 Third Rd', null);
+    ledger('m1', '2024', 'year', [['Rent', 'revenue', 100_000]]); ledger('m1', '2025', 'year', [['Rent', 'revenue', 110_000]]);
+    ledger('m2', '2024', 'year', [['Rent', 'revenue', 10_000], ['Taxes', 'opex', 20_000]]); ledger('m2', '2025', 'year', [['Rent', 'revenue', 50_000], ['Taxes', 'opex', 20_000]]);
+    ledger('m3', '2026', 'ytd', [['Rent', 'revenue', 5_000]]);
+    db.prepare(`UPDATE import_batches SET basis = 'accrual' WHERE property_id = 'm2'`).run();
+    try {
+      const c = (run('get_manager_scorecards').data as { managers: Row[] }).managers.find((m) => m.manager === 'Manager Three')!;
+      expect(c).toMatchObject({ avgNoiPerSf: 7, avgNoiGrowth: '10.0%', warningBasis: expect.stringMatching(/accrual, cash/) });
+      expect(JSON.stringify(c.noiPerSfFrom)).not.toMatch(/Third/);
+      expect(c).not.toHaveProperty('warningGrain'); // the only partial-year property is not in the average
+      expect(c.noiGrowthFrom).toEqual(['1 First Rd: 2024 to 2025 (year)']);
+      expect(c.expenseGrowthFrom).toEqual(['2 Second Rd: 2024 to 2025 (year)']);
+      expect(c.notInAverage).toMatchObject({ noiPerSf: ['3 Third Rd'], noiGrowth: ['2 Second Rd', '3 Third Rd'] });
+    } finally {
+      for (const t of ['ledger_entries', 'import_batches']) db.prepare(`DELETE FROM ${t} WHERE property_id IN ('m1','m2','m3')`).run();
+      db.prepare(`DELETE FROM property_master WHERE id IN ('m1','m2','m3')`).run();
+    }
+  });
+
+  it('due years computed from a report date that was later corrected are left out, and the report says so', () => {
+    const provenance = { sourceFile: 't', sourceDate: '2026-01-01', priceBasis: 'PCA_CONSULTANT_ESTIMATE', status: 'CURRENT' };
+    const undo = [`DELETE FROM pca_components WHERE report_id = 'y1'`, `DELETE FROM pca_reports WHERE report_id = 'y1'`];
+    for (const [stored, fixed, shows] of [['2026-01', '2024-05', false], ['2019-01', '2025-05', false], ['2026-01', '2026-03', true]] as const) {
+      withOverlay({ corrections: [{ propertyKey: 'beta', reportId: 'y1', set: { reportDate: fixed }, reason: 't', provenance }] }, [], () => {
+        rows([[REPORT, 'y1', stored], [COMPONENT, 'y1', 1, 250_000]], undo, () => {
+          const d = condition();
+          expect(d.componentsDue, stored).toHaveLength(shows ? 1 : 0);
+          expect('componentsNote' in d.reports[0]!, stored).toBe(!shows);
+        });
+      });
+    }
+  });
+
+  it('rows cut at a limit are the least urgent, whatever order they were stored in', () => {
+    const fact = (component: string): Row => ({ propertyKey: 'beta', propertyLabel: 'x', component, installYear: null, eul: null, rul: null, rulAsOfYear: null, warrantyEndYear: 2010, note: null, supersedes: null, provenance: {} });
+    const facts = Array.from({ length: 25 }, (_, i): [string, ...unknown[]] => [`INSERT INTO asset_facts (property_key, property_master_id, property_label, row_seq, component, warranty_end_year) VALUES ('beta', 'beta', 'x', ?, ?, ?)`, 700 + i, `HVAC ${i}`, new Date().getFullYear() + 1]);
+    const seen = [['Roof A', 'Roof B'], ['Roof B', 'Roof A']].map((order) => {
+      let out: Row[] = [];
+      withOverlay({}, order.map(fact), () => rows(facts, ['DELETE FROM asset_facts WHERE row_seq >= 700'], () => { out = condition().warranties; }));
+      return out;
+    });
+    expect(seen[0]!.slice(0, 2).map((w) => w.component)).toEqual(['Roof A', 'Roof B']);
+    expect(seen[1]).toEqual(seen[0]);
+
+    const policies = Array.from({ length: 41 }, (_, i): [string, ...unknown[]] => [POLICY, 'beta', `Carrier ${String(i).padStart(2, '0')}`, `V${i}`, 1000 + i, `Type ${String(i).padStart(2, '0')}`]);
+    const kept = [policies, [...policies].reverse()].map((order) => {
+      let out: unknown;
+      rows(order, [`DELETE FROM property_insurance_policies WHERE policy_number LIKE 'V%'`], () => { out = (run('get_insurance', { property: 'beta' }).data as Row).byExpiry; });
+      return out;
+    });
+    expect(kept[0]).toHaveLength(40);
+    expect(kept[1]).toEqual(kept[0]);
+
+    const cost = [[null, 0], [0, null]].map((pair) => {
+      let out: Row[] = [];
+      withOverlay({}, [], () => rows([[REPORT, 'y2', '2026-01'], [COMPONENT, 'y2', 1, pair[0]], [COMPONENT, 'y2', 2, pair[1]]], [`DELETE FROM pca_components WHERE report_id = 'y2'`, `DELETE FROM pca_reports WHERE report_id = 'y2'`], () => { out = condition().componentsDue; }));
+      return out.map((c) => c.estimateUsd);
+    });
+    expect(cost).toEqual([[0, null], [0, null]]);
+  });
+
+  it('a year sent as a number is read, not swapped for the default', () => {
+    expect((run('get_noi_drivers', { property: 'alpha', from: 2022, to: 2023 }).data as Row).error).toMatch(/periods/);
+    expect(run('get_property_benchmarks', { metric: 'noi', period: 2024 }).data).toMatchObject({ period: '2024' });
   });
 });
 

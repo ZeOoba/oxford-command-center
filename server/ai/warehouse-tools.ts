@@ -14,14 +14,19 @@
 //    the next request (see its two-phase loop).
 //  - BASIS ON EVERY RESULT. Ledger figures are 100%-basis; snapshot figures are Oxford-share.
 //  - FAIL CLOSED on deals. See visibleCandidate.
+//  - NO TYPED NOTES, and nothing that is not tied to an owned property or a public deal (Gabriel, 2026-12-24).
+//    No matcher can prove that free text, a county parcel or an unmapped policy does not point at a
+//    confidential deal, so they are never sent. Short labels (vendor, carrier, system) still are: see cleaner.
 //  - NO CoStar rows: the lease-market tables are licensed and deliberately have no tool here.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { PortfolioSnapshot } from '../../src/contracts/index';
 import { NumericMetricKey, type PeriodMetrics } from '../../src/contracts/warehouse';
 import { fmtPct } from '../../src/analytics/format';
-import { applyPcaOverlay, STALE_BEFORE_YEAR, type PcaOverlay } from '../../src/analytics/pca-intelligence';
-import { buildClockRows, type ExtraAssetFact } from '../../src/analytics/asset-clock';
+import { applyPcaOverlay, byCode, STALE_BEFORE_YEAR, type PcaOverlay } from '../../src/analytics/pca-intelligence';
+import type { PolicyEconomics } from '../../src/contracts/insurance-analysis';
+import type { PcaLifecycleRow, PcaQuoteRow } from '../../src/contracts/property-condition';
+import { buildClockRows, type ClockScheduleRow, type ExtraAssetFact } from '../../src/analytics/asset-clock';
 import { openWarehouseReadOnly, type WarehouseDb } from '../warehouse/db';
 import { propertyPeriodMetrics } from '../warehouse/metrics';
 import { growthSeries, sinceAcquisition } from '../warehouse/growth';
@@ -36,7 +41,7 @@ import { loadRatifiedRct, loadRatifiedRuleset } from '../warehouse/acquisition';
 import { classifyLatestScore, liveScoringRegime, type LiveScoringRegime } from '../warehouse/acq-score-freshness';
 import { hasDealsPipelineFailure } from '../sources/notion-deals';
 import { referenceDate } from '../config';
-import { addressTouchesConfidential, proseTouchesConfidential } from './confidential-street';
+import { addressTouchesConfidential } from './confidential-street';
 import { confidentialScope, REDACTED_DETAIL, type EntityRefLite, type ToolResult, type WarehouseToolContext, type WarehouseToolset } from './tools';
 
 const LEDGER_BASIS =
@@ -74,8 +79,8 @@ export const WAREHOUSE_TOOL_DEFS: WarehouseToolset['defs'] = [
   },
   {
     name: 'get_deal_scores',
-    description: 'Acquisition engine scores (composite, verdict, tier, reasons) for candidates, with a freshness state. A score that is not current is a past result, never a live verdict.',
-    input_schema: { type: 'object', properties: { query: { type: 'string', description: 'Address or county fragment.' } } },
+    description: 'Acquisition engine scores (composite, verdict, tier, reasons) for pipeline deals cleared as public, with a freshness state. County parcel candidates are not included. A score that is not current is a past result, never a live verdict.',
+    input_schema: { type: 'object', properties: { query: { type: 'string', description: 'Deal name fragment.' } } },
   },
   {
     name: 'get_property_tax',
@@ -84,12 +89,12 @@ export const WAREHOUSE_TOOL_DEFS: WarehouseToolset['defs'] = [
   },
   {
     name: 'get_insurance',
-    description: 'Insurance policies: carrier, premium, insured value, expiry, and premium above the own-book median.',
+    description: 'Insurance policies on owned properties: carrier, premium, insured value, expiry, and premium above the own-book median.',
     input_schema: { type: 'object', properties: { property: PROPERTY_QUERY } },
   },
   {
     name: 'get_property_condition',
-    description: 'Property condition: consultant repair and reserve estimates, components coming due, warranties, contractor quotes, open items.',
+    description: 'Property condition: consultant repair and reserve estimates, components coming due, warranties and contractor quote amounts. Notes and open items are not included.',
     input_schema: { type: 'object', properties: { property: PROPERTY_QUERY } },
   },
 ];
@@ -109,7 +114,8 @@ const LABELS: Record<string, string> = {
 const MAX_PERIODS = 12;
 const MAX_ROWS = 25;
 
-const str = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
+/** A model can send a year as a number; reading that as "omitted" would answer for a different year. */
+const str = (v: unknown): string => (typeof v === 'string' ? v.trim() : typeof v === 'number' && Number.isFinite(v) ? String(v) : '');
 /** Lowercase words only, so "E. 5th Ave" and "e 5th ave" match. */
 const norm = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 /** `q` starts at a word: "10 alpha" matches "10 Alpha Rd", never "110 Alpha Rd". Both sides normalized. */
@@ -170,6 +176,20 @@ function growthEscrow(pair: [PeriodMetrics, PeriodMetrics] | null): Record<strin
   };
 }
 
+/** What the growth engine does not check: two "ytd" periods can cover different months, and the books can
+ *  change basis. */
+function growthWarnings(a: PeriodMetrics | undefined, b: PeriodMetrics | undefined): { warningYtd?: string; warningBasis?: string } {
+  if (!a || !b) return {};
+  return {
+    ...(a.grainHint === 'year' && b.grainHint === 'year' ? {} : { warningYtd: 'The two periods are not confirmed full years and may not cover the same months, so this may not be a real change.' }),
+    ...(a.basis !== b.basis ? { warningBasis: `Accounting basis changed (${a.basis} to ${b.basis}); part of the change may be timing.` } : {}),
+  };
+}
+
+/** Everything that qualifies a growth figure. Goes on each one, so no tool states one that another would qualify. */
+const growthNotes = (a: PeriodMetrics | undefined, b: PeriodMetrics | undefined): Record<string, unknown> =>
+  (a && b ? { ...growthEscrow([a, b]), ...growthWarnings(a, b) } : {});
+
 /** Citations only for properties the snapshot carries: the drawer opens snapshot ids. */
 function propertyRefs(snapshot: PortfolioSnapshot, ids: Iterable<string>): EntityRefLite[] {
   const byId = new Map(snapshot.properties.map((p) => [p.id, p.name]));
@@ -184,15 +204,15 @@ const OUTAGE_DETAIL = 'Text withheld while the deal pipeline cannot be read.';
  *  there to check against. Same signal the OM-extract guard refuses on (egress-guards.ts). */
 const pipelineDown = (ctx: WarehouseToolContext): boolean => hasDealsPipelineFailure(ctx.snapshot.dataQuality ?? []);
 
-/** Human-typed text: withheld in place when it points at a confidential deal by name, street or live
- *  roster, and always while the deal list is incomplete. */
+/** Short typed labels: withheld in place when one names a confidential deal or shares any street word or
+ *  number with its address, and always while the deal list is incomplete. Too strict for sentences, and none are sent. */
 function cleaner(ctx: WarehouseToolContext): (t: string | null) => string | null {
   const conf = confidentialScope(ctx.snapshot);
   const down = pipelineDown(ctx);
   return (t) => {
     if (t === null || t === '') return t;
     if (down) return OUTAGE_DETAIL;
-    return conf.mentions(t) || proseTouchesConfidential(t, ctx.snapshot) || ctx.confidentialScan?.(t) ? REDACTED_DETAIL : t;
+    return conf.mentions(t) || addressTouchesConfidential(t, ctx.snapshot) || ctx.confidentialScan?.(t) ? REDACTED_DETAIL : t;
   };
 }
 
@@ -248,11 +268,13 @@ function propertyFinancials(r: Run): ToolResult {
         const since = sinceAcquisition(series);
         const shown = series.slice(-MAX_PERIODS);
         const last = shown.at(-1)!;
+        const at = (period: string | null): PeriodMetrics | undefined => series.find((m) => m.period === period);
         return {
           property: nameOf(last),
           periods: shown.map((m) => {
             const g = growth.get(m.period);
-            return { ...periodRow(m), ...(g?.comparable ? { growthSince: series[series.indexOf(m) - 1]?.period, noiGrowth: fmtPct(g.noiGrowth), revenueGrowth: fmtPct(g.revenueGrowth), expenseGrowth: fmtPct(g.expenseGrowth) } : {}) };
+            const prev = series[series.indexOf(m) - 1];
+            return { ...periodRow(m), ...(g?.comparable ? { growthSince: prev?.period, noiGrowth: fmtPct(g.noiGrowth), revenueGrowth: fmtPct(g.revenueGrowth), expenseGrowth: fmtPct(g.expenseGrowth), ...growthNotes(prev, m) } : {}) };
           }),
           ...(shown.length < series.length ? { truncated: `latest ${shown.length} of ${series.length} periods` } : {}),
           expenseCategoriesCover: `latest ${Math.min(3, shown.length)} periods`,
@@ -260,7 +282,7 @@ function propertyFinancials(r: Run): ToolResult {
             shown.slice(-3).map((m) => [m.period, Object.fromEntries(Object.entries(m.categories).sort((a, b) => b[1] - a[1]).map(([k, v]) => [k, usd(v)]))]),
           ),
           sinceFirstPeriod: since.comparable
-            ? { from: since.anchorPeriod, to: since.latestPeriod, noiGrowth: fmtPct(since.noiGrowth), revenueGrowth: fmtPct(since.revenueGrowth), noiCagr: fmtPct(since.noiCagr) }
+            ? { from: since.anchorPeriod, to: since.latestPeriod, noiGrowth: fmtPct(since.noiGrowth), revenueGrowth: fmtPct(since.revenueGrowth), noiCagr: fmtPct(since.noiCagr), ...growthNotes(at(since.anchorPeriod), at(since.latestPeriod)) }
             : null,
         };
       }),
@@ -296,8 +318,7 @@ function noiDrivers(r: Run): ToolResult {
     data: {
       basis: LEDGER_BASIS, property: nameOf(b), from: a.period, to: b.period, grain: b.grainHint,
       noiFromUsd: usd(a.noi), noiToUsd: usd(b.noi), noiChangeUsd: usd(d.totalDelta),
-      ...(a.basis !== b.basis ? { warning: `Accounting basis changed (${a.basis} to ${b.basis}); part of the change may be timing.` } : {}),
-      ...(b.grainHint === 'ytd' ? { warningYtd: 'Both periods are year-to-date and may not cover the same months.' } : {}),
+      ...growthWarnings(a, b),
       ...(a.escrowNotInNoi || b.escrowNotInNoi
         ? { warningEscrow: `${ESCROW_CAVEAT} A tax or insurance change here can be a booking change, not a saving.`, notBookedUsd: { [a.period]: usd(a.escrowNotInNoi ?? 0), [b.period]: usd(b.escrowNotInNoi ?? 0) } }
         : {}),
@@ -367,13 +388,13 @@ function propertyHealth(r: Run): ToolResult {
   return {
     data: {
       basis: LEDGER_BASIS,
-      note: 'Rules-engine output. capitalAction is advisory, not a decision. Anomalies compare anomalyPeriod with the period before it of the same length.',
+      note: 'Rules-engine output. capitalAction is advisory, not a decision. Anomalies compare anomalyPeriod with comparedWith, the period before it. Read any warningYtd or warningBasis before calling a change real.',
       ...without(r, sel.ids, series),
       properties: scores.map((s) => ({
-        property: s.propertyName ?? s.propertyId, period: s.period, health: Math.round(s.health), healthBand: s.healthBand,
+        property: s.propertyName ?? s.propertyId, period: s.period, grain: series.get(s.propertyId)?.find((m) => m.period === s.period)?.grainHint ?? 'unknown', health: Math.round(s.health), healthBand: s.healthBand,
         attention: s.attentionBand, capitalAction: s.capitalAction, noiPerSfQuartile: s.noiPerSfQuartile, reasons: s.reasons, anomalyPeriod: pairs.get(s.propertyId)?.[1].period ?? null, comparedWith: pairs.get(s.propertyId)?.[0].period ?? null,
         ...escrow(series.get(s.propertyId)?.find((m) => m.period === s.period)),
-        ...growthEscrow(pairs.get(s.propertyId) ?? null),
+        ...growthNotes(pairs.get(s.propertyId)?.[0], pairs.get(s.propertyId)?.[1]),
         anomalies: anomalies.filter((a) => a.propertyId === s.propertyId).map((a) => ({ severity: a.severity, period: a.period, detail: a.detail })),
       })),
     },
@@ -390,21 +411,35 @@ function managerScorecards(r: Run): ToolResult {
   // comparable pair for growth. Restated here only to label them.
   const rows = [...byProperty(metrics).values()].map((s) => {
     const level = s.filter((m) => m.grainHint === 'year').at(-1) ?? s.at(-1)!;
-    return { manager: managerOf.get(level.propertyId) ?? null, level, pair: growthPair(s) };
+    const g = growthSeries(s).filter((x) => x.comparable).at(-1);
+    return { manager: managerOf.get(level.propertyId) ?? null, name: nameOf(level), level, pair: growthPair(s), noiGrowth: g?.noiGrowth ?? null, expenseGrowth: g?.expenseGrowth ?? null };
   });
+  type ManagerRow = (typeof rows)[number];
+  const span = (x: ManagerRow): string => (x.pair ? `${x.name}: ${x.pair[0].period} to ${grainOf(x.pair[1])}` : x.name);
   return {
     data: {
       basis: LEDGER_BASIS,
-      note: 'Each average blends the property periods listed under it, which can differ.',
+      note: 'Each average covers only the properties listed in its "From" list, over the periods shown, which can differ. notInAverage lists the rest: no rentable SF on file, no two comparable periods, or an earlier figure of zero or less.',
       managers: cards.map((c) => {
         const mine = rows.filter((x) => x.manager === c.propertyManager);
-        const flagged = mine.map((x) => ({ property: nameOf(x.level), ...escrow(x.level), ...growthEscrow(x.pair) })).filter((x) => Object.keys(x).length > 1);
+        const inLevel = mine.filter((x) => x.level.noiPerSf !== null);
+        const inNoi = mine.filter((x) => x.noiGrowth !== null);
+        const inExpense = mine.filter((x) => x.expenseGrowth !== null);
+        const inGrowth = mine.filter((x) => inNoi.includes(x) || inExpense.includes(x));
+        const notIn = (used: ManagerRow[]): string[] => mine.filter((x) => !used.includes(x)).map((x) => x.name);
+        const left = Object.fromEntries(Object.entries({ noiPerSf: notIn(inLevel), noiGrowth: notIn(inNoi), expenseGrowth: notIn(inExpense) }).filter(([, v]) => v.length > 0));
+        const bases = [...new Set(inLevel.map((x) => x.level.basis ?? 'unknown'))].sort();
+        const flagged = mine.map((x) => ({ property: x.name, ...(inLevel.includes(x) ? escrow(x.level) : {}), ...(inGrowth.includes(x) ? growthEscrow(x.pair) : {}) })).filter((x) => Object.keys(x).length > 1);
+        const growth = inGrowth.map((x) => ({ property: x.name, ...growthWarnings(x.pair?.[0], x.pair?.[1]) })).filter((x) => Object.keys(x).length > 1);
         return {
           manager: c.propertyManager, properties: c.propertyCount, avgNoiPerSf: psf(c.avgNoiPerSf),
-          noiPerSfFrom: mine.map((x) => `${nameOf(x.level)}: ${grainOf(x.level)}`),
-          avgNoiGrowth: fmtPct(c.avgNoiGrowth), avgExpenseGrowth: fmtPct(c.avgExpenseGrowth),
-          growthFrom: mine.flatMap((x) => (x.pair ? [`${nameOf(x.level)}: ${x.pair[0].period} to ${grainOf(x.pair[1])}`] : [])),
-          ...(new Set(mine.map((x) => x.level.grainHint)).size > 1 ? { warningGrain: 'The NOI/SF average mixes full-year and partial-year periods.' } : {}),
+          noiPerSfFrom: inLevel.map((x) => `${x.name}: ${grainOf(x.level)}`),
+          avgNoiGrowth: fmtPct(c.avgNoiGrowth), noiGrowthFrom: inNoi.map(span),
+          avgExpenseGrowth: fmtPct(c.avgExpenseGrowth), expenseGrowthFrom: inExpense.map(span),
+          ...(Object.keys(left).length > 0 ? { notInAverage: left } : {}),
+          ...(inLevel.some((x) => x.level.grainHint !== 'year') ? { warningGrain: 'The NOI/SF average includes partial-year periods, so it is not a 12-month figure; see noiPerSfFrom.' } : {}),
+          ...(bases.length > 1 ? { warningBasis: `The NOI/SF average mixes accounting bases (${bases.join(', ')}).` } : {}),
+          ...(growth.length > 0 ? { growthWarnings: growth } : {}),
           ...(flagged.length > 0 ? { escrowCaveats: flagged } : {}),
           ...(c.smallSample ? { caution: 'Small sample; do not rank on this.' } : {}),
         };
@@ -414,30 +449,27 @@ function managerScorecards(r: Run): ToolResult {
   };
 }
 
-interface CandidateRow { id: string; source: string; address: string | null; county: string | null; state: string | null; market: string | null; rentableSf: number | null; notionDealId: string | null; scoredAt: string | null }
+interface CandidateRow { id: string; address: string | null; county: string | null; market: string | null; rentableSf: number | null; notionDealId: string | null; scoredAt: string | null }
 
 /**
  * Hard Invariant 3 for acquisition candidates. acq_candidates carries no confidential flag, and there
  * is no reliable id join: a seed-matched Deal keeps its seed id while the candidate stores the Notion
  * page id. The pipeline's own policy (notion-deals.ts mergeDeals) is that an unmatched deal is
- * confidential, so a pipeline or manual candidate is visible only when it exactly matches a deal the
- * live roster leaves public. County parcel-screen rows are not deals, so they need no match. Any
- * candidate that touches a confidential deal (by name, id, or any shared street word or number, whatever
- * its source: confidential-street.ts), or that the roster claims, is dropped without a trace. Matching is exact to SHOW and loose to
- * HIDE. Known limit: a parcel row for a confidential deal that has only a code name and no address on
- * file can be caught by the roster scan alone.
+ * confidential, so a candidate of ANY source is shown only when it exactly matches a deal the live roster
+ * leaves public, and only under that deal's own name. County parcel rows match none, so none are shown. A match is still
+ * dropped when it also touches a confidential deal by name, id, street word or number. Matching is exact
+ * to SHOW and loose to HIDE.
  */
-function visibleCandidate(c: CandidateRow, ctx: WarehouseToolContext, conf: ReturnType<typeof confidentialScope>): { ok: boolean; dealId?: string } {
+function publicDeal(c: CandidateRow, ctx: WarehouseToolContext, conf: ReturnType<typeof confidentialScope>): PortfolioSnapshot['deals'][number] | null {
   const key = norm(c.address ?? '');
   const matches = ctx.snapshot.deals.filter(
     (d) => d.id === c.notionDealId || `deal:${d.id}` === c.id || (key !== '' && [d.name, d.shortName, /\d/.test(d.location ?? '') ? d.location : null].some((f) => f !== null && norm(f) === key)),
   );
-  if (matches.some((d) => d.confidential)) return { ok: false };
-  if ([c.address, c.id, c.market, c.county].some((f) => conf.mentions(f))) return { ok: false };
-  if (addressTouchesConfidential(c.address, ctx.snapshot)) return { ok: false };
-  if (ctx.confidentialScan?.([c.id, c.address, c.county, c.market])) return { ok: false };
-  if (c.source !== 'parcel-screen' && matches.length === 0) return { ok: false };
-  return { ok: true, dealId: matches[0]?.id };
+  if (key === '' || matches.length === 0 || matches.some((d) => d.confidential)) return null;
+  if ([c.address, c.id, c.market, c.county].some((f) => conf.mentions(f))) return null;
+  if (addressTouchesConfidential(c.address, ctx.snapshot)) return null;
+  if (ctx.confidentialScan?.([c.id, c.address, c.county, c.market])) return null;
+  return matches[0]!;
 }
 
 function dealScores(r: Run): ToolResult {
@@ -445,10 +477,9 @@ function dealScores(r: Run): ToolResult {
     return { data: { error: 'Deal scores are unavailable while the deal pipeline cannot be read.' }, refs: [] };
   }
   const conf = confidentialScope(r.ctx.snapshot);
-  const clean = cleaner(r.ctx);
   const q = norm(str(r.input.query));
   const rows = (r.db.prepare(`
-    SELECT c.id, c.source, c.address, c.county, c.state, c.market, c.rentable_sf AS rentableSf, c.notion_deal_id AS notionDealId,
+    SELECT c.id, c.address, c.county, c.market, c.rentable_sf AS rentableSf, c.notion_deal_id AS notionDealId,
            COALESCE(c.current_scored_at, s.scored_at) AS scoredAt
     FROM acq_candidates c JOIN acq_scores s ON s.id = c.current_score_id
     WHERE c.status = 'active' AND s.verdict <> 'KILLED'
@@ -456,8 +487,8 @@ function dealScores(r: Run): ToolResult {
     ORDER BY CASE s.verdict WHEN 'PURSUE' THEN 0 WHEN 'WATCH' THEN 1 WHEN 'PASS' THEN 2 WHEN 'FLOOR-FLAGGED' THEN 3 WHEN 'GATE-FLAGGED' THEN 4 ELSE 5 END,
              s.composite DESC, c.created_at DESC, c.id
   `).all() as CandidateRow[])
-    .map((c) => ({ c, v: visibleCandidate(c, r.ctx, conf) }))
-    .filter(({ c, v }) => v.ok && (q === '' || [c.address, c.county].some((f) => f !== null && norm(f).includes(q))));
+    .flatMap((c) => { const deal = publicDeal(c, r.ctx, conf); return deal ? [{ c, deal }] : []; })
+    .filter(({ deal }) => q === '' || [deal.name, deal.shortName].some((f) => f !== null && norm(f).includes(q)));
 
   // Unloadable config or governors ⇒ null ⇒ every row reads stale, as on /acq/intel. Never "current".
   let live: LiveScoringRegime | null = null;
@@ -471,24 +502,21 @@ function dealScores(r: Run): ToolResult {
     data: {
       basis: 'Acquisition engine, active scored candidates.',
       // Constant text on every call: a conditional notice would itself disclose that something is withheld.
-      coverage: 'Pipeline deals appear only when they match a deal cleared as public. Some county parcels are left out too. This list is never complete.',
+      coverage: 'Only pipeline deals that match a deal cleared as public. County parcel candidates are never included; the Acquisitions screen has them. This list is never complete.',
       order: 'By stored verdict (PURSUE, WATCH, PASS, then flagged), then composite. Killed deals are left out.',
       freshness: 'Only scoreState "current" is a live verdict. Otherwise report the past result as out of date and say it needs a re-score.',
-      candidates: shown.rows.map(({ c }) => {
+      candidates: shown.rows.map(({ c, deal }) => {
         const f = classifyLatestScore(r.db, c.id, live);
         const s = f.score;
-        const result = s && { composite: s.composite, verdict: s.verdict, tier: s.tier, confidence: s.confidence, reasons: s.reasons.map(clean) };
+        const result = s && { composite: s.composite, verdict: s.verdict, tier: s.tier, confidence: s.confidence, reasons: s.reasons.map((t) => (conf.mentions(t) ? REDACTED_DETAIL : t)) };
         return {
-          address: c.address, county: c.county, state: c.state, market: c.market, sf: c.rentableSf, scoredAt: c.scoredAt, scoreState: f.state,
+          deal: deal.shortName ?? deal.name, sf: c.rentableSf, scoredAt: c.scoredAt, scoreState: f.state,
           ...(f.state === 'current' ? result : { outOfDateBecause: f.staleReasons, pastResult: result }),
         };
       }),
       ...(shown.truncated ? { truncated: shown.truncated } : {}),
     },
-    refs: shown.rows.flatMap(({ v }) => {
-      const d = r.ctx.snapshot.deals.find((x) => x.id === v.dealId);
-      return d ? [{ type: 'deal' as const, id: d.id, label: d.shortName ?? d.name }] : [];
-    }),
+    refs: shown.rows.map(({ deal }) => ({ type: 'deal' as const, id: deal.id, label: deal.shortName ?? deal.name })),
   };
 }
 
@@ -507,12 +535,12 @@ function propertyTax(r: Run): ToolResult {
   const assessments = rep.assessments.filter((a) => inScope(a.propertyId));
   return {
     data: {
-      basis: 'Assessments and tax bills are 100% of the property. assessedValueUsd is a taxable value: it equals the county\'s market value only when assessmentRatio is 100%. Appeal savings are as entered, basis not recorded. savingsOxfordShareUsd is Oxford-share. Opportunities are advisory.',
+      basis: 'Assessments and tax bills are 100% of the property. assessedValueUsd is a taxable value: it equals the county\'s market value only when assessmentRatio is 100%. Appeal savings are as entered, basis not recorded. savingsOxfordShareUsd is Oxford-share. Opportunities are advisory. Appeal notes and assessment sources are not included.',
       asOf: rep.asOf,
       ...without(r, sel.ids, new Set(assessments.map((a) => a.propertyId)), 'noAssessmentFor'),
       assessments: assessments.map((a) => ({
         property: name(a.propertyId), taxYear: a.taxYear, jurisdiction: clean(a.jurisdiction), assessedValueUsd: usd(a.assessedValue), assessmentRatio: a.assessmentRatio === null ? 'not on file' : fmtPct(a.assessmentRatio),
-        annualTaxBilledUsd: usd(a.annualTaxBilled), millage: a.millageRate, source: clean(a.source), asOf: a.asOf,
+        annualTaxBilledUsd: usd(a.annualTaxBilled), millage: a.millageRate, asOf: a.asOf,
       })),
       opportunities: rep.opportunities.filter((o) => inScope(o.propertyId)).map((o) => ({
         property: o.propertyName ?? name(o.propertyId), kind: o.kind, detail: o.detail, savingsOxfordShareUsd: usd(o.savingsOxfordShare),
@@ -520,7 +548,7 @@ function propertyTax(r: Run): ToolResult {
       })),
       appeals: rep.appeals.filter((a) => inScope(a.propertyId)).map((a) => ({
         property: name(a.propertyId), taxYear: a.taxYear, status: a.status, filed: a.filedDate,
-        estSavingsUsd: usd(a.estSavingsAnnual), realizedSavingsUsd: usd(a.realizedSavingsAnnual), notes: clean(a.notes),
+        estSavingsUsd: usd(a.estSavingsAnnual), realizedSavingsUsd: usd(a.realizedSavingsAnnual),
       })),
       ...(assessments.length === 0 ? { note: 'No assessments are loaded for this request.' } : {}),
     },
@@ -528,21 +556,28 @@ function propertyTax(r: Run): ToolResult {
   };
 }
 
+// The same text on every call: a notice only when something is left out would disclose that it was.
+const INSURANCE_COVERAGE = 'Only policies whose location is matched to an owned property. Any others are left out of this list and the total, so a property under noMatchedPolicyFor may still be insured. The median is over the whole register.';
+/** Soonest expiry first, then by content: the row id depends on import order. */
+const expiryOrder = (a: PolicyEconomics, b: PolicyEconomics): number =>
+  (a.daysToExpiry === b.daysToExpiry ? 0 : (a.daysToExpiry ?? Infinity) - (b.daysToExpiry ?? Infinity)) ||
+  byText(a.propertyId, b.propertyId) || byText(a.policyType, b.policyType) || byText(a.carrier, b.carrier) ||
+  a.premium - b.premium || (a.tiv ?? -1) - (b.tiv ?? -1) || byText(a.policyId, b.policyId);
+
 function insurance(r: Run): ToolResult {
   const raw = str(r.input.property);
   const q = norm(raw);
   const rep = buildInsuranceAnalysis(r.db, today());
   const clean = cleaner(r.ctx);
-  const masters = new Set(masterRows(r.db).map((p) => p.id));
-  // A policy with no property_master row carries only a typed label (the engine falls back to the raw key
-  // for propertyId, so it is never null). If that label points at a confidential
-  // deal the whole policy goes, before any match, total or error list.
-  const book = rep.renewalCalendar.filter((p) => masters.has(p.propertyId ?? '') || (clean(p.property) === p.property && clean(p.propertyId) === p.propertyId));
-  // Some policies are keyed to a label with no property_master row, so match the policy's own label too.
+  const names = new Map(masterRows(r.db).map((p) => [p.id, p.name]));
+  // Owned only. A policy whose location key resolves to no property_master row carries just a typed label,
+  // which may be a deal's; it is left out before any match, total or error list.
+  const book = rep.renewalCalendar.filter((p) => names.has(p.propertyId ?? '')).sort(expiryOrder);
+  const nameFor = (p: PolicyEconomics): string => names.get(p.propertyId ?? '')!;
   const ids = new Set(masterRows(r.db).filter((p) => [p.id, p.name, p.address].some((f) => q !== '' && named(f, q))).map((p) => p.id));
-  const policies = raw === '' ? book : book.filter((p) => (p.propertyId !== null && ids.has(p.propertyId)) || (q !== '' && named(p.property, q)));
+  const policies = raw === '' ? book : book.filter((p) => ids.has(p.propertyId ?? ''));
   if (raw !== '' && policies.length === 0) {
-    return { data: { error: `No policy on file matches "${raw}".`, insured: [...new Set(book.map((p) => p.property))].sort() }, refs: [] };
+    return { data: { error: `No policy matched to an owned property fits "${raw}".`, coverage: INSURANCE_COVERAGE, matchedProperties: [...new Set(book.map(nameFor))].sort(byCode) }, refs: [] };
   }
   // The engine reads a blank or negative premium as 0; say "not on file" instead of quoting $0.
   const noPremium = new Set((r.db.prepare('SELECT id FROM property_insurance_policies WHERE premium_annual IS NULL OR premium_annual < 0').all() as Array<{ id: number }>).map((x) => String(x.id)));
@@ -555,19 +590,19 @@ function insurance(r: Run): ToolResult {
       totalPremiumUsd: usd(policies.reduce((sum, p) => sum + p.premium, 0)),
       totalCovers: { policies: policies.length, expired: count((p) => p.renewalBucket === 'expired'), expiryUnknown: count((p) => p.renewalBucket === 'unknown'), premiumNotOnFile: count((p) => noPremium.has(p.policyId)), insuredValueNotOnFile: count((p) => p.tiv === null) },
       totalNote: 'The total counts any expired terms, and any premium not on file as zero; see totalCovers.',
-      coverage: 'Policies on file that can be tied to an owned property or a cleared label. Not a statement that nothing else is insured.',
-      ...without(r, raw === '' ? null : ids, new Set(policies.map((p) => p.propertyId ?? '')), 'noPolicyFor'),
+      coverage: INSURANCE_COVERAGE,
+      ...without(r, raw === '' ? null : ids, new Set(policies.map((p) => p.propertyId ?? '')), 'noMatchedPolicyFor'),
       medianCovers: 'Unexpired property and package policies only; do not hold another policy type against it.',
       medianRatePer100InsuredValue: rep.benchmark.sufficient ? psf(rep.benchmark.medianRatePer100Tiv) : 'insufficient cohort',
       byExpiry: shown.rows.map((p) => {
         const blank = noPremium.has(p.policyId);
         return {
-          property: p.property, type: p.policyType, carrier: clean(p.carrier), premiumUsd: blank ? 'not on file' : usd(p.premium), insuredValueUsd: usd(p.tiv),
+          property: nameFor(p), type: clean(p.policyType), carrier: clean(p.carrier), premiumUsd: blank ? 'not on file' : usd(p.premium), insuredValueUsd: usd(p.tiv),
           ratePer100: blank ? null : psf(p.ratePer100Tiv), daysToExpiry: p.daysToExpiry, renewal: p.renewalBucket, premiumVsMedianUsd: blank ? null : usd(p.excessPremiumVsMedian),
         };
       }),
       ...(shown.truncated ? { truncated: shown.truncated } : {}),
-      ...(policies.length === 0 ? { note: 'No policies are loaded.' } : {}),
+      ...(policies.length === 0 ? { note: 'No policy on file is matched to an owned property.' } : {}),
     },
     refs: propertyRefs(r.ctx.snapshot, policies.flatMap((p) => (p.propertyId === null ? [] : [p.propertyId]))),
   };
@@ -580,6 +615,19 @@ function pcaCurated(): { overlay: PcaOverlay; extraAssetFacts: ExtraAssetFact[] 
   if (!Array.isArray(t.overlay?.corrections) || !t.overlay.flags || !Array.isArray(t.extraAssetFacts)) throw new Error('pca-overlay.json is not usable');
   return { overlay: t.overlay, extraAssetFacts: t.extraAssetFacts };
 }
+
+/** Total orders, so a tie at the row limit never depends on insertion order. */
+const byText = (a: string | null, b: string | null): number => byCode(a ?? '', b ?? '');
+const quoteOrder = (a: PcaQuoteRow, b: PcaQuoteRow): number => byText(b.docDate, a.docDate) || byText(a.title, b.title) || byText(a.quoteKey, b.quoteKey);
+const dueOrder = (a: PcaLifecycleRow, b: PcaLifecycleRow): number =>
+  (a.dueYear ?? Infinity) === (b.dueYear ?? Infinity)
+    ? (b.totalUsd ?? -1) - (a.totalUsd ?? -1) || byText(a.propertyKey, b.propertyKey) || byText(a.system, b.system) || byText(a.reportId, b.reportId)
+    : (a.dueYear ?? Infinity) - (b.dueYear ?? Infinity);
+
+const WARRANTY_RANK: Record<ClockScheduleRow['warrantyStatus'], number> = { expired: 0, 'ends-this-year': 1, expiring: 2, active: 3, unknown: 4 };
+const warrantyOrder = (a: ClockScheduleRow, b: ClockScheduleRow): number =>
+  WARRANTY_RANK[a.warrantyStatus] - WARRANTY_RANK[b.warrantyStatus] || (a.warrantyEndYear ?? 9999) - (b.warrantyEndYear ?? 9999) ||
+  byText(a.propertyKey, b.propertyKey) || byText(a.component, b.component) || (a.installYear ?? 0) - (b.installYear ?? 0);
 
 function propertyCondition(r: Run): ToolResult {
   const register = buildPropertyConditionReport(r.db, today());
@@ -610,11 +658,11 @@ function propertyCondition(r: Run): ToolResult {
   }
   const nameOfKey = (k: string): string => names.get(masterOf.get(k) ?? '') ?? k;
   const owned = <T extends { propertyKey: string }>(rows: T[]): T[] => rows.filter((x) => masterOf.has(x.propertyKey));
-  const textOf = (keys: string[]): string[] => keys.flatMap((k) => [k, masterOf.get(k)!, nameOfKey(k)]).map(norm);
-  const ownedText = textOf([...masterOf.keys()]);
-  const notOwned = (r.db.prepare(`SELECT property_key AS k, property_label AS label FROM pca_reports
-                                  UNION SELECT property_key, property_label FROM asset_facts
-                                  UNION SELECT property_key, property_label FROM capex_quotes`).all() as Array<{ k: string; label: string }>)
+  const ownedText = [...masterOf.keys()].flatMap((k) => [k, masterOf.get(k)!, nameOfKey(k)]).map(norm);
+  const labels = r.db.prepare(`SELECT property_key AS k, property_label AS label FROM pca_reports
+                               UNION SELECT property_key, property_label FROM asset_facts
+                               UNION SELECT property_key, property_label FROM capex_quotes`).all() as Array<{ k: string; label: string }>;
+  const notOwned = labels
     .filter((x) => !masterOf.has(x.k)).flatMap((x) => [norm(x.k), norm(x.label)]).filter((n) => n !== '' && !ownedText.includes(n));
   const cleanDeal = cleaner(r.ctx);
   const clean = (t: string | null): string | null => (t !== null && notOwned.some((n) => named(t, n)) ? 'Text withheld: it names a building outside the owned list.' : cleanDeal(t));
@@ -623,41 +671,40 @@ function propertyCondition(r: Run): ToolResult {
   if (str(r.input.property) !== '' && q === '') return { data: { error: 'Name a property.' }, refs: [] };
   const has = (x: { propertyKey: string }): boolean => q === '' || [x.propertyKey, masterOf.get(x.propertyKey) ?? '', nameOfKey(x.propertyKey)].some((f) => named(f, q));
   const props = owned(full.properties).filter(has);
-  // As on screen: no forecast from a report that is history, by its register date or its corrected status.
+  // From the corrected date: the register's own ageYears was computed before the correction.
+  const ageOf = (date: string | null): number | null => (date === null ? null : Math.max(0, Number(full.asOf.slice(0, 4)) - Number(date.slice(0, 4))));
+  // No forecast from a report that is history, by its corrected status. Nor from one whose year was corrected:
+  // the engine counted its due years from the old date, so they are off by the correction. The report says so.
+  const yearIn = (date: string | null): string => (date ?? '').slice(0, 4);
+  const storedYear = new Map(register.properties.map((p) => [p.current.reportId, yearIn(p.current.reportDate)]));
+  const redated = new Set(full.properties.filter((p) => storedYear.get(p.current.reportId) !== yearIn(p.current.reportDate)).map((p) => p.current.reportId));
   const staleIds = new Set(full.properties.filter((p) => p.status === 'STALE').map((p) => p.current.reportId));
-  const lifecycle = cap(owned(full.lifecycle).filter((l) => has(l) && !staleIds.has(l.reportId) && l.reportDate !== null && Number(l.reportDate.slice(0, 4)) >= STALE_BEFORE_YEAR));
-  const warranties = cap(owned(schedule).filter((s) => has(s) && (q !== '' || ['expired', 'ends-this-year', 'expiring'].includes(s.warrantyStatus))));
-  const quotes = cap(owned(full.quotes).filter(has));
-  // Open items carry only free text for the property: keep one when that text names an owned property.
-  const overlaps = (t: string, names_: string[]): boolean => names_.some((o) => named(o, t) || named(t, o));
-  const asked = textOf([...masterOf.keys()].filter((k) => has({ propertyKey: k })));
-  const open = cap(full.openItems.filter((i) => {
-    const t = norm(i.propertyText ?? '');
-    return t !== '' && clean(i.propertyText) === i.propertyText && overlaps(t, ownedText) && (q === '' || named(t, q) || overlaps(t, asked));
-  }));
-  if (q !== '' && props.length + lifecycle.rows.length + warranties.rows.length + quotes.rows.length + open.rows.length === 0) {
+  const lifecycle = cap(owned(full.lifecycle).sort(dueOrder).filter((l) => has(l) && !staleIds.has(l.reportId) && !redated.has(l.reportId) && l.reportDate !== null && Number(l.reportDate.slice(0, 4)) >= STALE_BEFORE_YEAR));
+  const warranties = cap(owned(schedule).sort(warrantyOrder).filter((s) => has(s) && (q !== '' || ['expired', 'ends-this-year', 'expiring'].includes(s.warrantyStatus))));
+  const quotes = cap(owned(full.quotes).filter(has).sort(quoteOrder));
+  if (q !== '' && props.length + lifecycle.rows.length + warranties.rows.length + quotes.rows.length === 0) {
     return { data: { error: 'No condition records match that property.', properties: owned(full.properties).map((p) => nameOfKey(p.propertyKey)) }, refs: [] };
   }
   return {
     data: {
-      basis: 'Consultant figures are estimates, 100% of the property. Only quotes marked "executed" are actual contracts. A report with status STALE is history, not a current estimate. State the report date and any dataFlags.',
-      coverage: 'Owned properties only. Open items are matched by the property named in their text, so the list may be incomplete.',
+      basis: 'Consultant figures are estimates, 100% of the property. Only quotes marked "executed" are actual contracts. A report with status STALE is history, not a current estimate. State the report date. If dataFlagsOnScreen is set, that report has written warnings about its figures: say so and point to the Property Condition screen.',
+      coverage: 'Owned properties only. Open items, quote titles and scopes, and data warnings are written notes and are not included; the Property Condition screen has them.',
       asOf: full.asOf,
       ...without(r, q === '' ? null : new Set([...masterOf].filter(([k]) => has({ propertyKey: k })).map(([, m]) => m)), new Set(props.map((p) => masterOf.get(p.propertyKey)!)), 'noConditionReportFor'),
       reports: props.map((p) => ({
-        property: nameOfKey(p.propertyKey), reportDate: p.current.reportDate, ageYears: p.ageYears, consultant: clean(p.current.consultant), status: p.status,
+        property: nameOfKey(p.propertyKey), reportDate: p.current.reportDate, ageYears: ageOf(p.current.reportDate), consultant: clean(p.current.consultant), status: p.status,
         immediateUsd: usd(p.current.immediateUsd), shortTermUsd: usd(p.current.shortTermUsd), reservesUsd: usd(p.current.reservesUninflUsd), reservesInflatedUsd: usd(p.current.reservesInflUsd), reserveTermYears: p.current.termYears,
-        dataFlags: p.flags.map(clean),
+        ...(p.flags.length > 0 ? { dataFlagsOnScreen: p.flags.length } : {}),
+        ...(redated.has(p.current.reportId) && p.status !== 'STALE' ? { componentsNote: 'Components due are left out for this report: its date was corrected and their due years were counted from the old one.' } : {}),
       })),
       componentsDue: lifecycle.rows.map((l) => ({ property: nameOfKey(l.propertyKey), system: clean(l.system), dueYear: l.dueYear, estimateUsd: usd(l.totalUsd) })),
       warranties: warranties.rows.map((w) => ({ property: nameOfKey(w.propertyKey), component: clean(w.component), installed: w.installYear, warrantyEnds: w.warrantyEndYear, status: w.warrantyStatus })),
       quotes: quotes.rows.map((x) => ({
-        property: nameOfKey(x.propertyKey), title: clean(x.title), vendor: clean(x.vendor), trade: clean(x.trade), date: x.docDate, evidence: x.evidenceClass,
-        quotedUsd: usd(x.quotedUsd), actualUsd: usd(x.actualUsd), scope: clean(x.scopeSummary),
+        property: nameOfKey(x.propertyKey), vendor: clean(x.vendor), trade: clean(x.trade), date: x.docDate, evidence: x.evidenceClass,
+        quotedUsd: usd(x.quotedUsd), actualUsd: usd(x.actualUsd),
       })),
-      openItems: open.rows.map((i) => ({ severity: i.severity, property: i.propertyText, issue: clean(i.issue), action: clean(i.actionNeeded) })),
       ...(() => {
-        const t = { componentsDue: lifecycle.truncated, warranties: warranties.truncated, quotes: quotes.truncated, openItems: open.truncated };
+        const t = { componentsDue: lifecycle.truncated, warranties: warranties.truncated, quotes: quotes.truncated };
         return Object.values(t).some(Boolean) ? { truncated: t } : {};
       })(),
     },
