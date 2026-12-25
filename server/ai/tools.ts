@@ -81,7 +81,7 @@ export function confidentialScope(s: PortfolioSnapshot): {
     .filter((n): n is string => !!n);
   // What people type: Notion titles end "— City, ST", and nobody writes that part in a note.
   const towns = confidential.length > 0 ? knownTowns(s) : new Set<string>();
-  const typed = confidential.flatMap((d) => shortDealNames(d.name, towns));
+  const typed = confidential.flatMap((d) => shortDealNames(d, towns));
   return {
     ids,
     any: confidential.length > 0,
