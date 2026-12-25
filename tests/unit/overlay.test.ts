@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { PortfolioSnapshot } from '../../src/contracts/index';
 import { AcquisitionInput } from '../../src/contracts/acquisition';
-import { applyOverlay, loadOverlay, saveOverlay, nextStage, EMPTY_OVERLAY, evaluateOverlayPrecondition } from '../../server/overlay';
+import { applyOverlay, loadOverlay, saveOverlay, nextStage, EMPTY_OVERLAY, evaluateOverlayPrecondition, overlayHealthAt } from '../../server/overlay';
 
 const base = {
   deals: [{ id: 'd1', name: 'FVC', stage: 'Candidate' }],
@@ -437,6 +437,135 @@ describe('evaluateOverlayPrecondition — refuses on a missing overlay, not just
     expect(evaluateOverlayPrecondition(p).refuse).toBe(true);
   });
 
+  // One damaged entry beside good ones. The domain survives, so the whole-domain check passed it, and the
+  // headless AR sweep then saved the file back without that tenant's balance.
+  const owes = { d30: 0, d60: 0, d90: 500, d90plus: 0 };
+  it.each([
+    ['one balance that is a bare number', { tenantArrears: { l1: 500, l2: owes } }, /1 tenantArrears entry/],
+    ['one balance that is a list', { tenantArrears: { l1: [500], l2: owes } }, /1 tenantArrears entry/],
+    ['one note that is not text', { tenantNotes: { a: 'x', b: 5 } }, /1 tenantNotes entry/],
+    ['one task that fails its contract', { tenantNotes: { a: 'x' }, tasks: [{ id: 'broken' }] }, /tasks/],
+    ['a misspelt section', { tenantNotes: { a: 'x' }, tenantArrear: { l1: owes } }, /unknown key "tenantArrear"/],
+    ['a balances section that is text', { tenantNotes: { a: 'x' }, tenantArrears: 'oops' }, /tenantArrears is not an object/],
+    ['a balances section that is 0', { tenantNotes: { a: 'x' }, tenantArrears: 0 }, /tenantArrears is not an object/],
+    ['a balances section that is null', { tenantNotes: { a: 'x' }, tenantArrears: null }, /tenantArrears is not an object/],
+    ['a balances section that is a list', { tenantNotes: { a: 'x' }, tenantArrears: [owes] }, /tenantArrears is not an object/],
+    ['tasks that are not a list', { tenantNotes: { a: 'x' }, tasks: {} }, /tasks is not a list/],
+  ])('refuses %s, for every caller, and System Health reports it', (_label, body, reason) => {
+    const p = join(dir, 'one-damaged.json');
+    writeFileSync(p, JSON.stringify(body));
+    for (const opts of [{}, { expectEnriched: true }]) {
+      const result = evaluateOverlayPrecondition(p, opts);
+      expect(result.refuse).toBe(true);
+      if (result.refuse) expect(result.reason).toMatch(reason);
+    }
+    expect(() => overlayHealthAt(p)).toThrow(reason);
+  });
+
+  // The entry survives, so counting entries missed these: the loader reads the value as 0 (a debt that looks
+  // paid) or as a different date (an older report then replaces a newer balance, or no report ever can).
+  it.each([
+    ['text around the amount', { d90plus: '12,500 USD' }, 'd90plus'],
+    ['a trailing minus', { d90plus: '12500.00-' }, 'd90plus'],
+    ['a list', { d90plus: [12500, 1] }, 'd90plus'],
+    ['null', { d90plus: null }, 'd90plus'],
+    ['blank text', { d90plus: ' ' }, 'd90plus'],
+    ['true', { d90plus: true }, 'd90plus'],
+    ['a misspelt field', { d90_plus: 12500 }, 'unknown field "d90_plus"'],
+    ['a date that does not exist', { asOfDate: '2026-10-32' }, 'asOfDate'],
+    ['a date JavaScript would move to March', { asOfDate: '2026-02-31' }, 'asOfDate'],
+    ['the same with a time', { asOfDate: '2026-02-31T00:00:00.000Z' }, 'asOfDate'],
+    ['a spreadsheet day number', { asOfDate: 45000 }, 'asOfDate'],
+    ['the same as text', { asOfDate: '45000' }, 'asOfDate'],
+    ['words with a digit', { asOfDate: 'junk 5' }, 'asOfDate'],
+    ['a year with an extra digit', { asOfDate: '10/13/20260' }, 'asOfDate'],
+    ['the form JavaScript writes such a year in', { asOfDate: '+020260-10-13T04:00:00.000Z' }, 'asOfDate'],
+    ['a year nobody has a report for', { asOfDate: '0026-10-13' }, 'asOfDate'],
+    ['a European amount', { d90plus: '1.200,00' }, 'd90plus'],
+    ['an amount that could be 12.5 or 12,500', { d90plus: '12.500' }, 'd90plus'],
+    ['a comma in the wrong place', { d90plus: '12,50' }, 'd90plus'],
+    ['two numbers', { d90plus: '12 500' }, 'd90plus'],
+    ['a code', { d90plus: '0x1F4' }, 'd90plus'],
+    ['two amounts', { d90plus: '$100 $200' }, 'd90plus'],
+    ['two amounts run together', { d90plus: '100$200' }, 'd90plus'],
+    ['a list of amounts', { d90plus: '100, 200' }, 'd90plus'],
+    ['a time with no time zone', { asOfDate: '2026-10-13T23:30' }, 'asOfDate'],
+    ['a time that is the next day in UTC', { asOfDate: '2026-10-13T23:30:00-05:00' }, 'asOfDate'],
+    ['a source file that is not text', { sourceFile: 7 }, 'sourceFile'],
+  ])('refuses a saved balance holding %s, naming the tenant and the field', (_label, bad, field) => {
+    const p = join(dir, 'one-bad-value.json');
+    writeFileSync(p, JSON.stringify({ tenantArrears: { l1: { ...owes, ...bad }, l2: owes } }));
+    const result = evaluateOverlayPrecondition(p);
+    if (!result.refuse) throw new Error('expected refusal');
+    expect(result.reason).toContain('tenantArrears "l1"');
+    expect(result.reason).toContain(field);
+    expect(result.reason).not.toContain('"l2"');
+    expect(result.reason).not.toContain('12,500');
+    expect(() => overlayHealthAt(p)).toThrow(/tenantArrears "l1"/);
+  });
+
+  it('refuses a balance with no amounts at all, and an unreadable budget or market rent', () => {
+    const p = join(dir, 'one-bad-value.json');
+    for (const [body, want] of [
+      [{ tenantArrears: { l1: {}, l2: owes } }, 'tenantArrears "l1"'],
+      [{ noiBudgets: { p1: '1.2M', p2: 5 } }, 'noiBudgets "p1"'],
+      [{ marketRents: { p1: [12], p2: 5 } }, 'marketRents "p1"'],
+    ] as const) {
+      writeFileSync(p, JSON.stringify(body));
+      const result = evaluateOverlayPrecondition(p);
+      if (!result.refuse) throw new Error('expected refusal');
+      expect(result.reason).toContain(want);
+    }
+  });
+
+  it('names a few damaged values, then counts the rest', () => {
+    const p = join(dir, 'many-bad-values.json');
+    writeFileSync(p, JSON.stringify({ tenantArrears: Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`t${i}`, { d30: 'x' }])) }));
+    const result = evaluateOverlayPrecondition(p);
+    if (!result.refuse) throw new Error('expected refusal');
+    expect(result.reason).toMatch(/and 25 more/);
+  });
+
+  it('still accepts what a hand edit or an export really holds', () => {
+    const p = join(dir, 'readable.json');
+    writeFileSync(p, JSON.stringify({
+      tenantArrears: {
+        credit: { d30: -250, d60: 0, d90: 0, d90plus: 0 },
+        text: { d30: '$12,500', d60: '1,200.00', d90: '(300)', d90plus: '0' },
+        dashes: { d30: '-', d60: '$ -', d90: '\u2013', d90plus: ' $ 1,234,567.89 ' },
+        signs: { d30: '-$1,200', d60: '($1,200)', d90: '$(1,200.00)', d90plus: '+.5' },
+        spaced: { d30: ' $ 1,200.50 ', d60: '$ (300)', d90: '- $5', d90plus: '0.500' },
+        partial: { d90plus: 900 },
+        undated: { ...owes, asOfDate: null, sourceFile: null },
+        dated: { ...owes, asOfDate: '2026-10-31', sourceFile: 'a.pdf' },
+        stamped: { ...owes, asOfDate: '2028-02-29T00:00:00.000Z' },
+        us: { ...owes, asOfDate: '10/31/2026' },
+      },
+      noiBudgets: { p1: -5, p2: '12,500', p3: 0 },
+      marketRents: { p1: '$9.50' },
+    }));
+    const result = evaluateOverlayPrecondition(p, { expectEnriched: true });
+    if (result.refuse) throw new Error(result.reason);
+    expect(result.overlay.tenantArrears).toMatchObject({ credit: { d30: 0 }, text: { d30: 12500, d60: 1200, d90: 0 }, dashes: { d30: 0, d60: 0, d90: 0, d90plus: 1234567.89 }, signs: { d30: 0, d60: 0, d90: 0, d90plus: 0.5 }, spaced: { d30: 1200.5, d60: 0, d90: 0, d90plus: 0.5 }, partial: { d30: 0, d90plus: 900 } });
+  });
+
+  it('reads one day written two ways as the same day, whatever the machine\'s time zone', () => {
+    const p = join(dir, 'same-day.json');
+    writeFileSync(p, JSON.stringify({ tenantArrears: { a: { ...owes, asOfDate: '12/5/2026' }, b: { ...owes, asOfDate: '2026-12-05' } } }));
+    const result = evaluateOverlayPrecondition(p);
+    if (result.refuse) throw new Error(result.reason);
+    const { a, b } = result.overlay.tenantArrears;
+    expect(a!.asOfDate).toEqual(new Date('2026-12-05T00:00:00.000Z'));
+    expect(b!.asOfDate).toEqual(a!.asOfDate);
+  });
+
+  it('hands back the overlay it judged, so a caller never has to read the file a second time', () => {
+    const p = join(dir, 'judged.json');
+    writeFileSync(p, JSON.stringify({ tenantArrears: { l1: owes } }));
+    const result = evaluateOverlayPrecondition(p);
+    expect(result).toMatchObject({ refuse: false, overlay: { tenantArrears: { l1: owes }, tasks: [], leaseRunAssumptions: {} } });
+  });
+
   it('treats a non-null SCALAR domain as empty, not as enrichment', () => {
     const p = join(dir, 'scalar-domain.json');
     writeFileSync(p, '{"tenantArrears":0}');
@@ -520,6 +649,13 @@ describe('overlay guard — call-site shape (regression cover for the guard, not
     expect(src).toMatch(/overlayCheck\.refuse/);
   });
 
+  // loadOverlay() fails open: a lock on a second read would hand the writer an EMPTY overlay to save.
+  it.each(WRITERS)('%s uses the overlay that was judged, never a second fail-open read', (rel) => {
+    const src = readFileSync(join(repoRoot, rel), 'utf8');
+    expect(src).toMatch(/const overlay = overlayCheck\.overlay;/);
+    expect(src).not.toMatch(/=\s*loadOverlay\(/);
+  });
+
   it.each(WRITERS)('%s no longer wraps the overlay guard in an existsSync() that skips a missing file', (rel) => {
     const src = readFileSync(join(repoRoot, rel), 'utf8');
     expect(src).not.toMatch(/if\s*\(\s*existsSync\(\s*rawOverlayPath\s*\)\s*\)/);
@@ -541,6 +677,15 @@ describe('overlay guard — call-site shape (regression cover for the guard, not
       expect(readFileSync(join(repoRoot, rel), 'utf8')).not.toMatch(/expectEnriched:\s*true/);
     },
   );
+
+  // The evidence file decides which balances later sweeps may clear. Written ahead of a save that is then
+  // refused, it described a report whose balances were never imported (refute wf_a78b7a72-9d9).
+  it('ar-import-headless judges the save before it writes the all-tenants evidence', () => {
+    const src = readFileSync(join(repoRoot, 'scripts/ar-import-headless.ts'), 'utf8');
+    const judged = src.indexOf('publishableText({ ...overlay, tenantArrears: afterSweep })');
+    expect(judged).toBeGreaterThan(0);
+    expect(judged).toBeLessThan(src.indexOf('saveEvidence(EVIDENCE, outcome.evidence)'));
+  });
 
   // I6: importing a CLI script must never run main(). tests/setup.ts points OVERLAY_PATH at a
   // sandbox path that is never created, so an unguarded main() would now hit the overlay refusal

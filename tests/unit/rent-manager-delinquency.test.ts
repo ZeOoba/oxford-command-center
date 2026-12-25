@@ -36,6 +36,8 @@ describe('parseAsOfDateFromText', () => {
   });
   it('returns null for a date that does not round-trip (e.g. day 45)', () => {
     expect(parseAsOfDateFromText('Current tenants as of 13/45/26')).toBeNull();
+    // A mistyped year would outrank every genuine report after it.
+    for (const y of ['2206', '1926', '226']) expect(parseAsOfDateFromText(`All tenants as of 10/13/${y}`)).toBeNull();
   });
 });
 

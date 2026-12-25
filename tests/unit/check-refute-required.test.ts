@@ -294,6 +294,8 @@ describe('check-refute-required — financial-source classification', () => {
     expect(isFinancialSourcePath('src/data/public-deals.ts')).toBe(true);
     expect(isFinancialSourcePath('src/brain/replacement-cost.ts')).toBe(true);
     expect(isFinancialSourcePath('src/lib/rct-adjust.ts')).toBe(true); // RCT v3.2 shared Basis-divisor arithmetic
+    // What every overlay writer accepts as an amount or an as-of date.
+    for (const p of ['src/lib/money.ts', 'src/lib/as-of-date.ts', 'src/contracts/quickbooks.ts']) expect(isFinancialSourcePath(p)).toBe(true);
   });
   it('flags the deal + common contracts (deal economics, confidential flag, Market enum)', () => {
     expect(isFinancialSourcePath('src/contracts/deal.ts')).toBe(true);

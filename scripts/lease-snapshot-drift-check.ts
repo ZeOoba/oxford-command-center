@@ -27,7 +27,7 @@ import type { M365TasksDegradation } from '../server/sources/m365-tasks';
 import { loadEnvFile } from '../server/load-env';
 import { workbookPath, SNAPSHOT_PATH } from '../server/config';
 import { renameSyncWithRetry } from '../server/lib/rename-retry';
-import { loadOverlay, applyOverlay, overlayPath, evaluateOverlayPrecondition } from '../server/overlay';
+import { applyOverlay, overlayPath, evaluateOverlayPrecondition } from '../server/overlay';
 import { loadArOnlyLeasesOrWarn } from '../server/ar/ar-only-leases';
 import { evaluateAnomalyFloor as evaluateAnomalyFloorCore } from '../server/anomaly-floor';
 import { checkSnapshot, withRuntimeFlags } from '../server/reconcile-runtime';
@@ -834,7 +834,7 @@ async function main() {
   // refresh(), which persists applyOverlay(snapshot, overlay)), not the raw parse -- writing the
   // raw parse here would silently zero out real tenantArrears/renewalStages/marketRents/noiBudgets
   // data on every scheduled run (a mandatory adversarial review round caught this).
-  const overlay = loadOverlay();
+  const overlay = overlayCheck.overlay;
   const merged = applyOverlay(snapshot, overlay, loadArOnlyLeasesOrWarn());
   // quickbooks is SERVER-ATTACHED (server/brain.ts calls loadQuickbooks() itself; parseWorkbook/
   // applyOverlay never touch it), and the contract defaults it to null. Without this step this CLI

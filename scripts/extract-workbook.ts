@@ -6,7 +6,7 @@ import { noiTotalSummary } from '../src/analytics/noi-incomplete';
 import { incompleteGovernorRows } from '../src/analytics/governor-inputs';
 import { loadEnvFile } from '../server/load-env';
 import { workbookPath, SNAPSHOT_PATH } from '../server/config';
-import { loadOverlay, applyOverlay, overlayPath, evaluateOverlayPrecondition } from '../server/overlay';
+import { applyOverlay, overlayPath, evaluateOverlayPrecondition } from '../server/overlay';
 import { loadArOnlyLeasesOrWarn } from '../server/ar/ar-only-leases';
 import { withRuntimeFlags } from '../server/reconcile-runtime';
 import { computeDrift, driftAlertsLine, evaluateAnomalyFloor, evaluateReconciliationGate, formatDriftReport, loadPrevious, requireLiveDealsSource, requireLiveM365Source, type DriftLeaseView } from './lease-snapshot-drift-check';
@@ -73,7 +73,7 @@ async function main() {
   // regenerates "the same as `npm run extract`" -- that was false until this fix; keep both
   // regeneration tools in sync going forward, since whichever one runs last against
   // data/snapshots/portfolio.json wins).
-  const overlay = loadOverlay();
+  const overlay = overlayCheck.overlay;
   const merged = applyOverlay(snapshot, overlay, loadArOnlyLeasesOrWarn());
   // quickbooks is SERVER-ATTACHED (server/brain.ts calls loadQuickbooks() itself; parseWorkbook/
   // applyOverlay never touch it), and the contract defaults it to null. Without this step this CLI

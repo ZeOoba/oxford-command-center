@@ -60,10 +60,9 @@
  * `npm run dev` is up is carried forward by the next UI action rather than erased. The remaining
  * window is THIS script's own: it reads the overlay, computes, then saves the whole object through
  * saveOverlay, which takes its identity baseline only at save time and does not re-check before the
- * first rename. A server write-back published anywhere from loadOverlay() below through that rename
- * is overwritten. It also still reads the file twice (precondition, then loadOverlay, which fails
- * open to EMPTY on a lock between the two). Moving this script onto mutateOverlay closes both; until
- * then, stopping the server for a sweep removes the window entirely.
+ * first rename. A server write-back published anywhere from the overlay check below through that
+ * rename is overwritten. Moving this script onto mutateOverlay closes it; until then, stopping the
+ * server for a sweep removes the window entirely.
  *
  * If the overlay write itself fails (disk/permissions), the run does NOT patch the snapshot, archive
  * the inbox PDFs, or report success — see main()'s overlayWriteFailed branch.
@@ -99,7 +98,7 @@ import { isDeadLease } from '../server/ar/lease-liveness';
 import { partitionArRows, type ArReviewRow } from '../server/ar/partition-confidence';
 import { loadCache, saveCache, cacheKey, pastCacheKey } from '../server/ar/mapping-cache';
 import { arOnlyOutsideRoster, arOnlyUnitLeases, loadArOnlyLeases } from '../server/ar/ar-only-leases';
-import { loadOverlay, saveOverlay, overlayPath, evaluateOverlayPrecondition } from '../server/overlay';
+import { saveOverlay, overlayPath, evaluateOverlayPrecondition, publishableText } from '../server/overlay';
 import { deriveArBalances } from '../server/ar/derive-ar-balances';
 import { renameSyncWithRetry } from '../server/lib/rename-retry';
 import { SNAPSHOT_PATH } from '../server/config';
@@ -266,7 +265,7 @@ export async function scanRentManagerReports(files: readonly string[]): Promise<
       }
       const parsed = parseRentManagerWorksheet(ws);
       if (parsed.unsupportedReason || parsed.asOfDate === null || parsed.audience === null) {
-        entries.set(file, [{ kind: 'unusable', reason: `rent-manager-delinquency: ${parsed.unsupportedReason ?? 'no as-of line'}` }]);
+        entries.set(file, [{ kind: 'unusable', reason: `rent-manager-delinquency: ${parsed.unsupportedReason ?? 'no as-of line with a real date in 2000-2099'}` }]);
         continue;
       }
       const sha256 = createHash('sha256').update(readFileSync(file)).digest('hex');
@@ -974,22 +973,12 @@ async function main(): Promise<void> {
   // exports are pulled by hand, often one property at a time. Gate on any report having been
   // successfully parsed this sweep, regardless of row count.
   if (reports.length > 0) {
-    // Refute round 3/edges: loadOverlay() silently returns a clean/empty overlay on unparseable JSON
-    // — a defensible default for a UI-driven mutation (a human would immediately notice an empty
-    // app), but this feed is an UNATTENDED scheduled writer: loadOverlay-reset → merge this sweep's
-    // arrears → saveOverlay would atomically cement a hand-edit typo (overlay.json is a documented
-    // manual-entry surface) into a TOTAL wipe of every other overlay map — deal stages, tasks, NOI
-    // budgets, everything — with exit 0. Pre-check the raw file BEFORE loadOverlay touches it and
-    // abort loudly (leaving PDFs in place, same as the empty-lease-roster halt above) rather than
-    // silently amplifying a read-side corruption into a write-side one. Scoped entirely to this
-    // script's own write path — loadOverlay itself, and every other overlay consumer, is unchanged.
-    // Pre-flight overlay check — the HIGHEST-consequence copy in the codebase. Unlike the
-    // drift-check/extract writers (which only zero enrichment in a regenerable snapshot), this
-    // script's save path writes straight back to the canonical overlay.json mutation store, so a
-    // loadOverlay-reset → merge → saveOverlay would atomically cement a bad read into a TOTAL wipe
-    // of every overlay map (deal stages, tasks, NOI budgets) with exit 0 — and overlay.json is
-    // gitignored, so there is no git history to recover it from. Abort loudly, leaving PDFs in
-    // place (same as the empty-lease-roster halt above). Shared evaluator: server/overlay.ts.
+    // Overlay check — the HIGHEST-consequence copy in the codebase. Unlike the drift-check/extract
+    // writers (which only zero enrichment in a regenerable snapshot), this unattended script saves
+    // straight back to the canonical overlay.json, which is gitignored and has no history. Never
+    // loadOverlay() here: it returns an EMPTY overlay on any error, and saving that would wipe every
+    // overlay map (deal stages, tasks, NOI budgets) with exit 0. Abort loudly, leaving PDFs in place
+    // (same as the empty-lease-roster halt above). Shared evaluator: server/overlay.ts.
     // The evaluator's own reason is surfaced verbatim: a previously-appended "would amplify into a
     // full overlay reset on save" clause was FALSE for the missing-file case (there is no overlay
     // to reset), and each reason already states its own consequence.
@@ -1000,7 +989,7 @@ async function main(): Promise<void> {
     if (overlayCheck.refuse) {
       throw new Error(overlayCheck.reason);
     }
-    const overlay = loadOverlay();
+    const overlay = overlayCheck.overlay;
     // Multi-unit rows within ONE report were already summed upstream (partition → mergeByLease). Across
     // reports, and against what is on file, everything is worked through in report-date order
     // (apply-reports.ts): the latest as-of supersedes, and a report older than the record never does
@@ -1094,9 +1083,12 @@ async function main(): Promise<void> {
     // paid-off ghosts silently disabled collections alerting portfolio-wide. Zero-stamp them
     // instead — the read model already treats an all-zero record as "checked, current"
     // (server/ar/derive-ar-balances.ts). applyReports works out each date's clears after its writes.
+    const afterSweep = { ...overlay.tenantArrears, ...outcome.changed };
+    // Throws, with nothing written yet, if the balances could not be saved: evidence of a report whose balances
+    // were refused would let a later sweep clear a debt (refute wf_a78b7a72-9d9).
+    publishableText({ ...overlay, tenantArrears: afterSweep });
     // Saved before the balances: if this fails nothing is written and the files stay in the inbox.
     if (reports.some((r) => r.audience === 'all' && r.asOfDate !== null)) saveEvidence(EVIDENCE, outcome.evidence);
-    const afterSweep = { ...overlay.tenantArrears, ...outcome.changed };
     const held = outcome.held.filter((id) => Math.round(rowTotal(afterSweep[id]!) * 100) !== 0).map((id) => `${id} (${dollars(afterSweep[id]!)})`);
     if (held.length > 0) {
       console.log(
@@ -1130,7 +1122,7 @@ async function main(): Promise<void> {
         // shows the numbers, and the NEXT Brain refresh would revert them with the source PDFs
         // already moved out of the inbox (nothing left to retry from).
         overlayWriteFailed = true;
-        console.error('  ✗ FATAL: overlay save failed (disk/permissions) — the canonical write did NOT happen.');
+        console.error('  ✗ FATAL: overlay save failed (a locked file, disk or permissions, or the reason printed above) — the canonical write did NOT happen.');
       } else {
         patchSnapshot(outcome.changed);
         writtenCount = outcome.written.length;

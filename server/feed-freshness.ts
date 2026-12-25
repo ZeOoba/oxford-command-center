@@ -92,7 +92,7 @@ const META: Record<FeedId, { label: string; fix: string }> = {
   },
   overlay: {
     label: 'Overlay (write-backs)',
-    fix: 'data/overlay.json is absent or unreadable, so write-back enrichment (arrears, renewal stages, comps) is merging empty. Restore it from the live checkout or a backup',
+    fix: 'If the message names damaged entries or sections, correct only those in data/overlay.json: restoring a backup would lose newer edits. If the file is missing or cannot be read at all, restore it from the live checkout or a backup',
   },
   taxRegister: {
     label: 'Tax assessments (oldest property\'s latest valuation or tax year)',
