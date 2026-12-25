@@ -162,6 +162,14 @@ function ownParts(text: string, towns: ReadonlySet<string>): string[] {
   return kept.length === 0 && all.length === 1 && parts[0] === all[0] ? parts : kept; // the whole title is one word
 }
 
+/** Words people drop from the end of a deal's name: "Kestrel" for "Kestrel Commerce Center Phase II". */
+const DESCRIPTOR = new Set([...PROPERTY_NOUN, ...'park parks yard commerce corporate office complex campus property properties site assemblage package phase bldg llc lp inc corp co ii iii iv v'.split(' ')]);
+function bareName(name: string): string {
+  const words = name.replace(/^(?:the|project)\s+/i, '').split(/[\s,]+/).filter(Boolean);
+  while (words.length > 1 && tokens(words.at(-1)!).every((w) => DESCRIPTOR.has(w) || /^\d{1,2}$/.test(w))) words.pop();
+  return words.join(' ');
+}
+
 const ALIAS = /^(?:f\/?k\/?a|a\/?k\/?a|d\/?b\/?a|formerly)\.?\s+/i;
 
 /**
@@ -201,7 +209,8 @@ export function shortDealNames(d: Deal, confirmed: ReadonlySet<string>): string[
   return [...new Set(groups.filter((g, i) => i === 0 || g.extra || !named || !isTown(g.text)).flatMap(({ text }) => {
     const name = text.replace(ALIAS, '');
     const short = name.replace(/^project\s+/i, '').replace(/,?\s+(?:llc|lp|inc|corp|co|ii|iii|iv|\d{1,2})\.?$/i, '');
-    return here.has(phrase(short)) ? [name] : [name, short]; // "Columbus 2" in Columbus
+    // Not the deal's own town: "Columbus 2" or "Columbus Portfolio" in Columbus.
+    return [name, ...[short, numberedStreet(name) ? name : bareName(name)].filter((x) => !here.has(phrase(x)))];
   }))].filter(distinct);
 }
 

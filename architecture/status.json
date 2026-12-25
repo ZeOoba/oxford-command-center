@@ -6,7 +6,7 @@
     "blocked_by": null,
     "review_needed": true,
     "detail": "Second to sixth review fixes 2026-12-24: street matcher in server/ai/confidential-street.ts, which also matches a deal by its bare name and drops a town only when an owned property name, public deal address or market field confirms it and the deal itself uses it as a town; the warranty merge moved unchanged from src/modules/property-condition/clock.ts to src/analytics/asset-clock.ts so the server shares it. Architect-owned edit: server/index.ts, one import and one runAgent option (warehouse: warehouseToolset(warehouseDbPath)). Acknowledged: Gabriel (architect) approved that edit in-turn 2026-12-24. architecture/system-overview.md tool count updated to match. Merge awaits Gabriel.",
-    "last_updated": "2026-12-25T02:00:00Z"
+    "last_updated": "2026-12-25T03:00:00Z"
   },
   "acq-ruleset-irr-addons": {
     "agent_role": "Engineering (Claude Code), acquisition engine, Gabriel-directed 2026-12-19 ('Port all add-ons')",
