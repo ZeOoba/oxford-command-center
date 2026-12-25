@@ -29,7 +29,8 @@ const STATE_PART = new RegExp(`^(?:${ST})\\.?(?: \\d{5}(?:-\\d{4})?)?$`);
 const STATE_END = new RegExp(` (?:(?:${ST})\\.? \\d{5}(?:-\\d{4})?|(?!CT|NE)(?:${ST})\\.?)$`);
 /** Words that do not say which deal, in a deal's NAME. */
 const COMMON_NAME = new Set(('holdings llc lp inc corp company partners group realty capital fund phase deal new old office land retail storage logistics distribution ' +
-  'multifamily multi tenant single acquisition opportunity off market light class value add shallow bay').split(' '));
+  'multifamily multi tenant single acquisition opportunity off market light class value add shallow bay ' +
+  'vacant leased leasing listing listed package hold solar nnn net sale leaseback auction update revised cbre jll colliers').split(' '));
 /** A part holding one of these names a property, not a town. */
 const PROPERTY_NOUN = new Set('center centre commons portfolio industrial flex warehouse plaza building buildings business crossing logistics distribution storage'.split(' '));
 const ORDINALS = 'zeroth first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth thirteenth fourteenth fifteenth sixteenth seventeenth eighteenth nineteenth twentieth'.split(' ');
@@ -132,7 +133,7 @@ function townsAt(address: string): string[] {
   });
 }
 const marketTown = (d: Deal): string | undefined => {
-  const market = d.market ? partsOf(d.market)[0]?.replace(STATE_END, '') : undefined;
+  const market = d.market ? partsOf(d.market)[0]?.replace(STATE_END, '').replace(/ MSA$/i, '') : undefined;
   return market && townLike(market) ? phrase(market) : undefined;
 };
 
@@ -173,27 +174,34 @@ export function shortDealNames(d: Deal, confirmed: ReadonlySet<string>): string[
   const towns = townsOf(d, confirmed);
   const here = new Set([...towns, ...townsAt(d.location ?? '')]);
   // Commas join a name ("Smith, Jones Portfolio") as often as they end one, so they split only before a town or street.
-  const groups = d.name.split(/\s[-–—/]\s|[–—|()\n:]/).filter((g) => g.trim()).map((g, i) => {
+  const groups = d.name.split(/\s[-–—/]+\s|[–—|()[\]\n:;•@]/).filter((g) => g.trim()).flatMap((g, i) => {
     let raw = g.split(',').map((x) => x.replace(/\s+/g, ' ').trim()).filter(Boolean);
     const street = raw.findIndex((x, j) => j > 0 && numberedStreet(x));
     const had = raw.length;
     if (street > 0) raw = raw.slice(0, street);
-    while (raw.length > 0 && ((had > 1 && isState(raw.at(-1))) || (raw.length + i > 1 && isCounty(raw.at(-1)!)))) raw.pop();
+    while (raw.length > 0 && ((had + i > 1 && isState(raw.at(-1))) || (raw.length + i > 1 && isCounty(raw.at(-1)!)))) raw.pop();
     let tail = street < 0 && raw.length < had;
     const end = raw.at(-1);
     if (end && STATE_END.test(end) && !/\d/.test(end)) { raw[raw.length - 1] = end.replace(STATE_END, ''); tail = true; }
     while (raw.length > 1 && !distinct(raw[0]!)) { raw.shift(); tail = false; } // "Bldg 3, Kestrel Portfolio, OH"
     const last = raw.at(-1);
-    if (raw.length > 1 && last && (towns.has(phrase(last)) || (tail && townLike(last)))) {
+    if (raw.length > 1 && last && (confirmed.has(phrase(last)) || here.has(phrase(last)) || (tail && townLike(last)))) {
       raw.pop();
-      return { text: raw.join(', '), sure: true };
+      return [{ text: raw.join(', '), sure: true, extra: false }];
     }
     // A lone part before a state may be the town or, when the title opens with the town, the name.
-    return { text: raw.join(', '), sure: raw.length !== 1 || !(towns.has(phrase(raw[0]!)) || (tail && townLike(raw[0]!))) };
+    const whole = { text: raw.join(', '), sure: raw.length !== 1 || !(towns.has(phrase(raw[0]!)) || (tail && townLike(raw[0]!))), extra: false };
+    // "Kestrel, Hilliard" where nothing confirms Hilliard: it may be a town, so "Kestrel" counts as well.
+    return raw.length > 1 && last && townLike(last) ? [whole, { text: raw.slice(0, -1).join(', '), sure: false, extra: true }] : [whole];
   }).filter((g) => distinct(g.text) && (g.sure || !here.has(phrase(g.text))));
-  return [...new Set(groups.flatMap(({ text }) => {
+  // After a name that is no town itself, a lone town is only where the deal is: "Kestrel — Exampleville".
+  const isTown = (x: string): boolean => confirmed.has(phrase(x)) || here.has(phrase(x));
+  const lead = groups[0]?.text;
+  const named = lead !== undefined && !numberedStreet(lead) && !isTown(lead);
+  return [...new Set(groups.filter((g, i) => i === 0 || g.extra || !named || !isTown(g.text)).flatMap(({ text }) => {
     const name = text.replace(ALIAS, '');
-    return [name, name.replace(/^project\s+/i, '').replace(/,?\s+(?:llc|lp|inc|corp|co|ii|iii|iv|\d{1,2})\.?$/i, '')];
+    const short = name.replace(/^project\s+/i, '').replace(/,?\s+(?:llc|lp|inc|corp|co|ii|iii|iv|\d{1,2})\.?$/i, '');
+    return here.has(phrase(short)) ? [name] : [name, short]; // "Columbus 2" in Columbus
   }))].filter(distinct);
 }
 
