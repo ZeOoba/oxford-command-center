@@ -18,6 +18,8 @@
 import { describe, it, expect, vi } from 'vitest';
 import type { PortfolioSnapshot } from '../../src/contracts/index';
 import { confidentialScope, runTool } from '../../server/ai/tools';
+import { CANON_PROPERTIES } from '../../server/warehouse/property-master';
+import { OWNED_OFF_WORKBOOK } from '../../server/warehouse/insurance-property-map';
 import { runAgent, CONFIDENTIALITY_GUARD_UNAVAILABLE_MESSAGE, type AgentEvent } from '../../server/ai/agent';
 
 /** A deal name that must never reach the API, plus the shortName the alert titles actually use. */
@@ -480,7 +482,7 @@ describe('everyday names of a deal titled "Name — City, ST"', () => {
     const DOWN = { dataQuality: [{ severity: 'error', entity: 'deals', field: 'pipeline', issue: 'x' }] };
 
     it('a policy that is not matched to an owned property leaves no title, ref or count, in an outage too', () => {
-      const unmatched = [policy('ins-sample-pckg', '4410 Sample Rd'), policy('ins-etcpoa-pckg', 'Road association'), policy('x9', 'Kestrel Yard'), policy('ins-1851southclub-flt', 'Sample solar')];
+      const unmatched = [policy('ins-sample-pckg', '4410 Sample Rd'), policy('ins-etcpoa-pckg', 'Road association'), policy('x9', 'Kestrel Yard')];
       for (const over of [{}, { deals: [] }, DOWN]) {
         const none = alerts([], over);
         expect(alerts(unmatched, over)).toEqual(none);
@@ -493,6 +495,33 @@ describe('everyday names of a deal titled "Name — City, ST"', () => {
       expect(titles(alerts([policy('ins-29000info-pckg', 'Info Ln, bundled with Sample')]))).toEqual(want);
       expect(titles(alerts([policy('row-7', '29000 Information Lane - Easton, MD')]))).toEqual(want); // by exact name when the key says nothing
       expect(titles(alerts([policy('row-7', '29000 Information')]))).toEqual([]);
+      for (const cell of ['29000 Information Lane, Easton MD 21601', '29000 Information Lane, Easton MD 21601-0001 (Bldg + land)', '29000 Information Lane, Easton MD (Sample)']) {
+        expect(titles(alerts([policy('row-7', cell)])), cell).toEqual(want);
+      }
+      expect(titles(alerts([policy('row-7', '29000 Information Lane, Easton MD 21601 and Sample')]))).toEqual([]);
+    });
+
+    it('a cell that fits two owned names once shortened matches neither', () => {
+      const p = makeSnap().properties[0]!;
+      const properties = [{ ...p, id: 'a', name: '9 Owned Way, Testville (Bldg A)' }, { ...p, id: 'b', name: '9 Owned Way, Testville (Bldg B)' }];
+      expect(titles(alerts([policy('row-7', '9 Owned Way, Testville')], { properties }))).toEqual([]);
+      expect(titles(alerts([policy('row-7', '9 Owned Way, Testville (Bldg B)')], { properties }))).toEqual(['Policy expired — 9 Owned Way, Testville (Bldg B) · Package']);
+    });
+
+    it('an owned interest that has no workbook property row keeps its alerts, under its property-master name', () => {
+      const solar = CANON_PROPERTIES.find((x) => x.id === '1851-s-club-solar')!;
+      expect(solar.ownershipStatus).toBe('active');
+      expect(titles(alerts([policy('ins-1851southclub-flt', 'typed', { status: 'Cancelled' })]))).toEqual([`Policy cancelled — ${solar.name} · Package`]);
+      for (const [id, name] of OWNED_OFF_WORKBOOK) expect(CANON_PROPERTIES.find((x) => x.id === id)).toMatchObject({ name, ownershipStatus: 'active' });
+    });
+
+    it('every call names the owned properties with no matched policy, and never a withheld one', () => {
+      const missing = (r: ReturnType<typeof alerts>) => (r.data as { noMatchedPolicyFor: string[] }).noMatchedPolicyFor;
+      const solar = [...OWNED_OFF_WORKBOOK.values()];
+      expect(missing(alerts([]))).toEqual(['29000 Information Lane, Easton MD', ...solar]);
+      expect(missing(alerts([policy('x9', 'Kestrel Yard')]))).toEqual(['29000 Information Lane, Easton MD', ...solar]);
+      expect(missing(alerts([policy('ins-29000info-pckg', 'x', { status: 'Current' }), policy('ins-1851southclub-flt', 'x')]))).toEqual([]);
+      expect((alerts([]).data as Alerts).coverage).toMatch(/may still have a lapsed policy/);
     });
 
     it('typed coverage and carrier are dropped when they point at a deal, and in an outage', () => {
@@ -507,12 +536,13 @@ describe('everyday names of a deal titled "Name — City, ST"', () => {
   it('get_loans sends a loan status from a fixed list, never the typed cell', () => {
     const s = kestrel();
     const UNCLEAR = 'unclear, may have ended; the Debt screen shows it as typed';
+    const ACTIVE_MORE = 'active; more is typed on the Debt screen';
     const SEVERAL = 'more than one term typed; the Debt screen shows it as typed';
     const statuses: Array<[string | null, string | null]> = [
       ['Interest Only; payoff when Kestrel Ridge closes', 'interest only'], ['Balloon - see Sample deal', 'balloon'], ['Amortizing', 'amortizing'], ['IO', 'interest only'], ['Int Only', 'interest only'],
       ['Refinanced with Sample proceeds', 'ended (paid off, refinanced or similar)'], ['Waiting on Sample', 'other; the Debt screen shows it as typed'], ['Closed-End', 'closed end'], [null, null],
       ['Int Only - Paid Off 2025', 'ended (paid off, refinanced or similar)'], ['Balloon paid off', UNCLEAR], ['Bridge (repaid)', UNCLEAR], ['Active - refinanced 2025', UNCLEAR],
-      ['IO expired 2025; amortizing', SEVERAL], ['Amortizing, balloon 2027', SEVERAL], ['Active, interest only', 'interest only'], ['Balloon Due Feb-27', 'balloon'], ['Active', 'active'], [' ', null],
+      ['IO expired 2025; amortizing', SEVERAL], ['Amortizing, balloon 2027', SEVERAL], ['Active, interest only', ACTIVE_MORE], ['Active - no balloon', ACTIVE_MORE], ['Active - IO period expired', ACTIVE_MORE], ['Balloon Due Feb-27', 'balloon'], ['Active', 'active'], [' ', null],
     ];
     s.loans = statuses.map(([status], i) => ({ ...collisionLoan(), id: `l${i}`, name: `Loan ${i}`, status })) as never;
     const d = runTool('get_loans', s, {}).data as { loans: Array<{ status: string | null }> };

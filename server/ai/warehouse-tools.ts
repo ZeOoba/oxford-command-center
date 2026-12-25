@@ -687,7 +687,7 @@ const warrantyOrder = (a: ClockScheduleRow, b: ClockScheduleRow): number =>
   WARRANTY_RANK[a.warrantyStatus] - WARRANTY_RANK[b.warrantyStatus] || (a.warrantyEndYear ?? 9999) - (b.warrantyEndYear ?? 9999) ||
   byText(a.propertyKey, b.propertyKey) || byText(a.component, b.component) || (a.installYear ?? 0) - (b.installYear ?? 0);
 
-/** Repeats a pass until it adds nothing, so the order of the curated file cannot change the result. */
+/** Repeats a pass until it adds nothing, so a chain of curated facts is followed whatever order the file lists it in. */
 function untilStable(size: () => number, pass: () => void): void {
   for (let before = -1; before !== size();) {
     before = size();

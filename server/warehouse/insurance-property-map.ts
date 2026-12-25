@@ -19,6 +19,9 @@ const STEM_TO_MASTER: Record<string, string> = {
   '9620state350': '9620-e-state-route-350-raytown-mo',
   fvc: 'sepich-portfolio-columbus-oh-8-props',
 };
+/** Owned interests with no row on the workbook's property sheet, by property_master name, for callers that have only
+ *  the snapshot. A test holds these to property_master. */
+export const OWNED_OFF_WORKBOOK: ReadonlyMap<string, string> = new Map([['1851-s-club-solar', '1851 S Club — Solar (25% roof project)']]);
 /** Insured locations with no property_master row (label only). */
 const STEM_LABEL_ONLY: Record<string, string> = {
   etcpoa: 'Airport Road, Easton MD (ETC POA)',

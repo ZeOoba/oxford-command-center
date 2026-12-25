@@ -46,7 +46,9 @@ export function loanStatusLabel(status: string | null): string | null {
   if (!STARTS_KNOWN.test(text)) return 'other; the Debt screen shows it as typed';
   if (KNOWN_TERMINAL_PATTERN.test(text)) return 'unclear, may have ended; the Debt screen shows it as typed';
   const types = STATUS_LABELS.filter(([re]) => re.test(text)).map(([, label]) => label);
-  return types.length > 1 ? 'more than one term typed; the Debt screen shows it as typed' : types[0] ?? 'active';
+  // After "Active" a type can be negated or over ("Active - no balloon"), so it is not taken as the loan's type.
+  if (text.startsWith('active')) return types.length > 0 ? 'active; more is typed on the Debt screen' : 'active';
+  return types.length > 1 ? 'more than one term typed; the Debt screen shows it as typed' : types[0]!;
 }
 
 /** The loan obligation has ended, so it is not debt. */

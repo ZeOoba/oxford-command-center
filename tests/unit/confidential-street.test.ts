@@ -179,6 +179,30 @@ describe('questions and documents', () => {
     for (const q of ['9 Sample 4410 SF', 'one of the Sample leases', 'sample 44', 'Unit 4410 at 9 Sample']) expect(spoken(deal, q, ['9 Sample Rd']), q).toBe(false);
   });
 
+  it.each([
+    ['4410 Fairmount Rd', '4410 Fair Mount Rd'], ['4410 Fairmount Rd', '4410 Fair Mount'], ['4410 Fair Mount Rd', '4410 Fairmount'], ['4410 Mount Sample Rd', 'Budget_MountSample4410'],
+    ['4410 Blue Mount Rd', 'the Blue Mount Rd deal'],
+  ])('Mount inside a street name is part of it: a deal at %s is caught in "%s"', (location, q) => {
+    expect(spoken({ location: `${location}, Exampleville, OH` }, q.replace(/([a-z])([A-Z])/g, '$1 $2'), ['9 Fairmount Rd', '9 Fair Mount Rd', '9 Red Mount Rd'])).toBe(true);
+  });
+
+  it('ordinary questions about an owned street are not read as a deal on it', () => {
+    for (const [location, owned, q] of [
+      ['4410 Blue Mount Rd', '4410 Blue Crow Rd', 'NOI at 4410 Blue Crow Rd?'], ['4410 Sample Rd', '9 Mount Sample Rd', 'Show Mount Sample Rd leases'],
+      ['4410 Sample Rd', '9 Sample Rd', 'The Sample Rd 4410 SF suite'], ['4410 Sample Rd', '9 Sample Rd', 'Sample Rd 4,410 square feet'.replace(',', '')], ['2025 Sample Rd', '9 Sample Rd', 'Sample Rd 2025 NOI'],
+      ['1 Sample Rd', '9 Sample Rd', 'Which one Sample Rd tenant is late?'], ['1 Sample Rd', '9 Sample Rd', 'Is there one Sample Rd lease left?'],
+      ['4410 N Sample St', '4410 S Sample St', 'NOI at 4410 S Sample St, east side?'], ['4410 N Sample St', '4410 Sample St', 'NOI at 4410 Sample St, east side?'],
+    ] as const) expect(spoken({ location: `${location}, Exampleville, OH` }, q, [`${owned}, Exampleville`]), q).toBe(false);
+    expect(spoken({ location: '4410 N Sample St, Exampleville, OH' }, 'NOI at 4410 Sample St N?', ['4410 Sample St, Exampleville'])).toBe(true);
+    expect(spoken({ location: '1 Sample Rd, Exampleville, OH' }, 'What is the price on One Sample?', ['9 Sample Rd'])).toBe(true);
+  });
+
+  it('a long pasted run of numbers still finds the address at its end', () => {
+    const run = Array.from({ length: 500 }, (_, i) => 100 + i).join(' ');
+    expect(spoken({ location: '4410 Sample Rd, Exampleville, OH' }, `${run} 4410 4420 Sample`)).toBe(true);
+    expect(spoken({ location: '4410 Sample Rd, Exampleville, OH' }, `${run} Sample`)).toBe(false);
+  });
+
   it('a spelled-out number leaves the everyday name of a deal alone', () => {
     expect(shortDealNames('One Kestrel Center — Exampleville, OH', new Set())).toEqual(['One Kestrel Center']);
   });

@@ -17,7 +17,7 @@ import { TOTAL_DEBT_BASIS, EXTERNAL_DEBT_BASIS, affiliateIncompleteNames, affili
 import { fmtUsdCompact, fmtPct } from '../../src/analytics/format';
 import { contractAnnualRent } from '../../src/analytics/lease-rent';
 import { loanStatusLabel } from '../../src/analytics/loan-status';
-import { resolveInsuranceProperty } from '../warehouse/insurance-property-map';
+import { OWNED_OFF_WORKBOOK, resolveInsuranceProperty } from '../warehouse/insurance-property-map';
 import { referenceDate } from '../config';
 
 /**
@@ -115,22 +115,32 @@ const withoutNotes = (s: PortfolioSnapshot): PortfolioSnapshot =>
   ({ ...s, deals: s.deals.map((d) => (d.nextAction ? { ...d, nextAction: NOTE_ON_FILE } : d)) });
 
 /** The same text on every call: a notice only when a policy is left out would disclose that one was. */
-const INSURANCE_ALERT_COVERAGE = 'Insurance alerts cover only policies matched to an owned property; the Insurance screen has them all.';
+const INSURANCE_ALERT_COVERAGE = 'Insurance alerts cover only policies matched to an owned property. A property under noMatchedPolicyFor may still have a lapsed policy; the Insurance screen has them all.';
+/** "29000 Information Lane, Easton MD 21601 (Bldg + land)" is the property's own name with a ZIP and a note after it. */
+const bareLabel = (x: string): string => labelKey(x.replace(/\s*\([^()]*\)\s*$/, '').replace(/,?\s+\d{5}(?:-\d{4})?\s*$/, ''));
 /** Only policies matched to an owned property, under that property's own name (Gabriel, 2026-12-24): the workbook's
  *  Property cell is typed and can name a deal. Typed coverage and carrier are dropped when they point at a deal, or
  *  when the deal list is incomplete and nothing could be checked. */
-function withOwnedInsurance(s: PortfolioSnapshot, conf: ReturnType<typeof confidentialScope>): PortfolioSnapshot {
-  const names = new Map(s.properties.map((p) => [p.id, p.name]));
+function withOwnedInsurance(s: PortfolioSnapshot, conf: ReturnType<typeof confidentialScope>): { snapshot: PortfolioSnapshot; noMatchedPolicyFor: string[] } {
+  const names = new Map([...s.properties.map((p): [string, string] => [p.id, p.name]), ...OWNED_OFF_WORKBOOK]);
+  const matched = new Set<string>();
+  const idOf = (p: PortfolioSnapshot['insurance'][number]): string | null => {
+    const id = resolveInsuranceProperty(p.id, names).propertyId;
+    if (id !== null) return id;
+    const same = (key: (x: string) => string): string[] => [...names].filter(([, name]) => key(name) === key(p.property)).map(([k]) => k);
+    const exact = same(labelKey);
+    const near = exact.length > 0 ? exact : same(bareLabel);
+    return near.length === 1 ? near[0]! : null;
+  };
   const down = dealListIncomplete(s);
   const clean = (t: string | null): string | null => (down || conf.noteMentions(t) ? null : t);
-  return {
-    ...s,
-    insurance: s.insurance.flatMap((p) => {
-      const id = resolveInsuranceProperty(p.id, names).propertyId;
-      const name = id !== null ? names.get(id) : s.properties.find((x) => labelKey(x.name) === labelKey(p.property))?.name;
-      return name === undefined ? [] : [{ ...p, property: name, coverage: clean(p.coverage), carrier: clean(p.carrier) }];
-    }),
-  };
+  const insurance = s.insurance.flatMap((p) => {
+    const id = idOf(p);
+    if (id === null) return [];
+    matched.add(id);
+    return [{ ...p, property: names.get(id)!, coverage: clean(p.coverage), carrier: clean(p.carrier) }];
+  });
+  return { snapshot: { ...s, insurance }, noMatchedPolicyFor: [...names].filter(([id]) => !matched.has(id)).map(([, name]) => name) };
 }
 
 /** Contacts and documents can name a deal that a partial list does not have, so nothing could be checked. */
@@ -428,7 +438,8 @@ const EXECUTORS: Record<ToolName, Exec> = {
     // Alert day-counts and near-term exposure track the run date, not the workbook data date.
     const ref = referenceDate();
     const conf = confidentialScope(s);
-    const raw = evaluateConditions(withOwnedInsurance(withoutNotes(s), conf), { referenceDate: ref });
+    const own = withOwnedInsurance(withoutNotes(s), conf);
+    const raw = evaluateConditions(own.snapshot, { referenceDate: ref });
     const r = revenueAtRisk(s.leases, ref);
     // Confidentiality pass BEFORE anything is derived. Every count, ref and row below comes off the
     // filtered list: reporting `count: 3` beside two visible alerts would itself disclose that a
@@ -466,6 +477,7 @@ const EXECUTORS: Record<ToolName, Exec> = {
         warnings: insights.filter((i) => i.severity === 'warning').length,
         revenueExposedNext90d: fmtUsdCompact(r.within90dRent),
         coverage: INSURANCE_ALERT_COVERAGE,
+        noMatchedPolicyFor: own.noMatchedPolicyFor,
         alerts: insights.slice(0, 15).map((i) => ({ severity: i.severity, category: i.category, title: i.title, detail: i.detail })),
       },
       refs,
