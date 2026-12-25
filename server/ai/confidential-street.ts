@@ -211,8 +211,12 @@ export function shortDealNames(name: string, towns: ReadonlySet<string>): string
   // Named only by numbers or initials ("Route 50 Flex", "GE Building", "4410 E 5th Ave"): the whole phrase, exactly.
   const first = groups.find((g) => !g.town)?.text ?? '';
   const words = tokens(first);
+  if (first !== name && INITIALS.test(first) && !GENERIC.has(words[0]!) && !isState(first)) return [first]; // "GE — Exampleville, OH"
   return first !== name && words.length > 1 && words.some((w) => /^\d/.test(w) || (w.length < 3 && !GENERIC.has(w))) ? [first] : [];
 }
+
+/** Two capitals name a deal only when typed as capitals: "GE" is not in "Geneva" or "ge". */
+const INITIALS = /^[A-Z]{2}$/;
 
 /** Does the text use one of these names as words? "Ash" is in "the Ash deal" and "Ash's roof", not in "cash". */
 export function usesName(text: string | null | undefined, names: readonly string[]): boolean {
@@ -220,6 +224,7 @@ export function usesName(text: string | null | undefined, names: readonly string
   const t = tokens(text);
   const hay = ` ${t.join(' ')} `;
   return names.some((n) => {
+    if (INITIALS.test(n)) return text.split(/[^\p{L}\p{N}]+/u).includes(n);
     const p = phrase(n);
     return p !== '' && (hay.includes(` ${p} `) || hay.includes(` ${p}s `) || t.includes(p.replace(/ /g, '')));
   });
@@ -230,6 +235,10 @@ const shared = (a: Set<string>, b: Set<string>): number => [...a].filter((x) => 
 export interface StreetMatcher {
   /** For an ADDRESS field: any shared street word, or any shared number of two or more digits. */
   address: (text: string | null) => boolean;
+  /** For a LABEL filed under an owned property that can share its street with a deal. With the property's own number
+   *  in front, only the words the property does not have can point elsewhere; a direction or suffix it does not
+   *  have, with the deal's exact number and street, also counts. */
+  label: (text: string, own: readonly (string | null)[]) => boolean;
   /** For PROSE, where a lone shared number or word is usually chance: the exact number and street, a shared
    *  number plus a shared word, two shared numbers ("29000 US 50"), or a shared word used as a place
    *  ("Sample Rd", "the Sample industrial building"). */
@@ -244,12 +253,18 @@ export function streetMatcher(snapshot: PortfolioSnapshot): StreetMatcher {
     const each = parts.map(keys);
     return { words: new Set(each.flatMap((k) => [...k.words])), numbers: new Set(each.flatMap((k) => [...k.numbers])), lines: parts.flatMap(lines) };
   });
+  const touches = (t: string[]): boolean => {
+    const mine = keys(t);
+    return deals.some((d) => shared(mine.words, d.words) > 0 || shared(mine.numbers, d.numbers) > 0 || hasLine(t, d.lines));
+  };
   return {
-    address: (text) => {
-      if (!text || deals.length === 0) return false;
+    address: (text) => text !== null && touches(tokens(text)),
+    label: (text, own) => {
       const t = tokens(text);
-      const mine = keys(t);
-      return deals.some((d) => shared(mine.words, d.words) > 0 || shared(mine.numbers, d.numbers) > 0 || hasLine(t, d.lines));
+      const mine = new Set(own.flatMap((x) => tokens(x ?? '')));
+      if (!/^\d/.test(t[0] ?? '') || !mine.has(t[0]!)) return touches(t);
+      const rest = t.filter((w) => !mine.has(w));
+      return touches(rest) || (rest.some((w) => DIRECTION.has(w) || SUFFIX.has(w)) && deals.some((d) => hasLine(t, d.lines)));
     },
     prose: (text) => {
       if (!text || deals.length === 0) return false;

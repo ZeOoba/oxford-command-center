@@ -17,7 +17,7 @@
 // show Gabriel his own confidential alerts. It is the AI egress that must not carry them.
 import { describe, it, expect, vi } from 'vitest';
 import type { PortfolioSnapshot } from '../../src/contracts/index';
-import { runTool } from '../../server/ai/tools';
+import { confidentialScope, runTool } from '../../server/ai/tools';
 import { runAgent, CONFIDENTIALITY_GUARD_UNAVAILABLE_MESSAGE, type AgentEvent } from '../../server/ai/agent';
 
 /** A deal name that must never reach the API, plus the shortName the alert titles actually use. */
@@ -107,7 +107,7 @@ describe('OI-225 layer 1 — tool boundary drops confidential rows', () => {
     const data = runTool('get_alerts', makeSnap(), {}).data as { alerts: Array<{ title: string; detail: string }> };
     const pub = data.alerts.find((a) => a.title.includes('Public Deal'));
     expect(pub).toBeDefined();
-    expect(pub!.detail).toBe('Detail withheld — references a confidential deal.');
+    expect(pub!.detail).toMatch(/^Target close .*Typed notes are not sent/);
   });
 
   it('get_alerts leaves a title-only coincidental collision COMPLETELY UNTOUCHED (2nd refute pass)', () => {
@@ -142,7 +142,15 @@ describe('OI-225 layer 1 — tool boundary drops confidential rows', () => {
     (snap as unknown as { loans: unknown[] }).loans = [collisionLoan()];
     const data = runTool('get_alerts', snap, {}).data as { alerts: Array<{ title: string; detail: string }> };
     const pub = data.alerts.find((a) => a.title.includes('Public Deal'));
-    expect(pub!.detail).toBe('Detail withheld — references a confidential deal.');
+    expect(pub!.detail).toMatch(/^Target close .*Typed notes are not sent/);
+  });
+
+  it('any other alert detail that names a confidential deal is withheld in place', () => {
+    const snap = makeSnap();
+    snap.dataQuality = [{ severity: 'error', entity: 'reconciliation', field: SECRET_NAME, message: 'Off by 5' }] as never;
+    const { alerts } = runTool('get_alerts', snap, {}).data as { alerts: Array<{ detail: string }> };
+    expect(JSON.stringify(alerts)).not.toContain(SECRET_NAME);
+    expect(alerts.map((x) => x.detail)).toContain('Detail withheld — references a confidential deal.');
   });
 
   it('get_relationships drops a counterparty orphaned by the redaction', () => {
@@ -165,41 +173,43 @@ describe('OI-225 layer 1 — tool boundary drops confidential rows', () => {
     expect(out).not.toContain(SECRET_SHORT);
   });
 
-  it('get_deals redacts residue in a PUBLIC deal\'s own nextAction (refute finding, CRITICAL)', () => {
-    // This is the fixture's own d-pub.nextAction — a human cross-referenced the confidential deal
-    // by name. Dropping rows by `confidential` alone (the pre-fix behavior) missed this entirely.
-    const data = runTool('get_deals', makeSnap(), {}).data as Array<{ name: string; nextAction: string }>;
-    expect(data).toHaveLength(1); // the confidential deal itself is still dropped
-    expect(data[0]!.name).toBe('Public Deal — Columbus, OH');
-    expect(data[0]!.nextAction).toBe('Detail withheld — references a confidential deal.');
-  });
+  // Gabriel, 2026-12-24: typed notes are not sent at all. Every review found another shorthand no matcher caught.
+  it.each(['Hold until Sample closes at $4.2M', 'Same seller as 4410 E 5th Ave', 'Schedule the property tour for next week.', `Compare pricing against ${SECRET_SHORT} before signing`])(
+    'a next action never leaves, whatever it says: %s', (nextAction) => {
+      const snap = makeSnap();
+      const pub = snap.deals.find((d) => !d.confidential)!;
+      for (const deals of [[{ ...pub, nextAction }], [{ ...pub, nextAction }, ...snap.deals.filter((d) => d.confidential)]]) {
+        snap.deals = deals; // with and without a confidential deal on file: the same words come back
+        const rows = runTool('get_deals', snap, {}).data as Array<{ name: string; nextAction: string }>;
+        expect(rows).toHaveLength(1);
+        expect(rows[0]).toMatchObject({ name: 'Public Deal — Columbus, OH', nextAction: expect.stringMatching(/^On file\. Typed notes are not sent/) });
+        const alerts = runTool('get_alerts', snap, {}).data as { alerts: Array<{ title: string; detail: string }> };
+        expect(alerts.alerts.find((x) => x.title.includes('Public Deal'))!.detail).toMatch(/^Target close .*\(\d+d\)\. .*Typed notes are not sent/);
+        expect(JSON.stringify([rows, alerts])).not.toContain(nextAction);
+      }
+      snap.deals = [{ ...pub, nextAction: null }];
+      expect((runTool('get_deals', snap, {}).data as Array<{ nextAction: string | null }>)[0]!.nextAction).toBeNull();
+      expect(JSON.stringify(runTool('get_alerts', snap, {}).data)).toContain('Confirm next step.');
+    });
 
-  // Refute wf_6434ad21-dcc: a note names the deal by its street as often as by its title.
   it.each([
-    ['4410 E 5th Ave — Exampleville, OH', '4410 E 5th Ave, Exampleville, OH', 'Same seller as 4410 E 5th Ave; close both together'],
     ['4410 E 5th Ave — Exampleville, OH', null, 'Same seller as 4410 E 5th Ave'],
-    ['4410 Sample Rd — Exampleville, OH', null, 'Compare with 4410 Sample Road'],
-    ['Project Kestrel', '4410 Sample Rd, Exampleville, OH', 'Ask broker about 4410 Sample Rd'],
-    ['GE Building — Exampleville, OH', null, 'Wait on GE Building'],
-    ['Route 50 Flex — Exampleville, OH', null, 'Wait on Route 50 Flex'],
-  ])('get_deals and get_alerts withhold a note that gives the address of %s (%s): %s', (name, location, nextAction) => {
+    ['Project Kestrel', '4410 Sample Rd, Exampleville, OH', 'Lender on 4410 Sample Rd'],
+    ['Route 50 Flex — Exampleville, OH', null, 'Route 50 Flex counsel'],
+    ['GE Building — Exampleville, OH', null, 'GE Building counsel'],
+    ['GE — Exampleville, OH', null, 'Counsel on the GE deal'],
+  ])('a contact whose record points at %s (%s) is left out, in any field that is sent', (name, location, text) => {
     const snap = makeSnap();
-    const pub = snap.deals.find((d) => !d.confidential)!;
     const sec = snap.deals.find((d) => d.confidential)!;
-    snap.deals = [{ ...pub, nextAction }, { ...sec, name, shortName: null, location, nextAction: null }];
-    expect((runTool('get_deals', snap, {}).data as Array<{ nextAction: string }>)[0]!.nextAction).toMatch(/^Detail withheld/);
-    expect(JSON.stringify(runTool('get_alerts', snap, {}).data)).not.toContain(nextAction);
-    snap.deals[0] = { ...pub, nextAction: 'Tour on the 5th, then price the roof' };
-    expect((runTool('get_deals', snap, {}).data as Array<{ nextAction: string }>)[0]!.nextAction).toBe('Tour on the 5th, then price the roof');
-  });
-
-  it('get_deals leaves a PUBLIC deal\'s nextAction untouched when it has no residue', () => {
-    // Guard against over-redaction: this must not become a blanket mute on every nextAction.
-    const snap = makeSnap();
-    const pub = (snap as unknown as { deals: Array<{ id: string; nextAction: string }> }).deals.find((d) => d.id === 'd-pub')!;
-    pub.nextAction = 'Schedule the property tour for next week.';
-    const data = runTool('get_deals', snap, {}).data as Array<{ nextAction: string }>;
-    expect(data[0]!.nextAction).toBe('Schedule the property tour for next week.');
+    snap.deals = [{ ...sec, name, shortName: null, location, nextAction: null }];
+    const base = { id: 'cp-x', name: 'Pat Example', kind: 'counsel', firm: null, role: null, email: null, market: null, notes: null, links: { properties: ['p1'], loans: [], deals: [], insurance: [] } };
+    for (const field of ['firm', 'role', 'email', 'market', 'notes']) {
+      snap.counterparties = [{ ...base, [field]: text }] as never;
+      expect(runTool('get_relationships', snap, {}).data, field).toEqual([]);
+      expect(runTool('search_entities', snap, { query: 'pat' }).data, field).toEqual([]);
+    }
+    snap.counterparties = [{ ...base, role: 'General counsel', email: 'pat@example.com', market: 'Ge neva' }] as never;
+    expect(runTool('get_relationships', snap, {}).data).toHaveLength(1);
   });
 
   it('search_entities does not return the counterparty orphaned by the redaction (refute finding, HIGH)', () => {
@@ -372,6 +382,54 @@ describe('OI-225 layer 2 — injected pre-send scan on the agent egress', () => 
   });
 });
 
+describe('everyday names of a deal titled "Name — City, ST"', () => {
+  const kestrel = (): PortfolioSnapshot => {
+    const s = makeSnap();
+    s.deals = [{ ...s.deals.find((d) => d.confidential)!, name: 'Kestrel Ridge — Exampleville, OH', shortName: null }];
+    return s;
+  };
+  const go = async (snapshot: PortfolioSnapshot, question: string, more: Partial<Parameters<typeof runAgent>[0]> = {}, first = TURN_TEXT) => {
+    const bodies: string[] = [];
+    const events: AgentEvent[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init: { body: string }) => {
+      bodies.push(init.body);
+      return new Response(bodies.length === 1 ? first : TURN_TEXT, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+    }));
+    try { await runAgent({ question, snapshot, apiKey: 'test-key', emit: (e) => void events.push(e), ...more }); } finally { vi.unstubAllGlobals(); }
+    return { bodies, events };
+  };
+
+  // No scan injected: this is the mirror, where this check is the only one that knows the everyday name.
+  it('a question or an earlier message that uses one is refused before any request', async () => {
+    for (const r of [await go(kestrel(), 'What is the status of Kestrel Ridge?'), await go(kestrel(), 'And the price?', { history: [{ role: 'user', text: 'Tell me about kestrel ridge' }] })]) {
+      expect(r.bodies).toHaveLength(0);
+      const err = r.events.find((e): e is Extract<AgentEvent, { type: 'error' }> => e.type === 'error');
+      expect(err!.message).toMatch(/^Refusing to send/);
+      expect(err!.message).not.toMatch(/kestrel/i);
+    }
+  });
+
+  it('a town, or a name an owned property already carries, is not refused', async () => {
+    expect((await go(kestrel(), 'What do we own in Exampleville?')).bodies).toHaveLength(1);
+    const s = kestrel();
+    s.properties = [{ ...s.properties[0]!, name: '9 Kestrel Ridge, Exampleville' }];
+    expect((await go(s, 'What is the NOI at 9 Kestrel Ridge, Exampleville?')).bodies).toHaveLength(1);
+  });
+
+  it('a document passage that uses one is left out, and the run goes on', async () => {
+    const { bodies, events } = await go(kestrel(), 'purchase terms?', {
+      docSearch: async () => [
+        { doc: 'Deals/Kestrel Ridge/PSA.pdf', snippet: 'Buyer shall purchase' }, { doc: 'Deals/X/PSA.pdf', snippet: 'Kestrel Ridge closes' },
+        { doc: 'Deals/Y.pdf', snippet: 'z', alsoIn: ['Kestrel_Ridge/Y.pdf'] }, { doc: 'Leases/A.pdf', snippet: 'Rent is due' },
+      ],
+    }, TURN_TOOL.replace('get_alerts', 'search_documents'));
+    expect(bodies).toHaveLength(2);
+    expect(bodies[1]).not.toMatch(/Kestrel/);
+    expect(bodies[1]).toMatch(/Rent is due/);
+    expect(events.at(-1)).toMatchObject({ type: 'done' });
+  });
+});
+
 describe('confidentialScope.mentions — the free-text residue sweep survives invisible-character obfuscation', () => {
   // refute wf_d43de08e-49f on PR #461: the sweep used a bare lowercase substring match, so a name
   // typed with a zero-width space (or NBSP for the space) walked past it. Synthetic names only.
@@ -381,14 +439,8 @@ describe('confidentialScope.mentions — the free-text residue sweep survives in
     ['a zero-width space inside the short name', `Compare pricing against Zeph${ZWSP}yr before signing`],
     ['a fullwidth spelling', `Compare pricing against ${[...SECRET_SHORT].map((c) => String.fromCodePoint(c.charCodeAt(0) + 0xfee0)).join('')} before signing`],
     ['an NBSP-spaced mention of a multi-word name', `Compare pricing against Zephyr${NBSP}Logistics before signing`],
-  ])('get_alerts still redacts the residue: %s', (_label, nextAction) => {
-    const snap = makeSnap();
-    const pub = snap.deals.find((d) => !d.confidential && /Public Deal/.test(d.name));
-    expect(pub).toBeDefined();
-    pub!.nextAction = nextAction;
-    const data = runTool('get_alerts', snap, {}).data as { alerts: Array<{ title: string; detail: string }> };
-    const row = data.alerts.find((a) => a.title.includes('Public Deal'));
-    expect(row).toBeDefined();
-    expect(row!.detail).toBe('Detail withheld — references a confidential deal.');
+  ])('it still finds %s', (_label, text) => {
+    expect(confidentialScope(makeSnap()).mentions(text)).toBe(true);
+    expect(confidentialScope(makeSnap()).mentions('Schedule the property tour')).toBe(false);
   });
 });

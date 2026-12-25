@@ -1,5 +1,5 @@
 import type { Deal, MacroSnapshot, PortfolioSnapshot } from '../../src/contracts/index';
-import { TOOL_DEFS, runTool, type EntityRefLite, type ToolResult, type WarehouseToolset } from './tools';
+import { TOOL_DEFS, confidentialScope, runTool, type EntityRefLite, type ToolResult, type WarehouseToolset } from './tools';
 import { respond } from './respond';
 import { mentionsClaimedDeal, tightenDeals } from './deal-name-gate';
 import { ASSISTANT_MODEL } from './models';
@@ -365,6 +365,14 @@ export async function runAgent(opts: AgentOptions): Promise<void> {
     { role: 'user' as const, content: question },
   ];
 
+  // The name people actually type ("Kestrel Ridge" for "Kestrel Ridge — Exampleville, OH"), from the snapshot's own
+  // flags, so it also works on the mirror. Question and history only: a hit in public data must not stop a run.
+  const named = confidentialScope(tightenForToolCall(snapshot, opts.dealClaimed)).namedIn;
+  if ([question, ...history.map((h) => h.text)].some((t) => named(t))) {
+    await emit({ type: 'error', message: 'Refusing to send: the question or conversation history names a confidential deal. The request was stopped before reaching the API.' });
+    return;
+  }
+
   // Pre-send guard on the USER-SUPPLIED half of the payload (cc-audit-army 2026-09-28,
   // ai-question-history-unscanned): the tool-result guard below only covers what tools return, but
   // the question and the client-supplied history are also sent to the API verbatim. Scan them
@@ -463,12 +471,13 @@ export async function runAgent(opts: AgentOptions): Promise<void> {
       // identifies a deal without naming it (an orphaned counterparty) passes the name gate.
       const toolUses = blocks.filter((b) => b && b.type === 'tool_use');
       const awaited = new Map<(typeof toolUses)[number], ToolResult>();
+      const found = new Map<(typeof toolUses)[number], Awaited<ReturnType<NonNullable<AgentOptions['docSearch']>>>>();
       for (const b of toolUses) {
         if (b.name === 'search_documents' && opts.docSearch) {
           // RAG: real document search on the server (injected); the spine tools don't have it.
           const q = String((b.input as { query?: unknown } | undefined)?.query ?? '');
           const passages = await opts.docSearch(q, DOC_SEARCH_PASSAGES);
-          awaited.set(b, { data: { count: passages.length, passages }, refs: [] });
+          found.set(b, passages);
         } else if (b.name === 'get_macro' && opts.macroProvider) {
           // Live macro: real FRED snapshot (or seeded fallback) on the server (injected); the
           // spine tools don't have it. Summarized to a SMALL, numbers-first payload (mirror tool
@@ -480,6 +489,16 @@ export async function runAgent(opts: AgentOptions): Promise<void> {
       }
       // No await from here to the next request: the live-roster view below is the one that egresses.
       const live = tightenForToolCall(snapshot, opts.dealClaimed);
+      if (found.size > 0) {
+        // Leave out a passage that uses a confidential deal's everyday name; the rest still answers the question.
+        // One the gate at the top of the loop catches (the full title) is left in, so that it still stops the run.
+        const named = confidentialScope(live).namedIn;
+        const gated = (x: unknown): boolean => opts.dealClaimed !== undefined && mentionsClaimedDeal(x, snapshot.deals, opts.dealClaimed);
+        for (const [b, all] of found) {
+          const passages = all.filter((x) => gated(x) || ![x.doc, x.snippet, ...(x.alsoIn ?? [])].some((t) => named(t)));
+          awaited.set(b, { data: { count: passages.length, passages }, refs: [] });
+        }
+      }
       const toolResults: unknown[] = [];
       for (const b of toolUses) {
         const name = b.name ?? '';

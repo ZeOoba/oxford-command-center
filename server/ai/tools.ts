@@ -73,9 +73,12 @@ export function confidentialScope(s: PortfolioSnapshot): {
   ids: Set<string>;
   any: boolean;
   mentions: (text: string | null | undefined) => boolean;
-  /** `mentions`, or its street address. For notes people type (next actions, contact records). Not for engine
-   *  sentences or owned names, whose own numbers and streets can match by chance. */
+  /** `mentions`, or its street address. For contact records. Not for engine sentences or owned names, whose
+   *  own numbers and streets can match by chance. */
   noteMentions: (text: string | null | undefined) => boolean;
+  /** The full title, or the name people use for it. For questions and document passages. A `shortName` is not
+   *  checked (ruling 2026-10-15, deal-name-gate.ts), nor a name an owned property or public deal also carries. */
+  namedIn: (text: string | null | undefined) => boolean;
 } {
   const confidential = s.deals.filter((d) => d.confidential);
   const ids = new Set(confidential.map((d) => d.id));
@@ -87,13 +90,23 @@ export function confidentialScope(s: PortfolioSnapshot): {
   const typed = confidential.flatMap((d) => shortDealNames(d.name, towns));
   const street = streetMatcher(s);
   const mentions = (text: string | null | undefined): boolean => mentionsAnyTerm(text, names) || usesName(text, typed);
+  const publicNames = confidential.length > 0 ? [...(s.properties ?? []), ...s.deals.filter((d) => !d.confidential)].map((x) => x.name) : [];
+  const unshared = typed.filter((n) => !publicNames.some((x) => usesName(x, [n])));
+  const titles = confidential.map((d) => d.name).filter((n) => n !== '');
   return {
     ids,
     any: confidential.length > 0,
     mentions,
     noteMentions: (text) => mentions(text) || street.prose(text ?? null),
+    namedIn: (text) => mentionsAnyTerm(text, titles) || usesName(text, unshared),
   };
 }
+
+/** Stand-in for a deal's typed next action. Notes are never sent (Gabriel, 2026-12-24): people write a deal's
+ *  shorthand in them ("hold until Sample closes") and no matcher catches every one. */
+const NOTE_ON_FILE = 'On file. Typed notes are not sent to the assistant; the Deals screen shows this one.';
+const withoutNotes = (s: PortfolioSnapshot): PortfolioSnapshot =>
+  ({ ...s, deals: s.deals.map((d) => (d.nextAction ? { ...d, nextAction: NOTE_ON_FILE } : d)) });
 
 /** Stand-in for a detail line whose free text named a confidential deal. Never echoes the term. */
 export const REDACTED_DETAIL = 'Detail withheld — references a confidential deal.';
@@ -115,7 +128,7 @@ function isConfidentialCounterparty(c: PortfolioSnapshot['counterparties'][numbe
     c.links.insurance.length === 0;
   if (droppedAny && linkless) return true;
   // Residue: the node's own free text names a confidential deal.
-  return [c.name, c.firm, c.role, c.notes].some((t) => conf.noteMentions(t));
+  return [c.name, c.firm, c.role, c.email, c.market, c.notes].some((t) => conf.noteMentions(t));
 }
 
 const asStr = (v: unknown): string => (v == null ? '' : String(v));
@@ -173,7 +186,7 @@ export const TOOL_DEFS = [
   },
   {
     name: 'get_deals',
-    description: 'Acquisitions pipeline: each deal with stage, market, estimated price, cap rate, IRR, and next action.',
+    description: 'Acquisitions pipeline: each deal with stage, market, estimated price, cap rate and IRR. nextAction says only whether one is on file.',
     input_schema: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
@@ -356,16 +369,12 @@ const EXECUTORS: Record<ToolName, Exec> = {
   }),
 
   get_deals: (s) => {
-    // Residue sweep (refute finding, CRITICAL): a PUBLIC deal's own free-text `nextAction` can name
-    // a confidential deal (a pricing/comps cross-reference) — dropping rows by `confidential` alone
-    // missed this, and it is the exact scenario this tool's own test fixture already carried.
-    const conf = confidentialScope(s);
     const visible = s.deals.filter((d) => !d.confidential);
     return {
       data: visible.map((d) => ({
         name: d.name, stage: d.stage, market: d.market, sf: d.sf, estPrice: fmtUsdCompact(d.estPrice),
         capRate: fmtPct(d.capRate, 2), irr: fmtPct(d.irr),
-        nextAction: conf.noteMentions(d.nextAction) ? REDACTED_DETAIL : d.nextAction,
+        nextAction: d.nextAction ? NOTE_ON_FILE : null,
       })),
       refs: visible.map((d) => ({ type: 'deal', id: d.id, label: d.shortName ?? d.name })),
     };
@@ -388,7 +397,7 @@ const EXECUTORS: Record<ToolName, Exec> = {
   get_alerts: (s) => {
     // Alert day-counts and near-term exposure track the run date, not the workbook data date.
     const ref = referenceDate();
-    const raw = evaluateConditions(s, { referenceDate: ref });
+    const raw = evaluateConditions(withoutNotes(s), { referenceDate: ref });
     const r = revenueAtRisk(s.leases, ref);
     // Confidentiality pass BEFORE anything is derived. Every count, ref and row below comes off the
     // filtered list: reporting `count: 3` beside two visible alerts would itself disclose that a
@@ -413,12 +422,10 @@ const EXECUTORS: Record<ToolName, Exec> = {
           // that pass caught) blanking `detail` alongside a title-only hit destroyed real content —
           // once a covenant-breach DSCR detail — that had already been proven clean.
           //
-          // DETAIL is the one field checked, because it is the one field that legitimately carries
-          // human free text (a nextAction cross-reference is the proven case) rather than a
-          // templated name. Redact-in-place, not drop: the row stays counted, so a real alert about
-          // an unrelated entity is never silently denied.
-          // Only a deal alert quotes a typed note, so only there is a street address looked for.
-          .map((i) => ((i.entityType === 'deal' ? conf.noteMentions(i.detail) : conf.mentions(i.detail)) ? { ...i, detail: REDACTED_DETAIL } : i));
+          // DETAIL is checked as a second line of defence. The one typed note it could quote, a deal's next
+          // action, was already replaced above. Redact-in-place, not drop: the row stays counted, so a real
+          // alert about an unrelated entity is never silently denied.
+          .map((i) => (conf.mentions(i.detail) ? { ...i, detail: REDACTED_DETAIL } : i));
     const refs: EntityRefLite[] = insights
       .filter((i) => i.entityType && i.entityId && i.entityType !== 'cashEntity')
       .map((i) => ({ type: i.entityType as EntityRefLite['type'], id: i.entityId!, label: i.title }));

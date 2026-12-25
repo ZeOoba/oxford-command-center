@@ -13,7 +13,7 @@
 //  - SYNCHRONOUS. runAgent computes these from the live-roster-tightened snapshot with no await before
 //    the next request (see its two-phase loop).
 //  - BASIS ON EVERY RESULT. Ledger figures are 100%-basis; snapshot figures are Oxford-share.
-//  - FAIL CLOSED on deals. See visibleCandidate.
+//  - FAIL CLOSED on deals. See publicDeal.
 //  - NO TYPED NOTES, and nothing that is not tied to an owned property or a public deal (Gabriel, 2026-12-24).
 //    No matcher can prove that free text, a county parcel or an unmapped policy does not point at a
 //    confidential deal, so they are never sent. Short labels (vendor, carrier, system) still are: see cleaner.
@@ -421,12 +421,13 @@ function managerScorecards(r: Run): ToolResult {
   const cards = pmScorecards(r.db, metrics);
   const clean = cleaner(r.ctx, 'curated');
   if (cards.length === 0) return EMPTY_LEDGER;
+  const blank = (pm: string | null): boolean => pm === null || pm.trim() === '';
   const managed = r.db.prepare('SELECT id, name, property_manager AS pm FROM property_master ORDER BY name, id').all() as Array<{ id: string; name: string; pm: string | null }>;
   const managerOf = new Map(managed.map((x) => [x.id, x.pm]));
   const series = byProperty(metrics);
   const noHistory = managed.filter((x) => !series.has(x.id));
   const carded = new Set(cards.map((c) => c.propertyManager));
-  const uncarded = [...new Set(noHistory.flatMap((x) => (x.pm !== null && x.pm.trim() !== '' && !carded.has(x.pm) ? [x.pm] : [])))].sort(byCode);
+  const uncarded = [...new Set(noHistory.flatMap((x) => (!blank(x.pm) && !carded.has(x.pm!) ? [x.pm!] : [])))].sort(byCode);
   // The rows pmScorecards averages: latest full year (else latest period) for the level, the latest
   // comparable pair for growth. Restated here only to label them.
   const rows = [...series.values()].map((s) => {
@@ -434,17 +435,17 @@ function managerScorecards(r: Run): ToolResult {
     const g = growthSeries(s).filter((x) => x.comparable).at(-1);
     return { manager: managerOf.get(level.propertyId) ?? null, name: nameOf(level), level, pair: growthPair(s), noiGrowth: g?.noiGrowth ?? null, expenseGrowth: g?.expenseGrowth ?? null };
   });
-  const unmanaged = rows.filter((x) => x.manager === null || x.manager.trim() === '').map((x) => x.name);
+  const unmanaged = managed.filter((x) => blank(x.pm)).map((x) => x.name);
   type ManagerRow = (typeof rows)[number];
   const span = (x: ManagerRow): string => (x.pair ? `${x.name}: ${x.pair[0].period} to ${grainOf(x.pair[1])}` : x.name);
   return {
     data: {
       basis: LEDGER_BASIS,
-      note: 'Each average covers only the properties listed in its "From" list, over the periods shown, which can differ. notInAverage lists properties with P&L history that are not in one: no rentable SF on file, no two comparable periods, or an earlier figure of zero or less. noHistoryFor lists managed properties with no P&L history at all, and noManagerOnFile those with history but no manager; both are in no average.',
+      note: 'Each average covers only the properties listed in its "From" list, over the periods shown, which can differ. notInAverage lists properties with P&L history that are not in one: no rentable SF on file, no two comparable periods, or an earlier figure of zero or less. noHistoryFor lists properties with no P&L history at all, and noManagerOnFile those with no manager on file; both are in no average.',
       ...without(r, null, series),
       ...(unmanaged.length > 0 ? { noManagerOnFile: unmanaged } : {}),
       ...(uncarded.length > 0 ? { managersWithNoHistory: uncarded.map(clean) } : {}),
-      managers: cards.map((c) => {
+      managers: cards.filter((c) => !blank(c.propertyManager)).map((c) => {
         const mine = rows.filter((x) => x.manager === c.propertyManager);
         const noPnl = noHistory.filter((x) => x.pm === c.propertyManager).map((x) => x.name);
         const inLevel = mine.filter((x) => x.level.noiPerSf !== null);
@@ -578,14 +579,22 @@ function propertyTax(r: Run): ToolResult {
   const names = new Map(masterRows(r.db).map((p) => [p.id, p.name]));
   const name = (id: string): string => names.get(id) ?? id;
   const assessments = rep.assessments.filter((a) => inScope(a.propertyId));
+  // The engine keeps one row per property, its latest tax year, whose bill is often not out yet.
+  const lastBill = r.db.prepare(`SELECT tax_year AS taxYear, annual_tax_billed AS billed FROM property_tax_assessments
+                                 WHERE property_id = ? AND annual_tax_billed IS NOT NULL ORDER BY tax_year DESC LIMIT 1`);
+  const earlierBill = (id: string): Record<string, unknown> => {
+    const b = lastBill.get(id) as { taxYear: number; billed: number } | undefined;
+    return b ? { lastBill: { taxYear: b.taxYear, billedUsd: usd(b.billed) } } : {};
+  };
   return {
     data: {
-      basis: 'Assessments and tax bills are 100% of the property. assessedValueUsd is a taxable value: it equals the county\'s market value only when assessmentRatio is 100%. Appeal savings are as entered, basis not recorded. savingsOxfordShareUsd is Oxford-share. Opportunities are advisory. Appeal notes and assessment sources are not included.',
+      basis: 'Assessments and tax bills are 100% of the property. Each row is the latest tax year on file; if that year has no bill yet, lastBill is the most recent bill and its own year. assessedValueUsd is a taxable value: it equals the county\'s market value only when assessmentRatio is 100%. Appeal savings are as entered, basis not recorded. savingsOxfordShareUsd is Oxford-share. Opportunities are advisory. Appeal notes and assessment sources are not included.',
       asOf: rep.asOf,
       ...without(r, sel.ids, new Set(assessments.map((a) => a.propertyId)), 'noAssessmentFor'),
       assessments: assessments.map((a) => ({
         property: name(a.propertyId), taxYear: a.taxYear, jurisdiction: clean(a.jurisdiction), assessedValueUsd: usd(a.assessedValue), assessmentRatio: a.assessmentRatio === null ? 'not on file' : fmtPct(a.assessmentRatio),
         annualTaxBilledUsd: usd(a.annualTaxBilled), millage: a.millageRate, asOf: a.asOf,
+        ...(a.annualTaxBilled === null ? earlierBill(a.propertyId) : {}),
       })),
       opportunities: rep.opportunities.filter((o) => inScope(o.propertyId)).map((o) => ({
         property: o.propertyName ?? name(o.propertyId), kind: o.kind, detail: o.detail, savingsOxfordShareUsd: usd(o.savingsOxfordShare),
@@ -688,7 +697,21 @@ function propertyCondition(r: Run): ToolResult {
     console.error('[ask-warehouse] property condition corrections unavailable:', e);
     return { data: { error: 'Property condition figures are unavailable: the curated corrections to the register could not be read.' }, refs: [] };
   }
-  const full = applyPcaOverlay(register, curated.overlay);
+  // The register keeps one current report per key. Buildings filed under one key by their labels each keep their own
+  // newest report here, so a report filed under the wrong key never hides the property's own.
+  const labelOf = new Map((r.db.prepare('SELECT report_id AS id, property_label AS label FROM pca_reports').all() as Array<{ id: string; label: string }>).map((x) => [x.id, x.label]));
+  const reports = register.properties.flatMap((p) => {
+    const byLabel = new Map<string, typeof p>();
+    for (const b of [p.current, ...p.history]) { // newest first
+      const label = labelOf.get(b.reportId) ?? p.propertyLabel;
+      const seen = byLabel.get(norm(label));
+      if (seen) seen.history.push(b);
+      else byLabel.set(norm(label), { ...p, propertyLabel: label, current: b, history: [] });
+    }
+    return [...byLabel.values()];
+  });
+  const newestInKey = new Set(register.properties.map((p) => p.current.reportId));
+  const full = applyPcaOverlay({ ...register, properties: reports }, curated.overlay);
   // Same merge as the screen: curated asset facts replace the register rows they supersede.
   const schedule = buildClockRows(full.schedule, curated.extraAssetFacts, today());
   const names = new Map(masterRows(r.db).map((p) => [p.id, p.name]));
@@ -711,7 +734,6 @@ function propertyCondition(r: Run): ToolResult {
   const masters = new Map(masterRows(r.db).map((p) => [p.id, p]));
   const conf = confidentialScope(r.ctx.snapshot);
   const street = streetMatcher(r.ctx.snapshot);
-  const wordsOf = (t: string): string[] => t.toLowerCase().match(/[a-z]+|\d+/g) ?? [];
   const isOwn = (key: string, label: string): boolean => {
     const m = masters.get(masterOf.get(key) ?? '');
     return m !== undefined && [m.id, m.name, m.address].some((t) => t !== null && norm(t) === norm(label));
@@ -721,11 +743,7 @@ function propertyCondition(r: Run): ToolResult {
     if (!m) return false;
     if (isOwn(key, label)) return true;
     if (conf.mentions(label) || r.ctx.confidentialScan?.(label)) return false;
-    // An owned building can share its street with a deal. With its own number in front, only the words the property
-    // does not already have can point elsewhere.
-    const own = new Set([m.id, m.name, m.address].flatMap((t) => wordsOf(t ?? '')));
-    const mine = own.has(/^\s*#?(\d+)/.exec(label)?.[1] ?? '');
-    return !street.address(mine ? wordsOf(label).filter((w) => !own.has(w)).join(' ') : label);
+    return !street.label(label, [m.id, m.name, m.address]);
   };
   const owned = <T extends { propertyKey: string; propertyLabel: string }>(rows: T[]): T[] => rows.filter((x) => fits(x.propertyKey, x.propertyLabel));
   const ownedText = [...masterOf.keys()].flatMap((k) => [k, masterOf.get(k)!, nameOfKey(k)]).map(norm);
@@ -743,8 +761,10 @@ function propertyCondition(r: Run): ToolResult {
   if (str(r.input.property) !== '' && q === '') return { data: { error: 'Name a property.' }, refs: [] };
   // Several buildings can be filed under one property: asked for by its own name, a building answers alone.
   const asked = new Set([...masters.values()].filter((p) => q !== '' && [p.id, p.name, p.address].some((f) => named(f, q))).map((p) => p.id));
-  const has = (x: { propertyKey: string; propertyLabel: string }): boolean =>
-    q === '' || asked.has(masterOf.get(x.propertyKey) ?? '') || named(x.propertyKey, q) || (!pipelineDown(r.ctx) && named(x.propertyLabel, q));
+  // One building's records can spell its label differently, so a label names its key and the key finds them all.
+  const askedKeys = new Set([...labels.map((x) => ({ propertyKey: x.k, propertyLabel: x.label })), ...schedule]
+    .filter((x) => q !== '' && fits(x.propertyKey, x.propertyLabel) && (named(x.propertyKey, q) || (!pipelineDown(r.ctx) && named(x.propertyLabel, q)))).map((x) => x.propertyKey));
+  const has = (x: { propertyKey: string }): boolean => q === '' || asked.has(masterOf.get(x.propertyKey) ?? '') || askedKeys.has(x.propertyKey);
   const coverage = 'Owned properties only. Open items, quote titles and scopes, and data warnings are written notes and are not included; the Property Condition screen has them. Some records are left out, so a property under noConditionReportFor may still have one on that screen.';
   const props = owned(full.properties).filter(has);
   // From the corrected date: the register's own ageYears was computed before the correction.
@@ -752,10 +772,10 @@ function propertyCondition(r: Run): ToolResult {
   // No forecast from a report that is history, by its corrected status. Nor from one whose year was corrected:
   // the engine counted its due years from the old date, so they are off by the correction. The report says so.
   const yearIn = (date: string | null): string => (date ?? '').slice(0, 4);
-  const storedYear = new Map(register.properties.map((p) => [p.current.reportId, yearIn(p.current.reportDate)]));
+  const storedYear = new Map(reports.map((p) => [p.current.reportId, yearIn(p.current.reportDate)]));
   const redated = new Set(full.properties.filter((p) => storedYear.get(p.current.reportId) !== yearIn(p.current.reportDate)).map((p) => p.current.reportId));
   // The engine also drops every component of a report stored as stale, so a correction that revives it leaves none.
-  const revived = new Set(register.properties.filter((p) => reportStatus(p.current) === 'STALE').map((p) => p.current.reportId));
+  const revived = new Set(reports.filter((p) => reportStatus(p.current) === 'STALE').map((p) => p.current.reportId));
   const staleIds = new Set(full.properties.filter((p) => p.status === 'STALE').map((p) => p.current.reportId));
   const lifecycle = cap(owned(full.lifecycle).sort(dueOrder).filter((l) => has(l) && !staleIds.has(l.reportId) && !redated.has(l.reportId) && l.reportDate !== null && Number(l.reportDate.slice(0, 4)) >= STALE_BEFORE_YEAR));
   const ownedSchedule = owned(schedule).sort(warrantyOrder).filter(has);
@@ -775,7 +795,10 @@ function propertyCondition(r: Run): ToolResult {
         property: nameOfKey(p.propertyKey), filedAs: filedAs(p), reportDate: p.current.reportDate, ageYears: ageOf(p.current.reportDate), consultant: clean(p.current.consultant), status: p.status,
         immediateUsd: usd(p.current.immediateUsd), shortTermUsd: usd(p.current.shortTermUsd), reservesUsd: usd(p.current.reservesUninflUsd), reservesInflatedUsd: usd(p.current.reservesInflUsd), reserveTermYears: p.current.termYears,
         ...(p.flags.length > 0 ? { dataFlagsOnScreen: p.flags.length } : {}),
-        ...(p.status === 'STALE' ? {} : redated.has(p.current.reportId)
+        ...(p.history.length > 0 ? { olderReportsOnScreen: p.history.length } : {}),
+        ...(p.status === 'STALE' ? {} : !newestInKey.has(p.current.reportId)
+          ? { componentsNote: 'No components due are worked out for this report: that is done only for the newest report in each register group. It does not mean nothing is due.' }
+          : redated.has(p.current.reportId)
           ? { componentsNote: 'Components due are left out for this report: its date was corrected and their due years were counted from the old one.' }
           : revived.has(p.current.reportId) ? { componentsNote: 'Components due are left out for this report: it was filed as out of date and later corrected, so none were worked out for it. That does not mean nothing is due.' } : {}),
       })),

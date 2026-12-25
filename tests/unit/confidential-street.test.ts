@@ -106,6 +106,12 @@ describe('shortDealNames', () => {
     ['4410 Sample Rd — Kestrel', 'Kestrel'], ['4410 Sample Rd — Kestrel, OH', 'Kestrel'], ['Exampleville — Kestrel, OH', 'Kestrel'], ['Kestrel LLC — Exampleville, OH', 'Kestrel'], ['Project Kestrel', 'Kestrel'],
     ['Kestrel Township — Exampleville, OH', 'Kestrel Township'],
   ])('%s is also called %s', (name, term) => expect(shortDealNames(name, towns)).toContain(term));
+  it('initials and number names match exactly, in capitals when they are two characters', () => {
+    expect(shortDealNames('GE — Exampleville, OH', towns)).toEqual(['GE']);
+    for (const t of ['the GE deal', 'GE: hold']) expect(usesName(t, ['GE'])).toBe(true);
+    for (const t of ['ge neva', 'MERGE', 'GEN set']) expect(usesName(t, ['GE'])).toBe(false);
+    for (const n of ['OH — Exampleville', '410 — Exampleville, OH', 'A — Exampleville, OH']) expect(shortDealNames(n, towns)).toEqual([]);
+  });
   it('short names match as whole words', () => {
     for (const t of ['Waiting on Kestrel LOI', "Kestrel's roof", 'kestrel_LOI.pdf']) expect(usesName(t, ['Kestrel'])).toBe(true);
     expect(usesName('KestrelCenter LOI', ['Kestrel Center'])).toBe(true);

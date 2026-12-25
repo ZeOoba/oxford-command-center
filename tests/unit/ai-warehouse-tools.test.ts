@@ -943,6 +943,66 @@ describe('warehouse tools: refute wf_e63dbe12-d69', () => {
     }));
   });
 
+  it('a label behind the property\'s own number still hides a deal street, however it is spelled', () => {
+    for (const [location, label, shown] of [
+      ['4410 E 5th Ave, Exampleville, OH', '20 Beta Rd / E 5th Ave', false], ['4410 E 5th Ave, Exampleville, OH', '20 Beta Rd / Fifth Ave', false],
+      ["12 O'Brien Ct, Exampleville, OH", "20 Beta Rd & O'Brien Ct", false], ['12 Peñasco Ct, Exampleville, OH', '20 Beta Rd / Peñasco Ct', false],
+      ['20 E Beta St, Exampleville, OH', '20 E Beta', false], ['4410 E 5th Ave, Exampleville, OH', '20 Beta Rd, Testville', true], ['4410 Beta Ave, Exampleville, OH', '20 Beta Rd roof', true],
+    ] as const) {
+      const s = snapshot();
+      s.deals.push({ ...s.deals[1]!, id: 'k', name: 'Project Kestrel', location });
+      withOverlay({}, [], () => rows([[LABELLED, 'z1', label, 'current']], CLEAR, () => {
+        const d = run('get_property_condition', {}, { snapshot: s }).data as { reports: Row[] };
+        expect(d.reports.filter((x) => x.property === '20 Beta Rd, Testville').map((x) => x.filedAs), `${location} | ${label}`).toEqual(shown ? [label] : []);
+      }));
+    }
+  });
+
+  it('two buildings sharing a register key each show their newest report, and older ones are counted', () => {
+    const add = `INSERT INTO pca_reports (report_id, property_key, property_master_id, property_label, report_date, usability_class, immediate_usd) VALUES (?, 'beta', 'beta', ?, ?, 'current', ?)`;
+    const own = '20 Beta Rd, Testville';
+    withOverlay({}, [], () => rows([[add, 'y1', own, '2024-01', 100], [add, 'y2', own, '2025-01', 200], [add, 'y3', '7788 Beta St', '2025-06', 300]], [`DELETE FROM pca_reports WHERE report_id IN ('y1','y2','y3')`], () => {
+      const ask = (s = snapshot()) => (run('get_property_condition', { property: '20 beta' }, { snapshot: s }).data as { reports: Row[] }).reports;
+      expect(ask().map((x) => [x.filedAs, x.reportDate, x.immediateUsd, x.olderReportsOnScreen])).toEqual([['7788 Beta St', '2025-06', 300, undefined], [own, '2025-01', 200, 1]]);
+      expect(ask()[1]!.componentsNote).toMatch(/newest report/);
+      const s = snapshot();
+      s.deals.push({ ...s.deals[1]!, id: 'k', name: 'Project Kestrel', location: '7788 Beta St, Exampleville, OH' });
+      expect(ask(s).map((x) => [x.filedAs, x.immediateUsd])).toEqual([[own, 200]]); // the withheld one no longer hides it
+      const none = run('get_property_condition', { property: '7788 beta' }, { snapshot: s }).data as Row; // and its label finds nothing
+      expect(none.error).toMatch(/^No condition records match/);
+      expect(JSON.stringify(none)).not.toContain('7788');
+    }));
+  });
+
+  it('asking for a building by one spelling finds its records under the others', () => {
+    withOverlay({}, [], () => rows([
+      [`INSERT INTO pca_reports (report_id, property_key, property_master_id, property_label, report_date, usability_class) VALUES ('z1', 'alder', 'beta', 'Alder Building One', '2026-01', 'current')`],
+      [`INSERT INTO capex_quotes (quote_key, title, property_key, property_master_id, property_label, vendor, quoted_usd) VALUES ('z1', 't', 'alder', 'beta', 'Alder Bldg 1', 'Vendor One', 45678)`],
+    ], CLEAR, () => {
+      const d = run('get_property_condition', { property: 'alder building one' }).data as { reports: Row[]; quotes: Row[] };
+      expect([d.reports.length, d.quotes.map((x) => x.filedAs)]).toEqual([1, ['Alder Bldg 1']]);
+    }));
+  });
+
+  it('a tax year with no bill yet names the last bill on file', () => {
+    rows([[`INSERT INTO property_tax_assessments (property_id, tax_year, jurisdiction, assessed_value, source) VALUES ('alpha', 2026, 'Test County', 600000, 'portal')`]], [`DELETE FROM property_tax_assessments WHERE tax_year = 2026`], () => {
+      const d = run('get_property_tax', { property: 'alpha' }).data as { assessments: Row[]; basis: string };
+      expect(d.assessments[0]).toMatchObject({ taxYear: 2026, annualTaxBilledUsd: null, lastBill: { taxYear: 2025, billedUsd: 10_000 } });
+      expect(d.basis).toMatch(/latest tax year on file/);
+    });
+    expect((run('get_property_tax', { property: 'alpha' }).data as { assessments: Row[] }).assessments[0]).not.toHaveProperty('lastBill');
+  });
+
+  it('a manager name that is only spaces is no manager', () => {
+    db.prepare(`UPDATE property_master SET property_manager = ' ' WHERE id = 'beta'`).run();
+    try {
+      const d = run('get_manager_scorecards').data as Row & { managers: Row[] };
+      expect(d.noManagerOnFile).toEqual(['20 Beta Rd, Testville']);
+      expect(d.managers.map((m) => m.manager)).toEqual(['Manager One']);
+      expect(d.note).not.toMatch(/managed properties/);
+    } finally { db.prepare(`UPDATE property_master SET property_manager = 'Manager One' WHERE id = 'beta'`).run(); }
+  });
+
   it('a score whose link leads to no deal is withheld when another record claims the same deal', async () => {
     const page = (id: string, sf: number): unknown[] => [`deal:${id}`, 'notion-pipeline', '410 Sample Rd', null, null, id, sf];
     const seed = twin('seed-1', '410 Sample Rd', { location: '410 Sample Rd, Exampleville, OH' });

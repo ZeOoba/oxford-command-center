@@ -31,7 +31,10 @@ export function tightenDeals(deals: readonly Deal[], dealClaimed: ((deal: Deal) 
  *    stale-flag window this gate exists for. A FLAGGED deal's shortName is deliberately not checked:
  *    the ratified tools.ts rule tolerates a shortName landing inside unrelated public data ("Easton"
  *    inside "…, Easton MD"), and the flag-keyed tool filters already redact real residue. Gabriel,
- *    2026-10-15, on refute wf_9509d62d-325. */
+ *    2026-10-15, on refute wf_9509d62d-325.
+ *  - The name people use for a deal titled "Name — City, ST" is not checked here either, because a hit stops the
+ *    whole run. runAgent checks it in the question, and leaves out a passage that uses it (confidentialScope
+ *    namedIn, tools.ts). OM extract has only this gate and the roster scan. */
 export function confidentialDealNames(deals: readonly Deal[], dealClaimed: (deal: Deal) => boolean): string[] {
   const live = tightenDeals(deals, dealClaimed);
   const names: string[] = [];
