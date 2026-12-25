@@ -113,6 +113,15 @@ const partsOf = (text: string): string[] =>
   text.split(/\s[-–—/]\s|[–—,;|()\n:]/).map((x) => x.replace(/\s+/g, ' ').trim()).filter(Boolean);
 const phrase = (part: string): string => tokens(part).join(' ');
 const isState = (part: string | undefined): boolean => part !== undefined && (STATE_PART.test(part) || STATE_NAMES.has(phrase(part).replace(/ \d{5}( \d{4})?$/, '')));
+/** The two-letter state an address ends with ("Exampleville, OH", "Exampleville OH 43215"); null when it does not say. */
+export function stateOf(address: string | null): string | null {
+  const parts = partsOf(address ?? '');
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const m = (i > 0 && STATE_PART.test(parts[i]!) ? parts[i]! : STATE_END.exec(parts[i]!)?.[0]?.trim())?.slice(0, 2);
+    if (m) return m;
+  }
+  return null;
+}
 const isCounty = (part: string): boolean => !/\d/.test(part) && /\b(?:county|township|twp|parish)\.?$/i.test(part);
 /** Could this part be a town? Not when it has a number, a street suffix or a property noun. */
 const townLike = (part: string): boolean => {
@@ -197,7 +206,12 @@ export function shortDealNames(name: string, towns: ReadonlySet<string>): string
   if (pick.every((g) => numberedStreet(g.text)) && (pick.length > 0 || groups[0]?.town || groups[0]?.maybe)) pick = [...pick, ...others.filter((g) => g.maybe)];
   if (pick.length === 0 && groups[0]?.town && groups.slice(1).some((g) => g.town)) pick = usable.slice(0, 1);
   const terms = pick.flatMap((g) => [g.text, g.text.replace(/^project\s+/i, '').replace(/,?\s+(?:llc|lp|inc|corp|co)\.?$/i, '')]);
-  return [...new Set(terms)].filter((x) => x !== name && distinct(x));
+  const out = [...new Set(terms)].filter((x) => x !== name && distinct(x));
+  if (out.length > 0) return out;
+  // Named only by numbers or initials ("Route 50 Flex", "GE Building", "4410 E 5th Ave"): the whole phrase, exactly.
+  const first = groups.find((g) => !g.town)?.text ?? '';
+  const words = tokens(first);
+  return first !== name && words.length > 1 && words.some((w) => /^\d/.test(w) || (w.length < 3 && !GENERIC.has(w))) ? [first] : [];
 }
 
 /** Does the text use one of these names as words? "Ash" is in "the Ash deal" and "Ash's roof", not in "cash". */

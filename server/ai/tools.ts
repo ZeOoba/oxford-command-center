@@ -1,6 +1,6 @@
 import type { PortfolioSnapshot, ScenarioName } from '../../src/contracts/index';
 import { mentionsAnyTerm } from '../briefing/confidential-normalize';
-import { knownTowns, shortDealNames, usesName } from './confidential-street';
+import { knownTowns, shortDealNames, streetMatcher, usesName } from './confidential-street';
 import {
   buildAnalytics,
   portfolioKpis,
@@ -73,6 +73,9 @@ export function confidentialScope(s: PortfolioSnapshot): {
   ids: Set<string>;
   any: boolean;
   mentions: (text: string | null | undefined) => boolean;
+  /** `mentions`, or its street address. For notes people type (next actions, contact records). Not for engine
+   *  sentences or owned names, whose own numbers and streets can match by chance. */
+  noteMentions: (text: string | null | undefined) => boolean;
 } {
   const confidential = s.deals.filter((d) => d.confidential);
   const ids = new Set(confidential.map((d) => d.id));
@@ -82,10 +85,13 @@ export function confidentialScope(s: PortfolioSnapshot): {
   // What people type: Notion titles end "— City, ST", and nobody writes that part in a note.
   const towns = confidential.length > 0 ? knownTowns(s) : new Set<string>();
   const typed = confidential.flatMap((d) => shortDealNames(d.name, towns));
+  const street = streetMatcher(s);
+  const mentions = (text: string | null | undefined): boolean => mentionsAnyTerm(text, names) || usesName(text, typed);
   return {
     ids,
     any: confidential.length > 0,
-    mentions: (text) => mentionsAnyTerm(text, names) || usesName(text, typed),
+    mentions,
+    noteMentions: (text) => mentions(text) || street.prose(text ?? null),
   };
 }
 
@@ -109,7 +115,7 @@ function isConfidentialCounterparty(c: PortfolioSnapshot['counterparties'][numbe
     c.links.insurance.length === 0;
   if (droppedAny && linkless) return true;
   // Residue: the node's own free text names a confidential deal.
-  return conf.mentions(c.name) || conf.mentions(c.firm) || conf.mentions(c.role) || conf.mentions(c.notes);
+  return [c.name, c.firm, c.role, c.notes].some((t) => conf.noteMentions(t));
 }
 
 const asStr = (v: unknown): string => (v == null ? '' : String(v));
@@ -359,7 +365,7 @@ const EXECUTORS: Record<ToolName, Exec> = {
       data: visible.map((d) => ({
         name: d.name, stage: d.stage, market: d.market, sf: d.sf, estPrice: fmtUsdCompact(d.estPrice),
         capRate: fmtPct(d.capRate, 2), irr: fmtPct(d.irr),
-        nextAction: conf.mentions(d.nextAction) ? REDACTED_DETAIL : d.nextAction,
+        nextAction: conf.noteMentions(d.nextAction) ? REDACTED_DETAIL : d.nextAction,
       })),
       refs: visible.map((d) => ({ type: 'deal', id: d.id, label: d.shortName ?? d.name })),
     };
@@ -411,7 +417,8 @@ const EXECUTORS: Record<ToolName, Exec> = {
           // human free text (a nextAction cross-reference is the proven case) rather than a
           // templated name. Redact-in-place, not drop: the row stays counted, so a real alert about
           // an unrelated entity is never silently denied.
-          .map((i) => (conf.mentions(i.detail) ? { ...i, detail: REDACTED_DETAIL } : i));
+          // Only a deal alert quotes a typed note, so only there is a street address looked for.
+          .map((i) => ((i.entityType === 'deal' ? conf.noteMentions(i.detail) : conf.mentions(i.detail)) ? { ...i, detail: REDACTED_DETAIL } : i));
     const refs: EntityRefLite[] = insights
       .filter((i) => i.entityType && i.entityId && i.entityType !== 'cashEntity')
       .map((i) => ({ type: i.entityType as EntityRefLite['type'], id: i.entityId!, label: i.title }));

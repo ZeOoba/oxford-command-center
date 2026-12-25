@@ -174,6 +174,25 @@ describe('OI-225 layer 1 — tool boundary drops confidential rows', () => {
     expect(data[0]!.nextAction).toBe('Detail withheld — references a confidential deal.');
   });
 
+  // Refute wf_6434ad21-dcc: a note names the deal by its street as often as by its title.
+  it.each([
+    ['4410 E 5th Ave — Exampleville, OH', '4410 E 5th Ave, Exampleville, OH', 'Same seller as 4410 E 5th Ave; close both together'],
+    ['4410 E 5th Ave — Exampleville, OH', null, 'Same seller as 4410 E 5th Ave'],
+    ['4410 Sample Rd — Exampleville, OH', null, 'Compare with 4410 Sample Road'],
+    ['Project Kestrel', '4410 Sample Rd, Exampleville, OH', 'Ask broker about 4410 Sample Rd'],
+    ['GE Building — Exampleville, OH', null, 'Wait on GE Building'],
+    ['Route 50 Flex — Exampleville, OH', null, 'Wait on Route 50 Flex'],
+  ])('get_deals and get_alerts withhold a note that gives the address of %s (%s): %s', (name, location, nextAction) => {
+    const snap = makeSnap();
+    const pub = snap.deals.find((d) => !d.confidential)!;
+    const sec = snap.deals.find((d) => d.confidential)!;
+    snap.deals = [{ ...pub, nextAction }, { ...sec, name, shortName: null, location, nextAction: null }];
+    expect((runTool('get_deals', snap, {}).data as Array<{ nextAction: string }>)[0]!.nextAction).toMatch(/^Detail withheld/);
+    expect(JSON.stringify(runTool('get_alerts', snap, {}).data)).not.toContain(nextAction);
+    snap.deals[0] = { ...pub, nextAction: 'Tour on the 5th, then price the roof' };
+    expect((runTool('get_deals', snap, {}).data as Array<{ nextAction: string }>)[0]!.nextAction).toBe('Tour on the 5th, then price the roof');
+  });
+
   it('get_deals leaves a PUBLIC deal\'s nextAction untouched when it has no residue', () => {
     // Guard against over-redaction: this must not become a blanket mute on every nextAction.
     const snap = makeSnap();

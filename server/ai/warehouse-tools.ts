@@ -39,10 +39,9 @@ import { buildInsuranceAnalysis } from '../warehouse/insurance-analysis';
 import { buildPropertyConditionReport } from '../warehouse/property-condition';
 import { loadRatifiedRct, loadRatifiedRuleset } from '../warehouse/acquisition';
 import { classifyLatestScore, liveScoringRegime, type LiveScoringRegime } from '../warehouse/acq-score-freshness';
-import { hasDealsPipelineFailure } from '../sources/notion-deals';
+import { dealListIncomplete } from '../sources/notion-deals';
 import { referenceDate } from '../config';
-import { labelNumberConflicts } from '../warehouse/property-label';
-import { streetMatcher, type StreetMatcher } from './confidential-street';
+import { stateOf, streetMatcher, type StreetMatcher } from './confidential-street';
 import { confidentialScope, REDACTED_DETAIL, type EntityRefLite, type ToolResult, type WarehouseToolContext, type WarehouseToolset } from './tools';
 
 const LEDGER_BASIS =
@@ -201,11 +200,8 @@ function propertyRefs(snapshot: PortfolioSnapshot, ids: Iterable<string>): Entit
 }
 
 const OUTAGE_DETAIL = 'Text withheld while the deal pipeline cannot be read.';
-/** In a Notion outage Brain serves the seed-only deal list, so a Notion-only confidential deal is not
- *  there to check against (same signal the OM-extract guard refuses on, egress-guards.ts). After a failed
- *  workbook read (meta.fallback) Brain serves the last deal list it had, which can miss a newer deal. */
-const pipelineDown = (ctx: WarehouseToolContext): boolean =>
-  ctx.snapshot.meta.fallback === true || hasDealsPipelineFailure(ctx.snapshot.dataQuality ?? []);
+/** Same signal the OM-extract guard refuses on (egress-guards.ts). */
+const pipelineDown = (ctx: WarehouseToolContext): boolean => dealListIncomplete(ctx.snapshot);
 
 /** Withheld in place when it points at a confidential deal by name, street or live roster.
  *  "label": short typed labels (vendor, carrier, system). Any shared street word or number hides one, and an
@@ -223,15 +219,12 @@ function cleaner(ctx: WarehouseToolContext, kind: 'label' | 'curated' = 'label')
   };
 }
 
-/** A withheld expense category keeps one number for the whole answer, so amounts stay apart and years line up. */
-function categoryLabels(clean: (t: string | null) => string | null): (category: string) => string {
-  const seen = new Map<string, string>();
-  let withheld = 0;
-  return (k) => {
-    const label = seen.get(k) ?? (clean(k) === k ? k : `${REDACTED_DETAIL} (${++withheld})`);
-    seen.set(k, label);
-    return label;
-  };
+/** Withheld expense categories are numbered over the whole ledger, so a number means one category in every tool. */
+function categoryLabels(r: Run): (category: string) => string {
+  const clean = cleaner(r.ctx, 'curated');
+  const all = (r.db.prepare('SELECT DISTINCT normalized_category AS c FROM ledger_entries').all() as Array<{ c: string }>).map((x) => x.c).sort(byCode);
+  const withheld = all.filter((c) => clean(c) !== c);
+  return (k) => (clean(k) === k ? k : `${REDACTED_DETAIL} (${withheld.indexOf(k) + 1})`);
 }
 
 const lastImport = (db: WarehouseDb): string | null =>
@@ -268,7 +261,7 @@ function propertyFinancials(r: Run): ToolResult {
   if (groups.size === 0) return EMPTY_LEDGER;
   const head = { basis: LEDGER_BASIS, lastImportedAt: lastImport(r.db), ...without(r, sel.ids, groups) };
   const refs = propertyRefs(r.ctx.snapshot, groups.keys());
-  const label = categoryLabels(cleaner(r.ctx, 'curated'));
+  const label = categoryLabels(r);
 
   if (!sel.ids) {
     const rows = [...groups.values()].map((series) => {
@@ -332,7 +325,7 @@ function noiDrivers(r: Run): ToolResult {
   if (a.grainHint === null || a.grainHint !== b.grainHint) {
     return { data: { error: `${a.period} (${a.grainHint ?? 'unknown'}) and ${b.period} (${b.grainHint ?? 'unknown'}) cover different lengths and cannot be compared.`, available }, refs: [] };
   }
-  const label = categoryLabels(cleaner(r.ctx, 'curated'));
+  const label = categoryLabels(r);
   const d = decomposeNoiChange(noiImpactByCategory(a), noiImpactByCategory(b));
   return {
     data: {
@@ -441,13 +434,15 @@ function managerScorecards(r: Run): ToolResult {
     const g = growthSeries(s).filter((x) => x.comparable).at(-1);
     return { manager: managerOf.get(level.propertyId) ?? null, name: nameOf(level), level, pair: growthPair(s), noiGrowth: g?.noiGrowth ?? null, expenseGrowth: g?.expenseGrowth ?? null };
   });
+  const unmanaged = rows.filter((x) => x.manager === null || x.manager.trim() === '').map((x) => x.name);
   type ManagerRow = (typeof rows)[number];
   const span = (x: ManagerRow): string => (x.pair ? `${x.name}: ${x.pair[0].period} to ${grainOf(x.pair[1])}` : x.name);
   return {
     data: {
       basis: LEDGER_BASIS,
-      note: 'Each average covers only the properties listed in its "From" list, over the periods shown, which can differ. notInAverage lists properties with P&L history that are not in one: no rentable SF on file, no two comparable periods, or an earlier figure of zero or less. noHistoryFor lists managed properties with no P&L history at all; they are in no average.',
+      note: 'Each average covers only the properties listed in its "From" list, over the periods shown, which can differ. notInAverage lists properties with P&L history that are not in one: no rentable SF on file, no two comparable periods, or an earlier figure of zero or less. noHistoryFor lists managed properties with no P&L history at all, and noManagerOnFile those with history but no manager; both are in no average.',
       ...without(r, null, series),
+      ...(unmanaged.length > 0 ? { noManagerOnFile: unmanaged } : {}),
       ...(uncarded.length > 0 ? { managersWithNoHistory: uncarded.map(clean) } : {}),
       managers: cards.map((c) => {
         const mine = rows.filter((x) => x.manager === c.propertyManager);
@@ -482,32 +477,41 @@ function managerScorecards(r: Run): ToolResult {
 
 interface CandidateRow { id: string; source: string; state: string | null; address: string | null; county: string | null; market: string | null; rentableSf: number | null; notionDealId: string | null; scoredAt: string | null }
 
-/**
- * Hard Invariant 3 for acquisition candidates. acq_candidates carries no confidential flag, and there
- * is no reliable id join: a seed-matched Deal keeps its seed id while the candidate stores the Notion
- * page id. The pipeline's own policy (notion-deals.ts mergeDeals) is that an unmatched deal is
- * confidential, so a pipeline candidate is shown only when it exactly matches a deal the live roster leaves
- * public, and only under that deal's own name. A record linked by id belongs to that deal; one that fits by name
- * or address alone must fit exactly one, or a score would be read as another deal's. A match is still
- * dropped when it also touches a confidential deal by name, id, street word or number. Matching is exact
- * to SHOW and loose to HIDE.
- */
-function publicDeal(c: CandidateRow, ctx: WarehouseToolContext, conf: ReturnType<typeof confidentialScope>, street: StreetMatcher): PortfolioSnapshot['deals'][number] | null {
+type SnapshotDeal = PortfolioSnapshot['deals'][number];
+type RecordKey = Pick<CandidateRow, 'id' | 'address' | 'notionDealId'>;
+const isLinked = (c: RecordKey, d: SnapshotDeal): boolean => d.id === c.notionDealId || `deal:${d.id}` === c.id;
+/** The record's address is exactly the deal's name or street address. */
+const sameText = (c: RecordKey, d: SnapshotDeal): boolean => {
   const key = norm(c.address ?? '');
-  const linked = (d: PortfolioSnapshot['deals'][number]): boolean => d.id === c.notionDealId || `deal:${d.id}` === c.id;
-  const matches = ctx.snapshot.deals.filter(
-    (d) => linked(d) || (key !== '' && [d.name, d.shortName, /\d/.test(d.location ?? '') ? d.location : null].some((f) => f !== null && norm(f) === key)),
-  );
-  if (key === '' || matches.length === 0 || matches.some((d) => d.confidential)) return null;
+  return key !== '' && [d.name, d.shortName, /\d/.test(d.location ?? '') ? d.location : null].some((f) => f !== null && norm(f) === key);
+};
+
+/**
+ * Hard Invariant 3 for acquisition candidates. acq_candidates carries no confidential flag. The pipeline's own policy
+ * (notion-deals.ts mergeDeals) is that an unmatched deal is confidential, so a pipeline record is shown only when it
+ * exactly matches a deal the live roster leaves public, and only under that deal's own name. A match is still dropped
+ * when it also touches a confidential deal by name, id, street word or number: exact to SHOW, loose to HIDE.
+ *
+ * Whose score it is: the deal the record links to. A deal kept from the seed list has its seed id while the record
+ * stores the Notion page id, so that link leads nowhere here; the record then counts only when one deal and no
+ * other Notion record fits. A record that never had a link must also agree on the state.
+ */
+function publicDeal(c: CandidateRow, linkedRecords: readonly RecordKey[], ctx: WarehouseToolContext, conf: ReturnType<typeof confidentialScope>, street: StreetMatcher): SnapshotDeal | null {
+  const matches = ctx.snapshot.deals.filter((d) => isLinked(c, d) || sameText(c, d));
+  if (norm(c.address ?? '') === '' || matches.length === 0 || matches.some((d) => d.confidential)) return null;
   if ([c.address, c.id, c.market, c.county].some((f) => conf.mentions(f))) return null;
   if (street.address(c.address)) return null;
   if (ctx.confidentialScan?.([c.id, c.address, c.county, c.market])) return null;
-  const byId = matches.filter(linked);
-  const deal = byId.length > 0 ? byId : matches;
-  if (deal.length !== 1) return null;
-  const state = /,\s*([A-Z]{2})\b/.exec(deal[0]!.location ?? '')?.[1];
-  // The same street address exists in more than one state.
-  return byId.length === 0 && state !== undefined && c.state !== null && c.state.trim().toUpperCase() !== state ? null : deal[0]!;
+  const byId = matches.filter((d) => isLinked(c, d));
+  if (byId.length > 0) return byId.length === 1 ? byId[0]! : null;
+  if (matches.length > 1) return null;
+  const deal = matches[0]!;
+  const typed = c.state?.trim().toUpperCase() ?? '';
+  const state = /^[A-Z]{2}$/.test(typed) ? typed : null;
+  const dealState = stateOf(deal.location) ?? stateOf(deal.name);
+  if (c.notionDealId === null) return state !== null && state === dealState ? deal : null;
+  if (state !== null && dealState !== null && state !== dealState) return null;
+  return linkedRecords.some((o) => o.id !== c.id && (isLinked(o, deal) || sameText(o, deal))) ? null : deal;
 }
 
 function dealScores(r: Run): ToolResult {
@@ -517,6 +521,8 @@ function dealScores(r: Run): ToolResult {
   const conf = confidentialScope(r.ctx.snapshot);
   const street = streetMatcher(r.ctx.snapshot);
   const q = norm(str(r.input.query));
+  // Whatever their status: a passed duplicate still makes it unclear whose score a record holds.
+  const linkedRecords = r.db.prepare('SELECT id, address, notion_deal_id AS notionDealId FROM acq_candidates WHERE notion_deal_id IS NOT NULL').all() as RecordKey[];
   const rows = (r.db.prepare(`
     SELECT c.id, c.source, c.state, c.address, c.county, c.market, c.rentable_sf AS rentableSf, c.notion_deal_id AS notionDealId,
            COALESCE(c.current_scored_at, s.scored_at) AS scoredAt
@@ -526,7 +532,7 @@ function dealScores(r: Run): ToolResult {
     ORDER BY CASE s.verdict WHEN 'PURSUE' THEN 0 WHEN 'WATCH' THEN 1 WHEN 'PASS' THEN 2 WHEN 'FLOOR-FLAGGED' THEN 3 WHEN 'GATE-FLAGGED' THEN 4 ELSE 5 END,
              s.composite DESC, c.created_at DESC, c.id
   `).all() as CandidateRow[])
-    .flatMap((c) => { const deal = publicDeal(c, r.ctx, conf, street); return deal ? [{ c, deal }] : []; })
+    .flatMap((c) => { const deal = publicDeal(c, linkedRecords, r.ctx, conf, street); return deal ? [{ c, deal }] : []; })
     .filter(({ deal }) => q === '' || [deal.name, deal.shortName].some((f) => f !== null && norm(f).includes(q)));
 
   // Unloadable config or governors ⇒ null ⇒ every row reads stale, as on /acq/intel. Never "current".
@@ -700,21 +706,26 @@ function propertyCondition(r: Run): ToolResult {
     if (m !== undefined && !masterOf.has(x.propertyKey)) masterOf.set(x.propertyKey, m);
   }
   const nameOfKey = (k: string): string => names.get(masterOf.get(k) ?? '') ?? k;
-  // Rows are filed under a property by a word in their label, so a different building on a like-named street can
-  // land under an owned one, a confidential target included. Each row must pass on its own label.
+  // Rows are filed under a property by a word in their label, so another building on a like-named street can land
+  // under an owned one. Each row therefore carries its own label, and one that points at a confidential deal is dropped.
   const masters = new Map(masterRows(r.db).map((p) => [p.id, p]));
   const conf = confidentialScope(r.ctx.snapshot);
   const street = streetMatcher(r.ctx.snapshot);
-  const fits = (key: string, label: string, curated = false): boolean => {
+  const wordsOf = (t: string): string[] => t.toLowerCase().match(/[a-z]+|\d+/g) ?? [];
+  const isOwn = (key: string, label: string): boolean => {
+    const m = masters.get(masterOf.get(key) ?? '');
+    return m !== undefined && [m.id, m.name, m.address].some((t) => t !== null && norm(t) === norm(label));
+  };
+  const fits = (key: string, label: string): boolean => {
     const m = masters.get(masterOf.get(key) ?? '');
     if (!m) return false;
-    const own = [m.id, m.name, m.address];
-    if (own.some((t) => t !== null && norm(t) === norm(label))) return true;
-    // Curated facts were filed by hand, so only a typed label is held to its street number.
-    if ((!curated && labelNumberConflicts(label, own)) || conf.mentions(label) || r.ctx.confidentialScan?.(label)) return false;
-    // A property on a like-named street shares words with the deal in its own name, which is sent anyway.
-    const numbered = /^\s*#?\d/.test(label) && own.some((t) => t !== null && /^\s*#?\d/.test(t));
-    return !street.address(label) || (numbered && own.some((t) => street.address(t)));
+    if (isOwn(key, label)) return true;
+    if (conf.mentions(label) || r.ctx.confidentialScan?.(label)) return false;
+    // An owned building can share its street with a deal. With its own number in front, only the words the property
+    // does not already have can point elsewhere.
+    const own = new Set([m.id, m.name, m.address].flatMap((t) => wordsOf(t ?? '')));
+    const mine = own.has(/^\s*#?(\d+)/.exec(label)?.[1] ?? '');
+    return !street.address(mine ? wordsOf(label).filter((w) => !own.has(w)).join(' ') : label);
   };
   const owned = <T extends { propertyKey: string; propertyLabel: string }>(rows: T[]): T[] => rows.filter((x) => fits(x.propertyKey, x.propertyLabel));
   const ownedText = [...masterOf.keys()].flatMap((k) => [k, masterOf.get(k)!, nameOfKey(k)]).map(norm);
@@ -724,13 +735,17 @@ function propertyCondition(r: Run): ToolResult {
   const notOwned = labels
     .filter((x) => !fits(x.k, x.label)).flatMap((x) => (masterOf.has(x.k) ? [norm(x.label)] : [norm(x.k), norm(x.label)])).filter((n) => n !== '' && !ownedText.includes(n));
   const cleanDeal = cleaner(r.ctx);
+  // Already checked by fits(), against the property's own words; only an outage still withholds it.
+  const filedAs = (x: { propertyKey: string; propertyLabel: string }): string => (pipelineDown(r.ctx) && !isOwn(x.propertyKey, x.propertyLabel) ? OUTAGE_DETAIL : x.propertyLabel);
   const clean = (t: string | null): string | null => (t !== null && notOwned.some((n) => named(t, n)) ? 'Text withheld: it names a building outside the owned list.' : cleanDeal(t));
 
   const q = norm(str(r.input.property));
   if (str(r.input.property) !== '' && q === '') return { data: { error: 'Name a property.' }, refs: [] };
+  // Several buildings can be filed under one property: asked for by its own name, a building answers alone.
   const asked = new Set([...masters.values()].filter((p) => q !== '' && [p.id, p.name, p.address].some((f) => named(f, q))).map((p) => p.id));
-  for (const [k, m] of masterOf) if (q !== '' && named(k, q)) asked.add(m);
-  const has = (x: { propertyKey: string }): boolean => q === '' || asked.has(masterOf.get(x.propertyKey) ?? '');
+  const has = (x: { propertyKey: string; propertyLabel: string }): boolean =>
+    q === '' || asked.has(masterOf.get(x.propertyKey) ?? '') || named(x.propertyKey, q) || (!pipelineDown(r.ctx) && named(x.propertyLabel, q));
+  const coverage = 'Owned properties only. Open items, quote titles and scopes, and data warnings are written notes and are not included; the Property Condition screen has them. Some records are left out, so a property under noConditionReportFor may still have one on that screen.';
   const props = owned(full.properties).filter(has);
   // From the corrected date: the register's own ageYears was computed before the correction.
   const ageOf = (date: string | null): number | null => (date === null ? null : Math.max(0, Number(full.asOf.slice(0, 4)) - Number(date.slice(0, 4))));
@@ -743,32 +758,32 @@ function propertyCondition(r: Run): ToolResult {
   const revived = new Set(register.properties.filter((p) => reportStatus(p.current) === 'STALE').map((p) => p.current.reportId));
   const staleIds = new Set(full.properties.filter((p) => p.status === 'STALE').map((p) => p.current.reportId));
   const lifecycle = cap(owned(full.lifecycle).sort(dueOrder).filter((l) => has(l) && !staleIds.has(l.reportId) && !redated.has(l.reportId) && l.reportDate !== null && Number(l.reportDate.slice(0, 4)) >= STALE_BEFORE_YEAR));
-  const ownedSchedule = schedule.filter((x) => fits(x.propertyKey, x.propertyLabel, x.origin === 'overlay')).sort(warrantyOrder).filter(has);
+  const ownedSchedule = owned(schedule).sort(warrantyOrder).filter(has);
   const warranties = cap(ownedSchedule.filter((s) => q !== '' || ['expired', 'ends-this-year', 'expiring'].includes(s.warrantyStatus)));
   const unlisted = (status: ClockScheduleRow['warrantyStatus']): number => ownedSchedule.filter((s) => s.warrantyStatus === status).length;
   const quotes = cap(owned(full.quotes).filter(has).sort(quoteOrder));
   if (q !== '' && props.length + lifecycle.rows.length + warranties.rows.length + quotes.rows.length === 0) {
-    return { data: { error: 'No condition records match that property.', properties: owned(full.properties).map((p) => nameOfKey(p.propertyKey)) }, refs: [] };
+    return { data: { error: 'No condition records match that property.', coverage, properties: owned(full.properties).map((p) => nameOfKey(p.propertyKey)) }, refs: [] };
   }
   return {
     data: {
-      basis: 'Consultant figures are estimates, 100% of the property. Only quotes marked "executed" are actual contracts. A report with status STALE is history, not a current estimate. State the report date. If dataFlagsOnScreen is set, that report has written warnings about its figures: say so and point to the Property Condition screen.',
-      coverage: 'Owned properties only. Open items, quote titles and scopes, and data warnings are written notes and are not included; the Property Condition screen has them. A record whose own label does not fit the property it is filed under is also left out, so a property under noConditionReportFor may still have one on that screen.',
+      basis: 'Consultant figures are estimates, 100% of the building or buildings in filedAs, the label on the record itself. One property can have separate records for several buildings, and a portfolio report can overlap them, so never add them together. If filedAs is a different address than property, say the record may be filed under the wrong property. Only quotes marked "executed" are actual contracts. A report with status STALE is history, not a current estimate. State the report date. If dataFlagsOnScreen is set, that report has written warnings about its figures: say so and point to the Property Condition screen.',
+      coverage,
       asOf: full.asOf,
       ...without(r, q === '' ? null : asked, new Set(props.map((p) => masterOf.get(p.propertyKey)!)), 'noConditionReportFor'),
       reports: props.map((p) => ({
-        property: nameOfKey(p.propertyKey), reportDate: p.current.reportDate, ageYears: ageOf(p.current.reportDate), consultant: clean(p.current.consultant), status: p.status,
+        property: nameOfKey(p.propertyKey), filedAs: filedAs(p), reportDate: p.current.reportDate, ageYears: ageOf(p.current.reportDate), consultant: clean(p.current.consultant), status: p.status,
         immediateUsd: usd(p.current.immediateUsd), shortTermUsd: usd(p.current.shortTermUsd), reservesUsd: usd(p.current.reservesUninflUsd), reservesInflatedUsd: usd(p.current.reservesInflUsd), reserveTermYears: p.current.termYears,
         ...(p.flags.length > 0 ? { dataFlagsOnScreen: p.flags.length } : {}),
         ...(p.status === 'STALE' ? {} : redated.has(p.current.reportId)
           ? { componentsNote: 'Components due are left out for this report: its date was corrected and their due years were counted from the old one.' }
           : revived.has(p.current.reportId) ? { componentsNote: 'Components due are left out for this report: it was filed as out of date and later corrected, so none were worked out for it. That does not mean nothing is due.' } : {}),
       })),
-      componentsDue: lifecycle.rows.map((l) => ({ property: nameOfKey(l.propertyKey), system: clean(l.system), dueYear: l.dueYear, estimateUsd: usd(l.totalUsd) })),
-      warranties: warranties.rows.map((w) => ({ property: nameOfKey(w.propertyKey), component: clean(w.component), installed: w.installYear, warrantyEnds: w.warrantyEndYear, status: w.warrantyStatus })),
+      componentsDue: lifecycle.rows.map((l) => ({ property: nameOfKey(l.propertyKey), filedAs: filedAs(l), system: clean(l.system), dueYear: l.dueYear, estimateUsd: usd(l.totalUsd) })),
+      warranties: warranties.rows.map((w) => ({ property: nameOfKey(w.propertyKey), filedAs: filedAs(w), component: clean(w.component), installed: w.installYear, warrantyEnds: w.warrantyEndYear, status: w.warrantyStatus })),
       ...(q === '' ? { warrantiesNotListed: { active: unlisted('active'), noEndDate: unlisted('unknown') } } : {}),
       quotes: quotes.rows.map((x) => ({
-        property: nameOfKey(x.propertyKey), vendor: clean(x.vendor), trade: clean(x.trade), date: x.docDate, evidence: x.evidenceClass,
+        property: nameOfKey(x.propertyKey), filedAs: filedAs(x), vendor: clean(x.vendor), trade: clean(x.trade), date: x.docDate, evidence: x.evidenceClass,
         quotedUsd: usd(x.quotedUsd), actualUsd: usd(x.actualUsd),
       })),
       ...(() => {

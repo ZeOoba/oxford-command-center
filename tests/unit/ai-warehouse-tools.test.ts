@@ -166,14 +166,14 @@ describe('warehouse tools: deal scores', () => {
   });
 
   it('a public deal does not clear a candidate that shares a confidential deal\'s address', () => {
-    db.prepare(`UPDATE acq_candidates SET address = '4410 SAMPLE RD' WHERE id = 'manual:9'`).run();
+    db.prepare(`UPDATE acq_candidates SET address = '4410 SAMPLE RD', state = 'OH' WHERE id = 'manual:9'`).run();
     try {
       const s = snapshot();
-      s.deals.push({ ...s.deals[0]!, id: 'p2', name: '4410 SAMPLE RD' });
+      s.deals.push({ ...s.deals[0]!, id: 'p2', name: '4410 SAMPLE RD', location: 'Exampleville, OH' });
       expect(addresses({ snapshot: s })).toContain('4410 SAMPLE RD');
       s.deals.push({ ...s.deals[1]!, id: 'k', name: 'Project Kestrel', location: '4410 E. Sample Road, Exampleville, OH' });
       expect(addresses({ snapshot: s })).toEqual(['Public Flex']);
-    } finally { db.prepare(`UPDATE acq_candidates SET address = 'Manual Place' WHERE id = 'manual:9'`).run(); }
+    } finally { db.prepare(`UPDATE acq_candidates SET address = 'Manual Place', state = NULL WHERE id = 'manual:9'`).run(); }
   });
 
   it('refuses while the deal pipeline is unreadable, since confidential deals may be missing from the list', () => {
@@ -257,14 +257,15 @@ describe('warehouse tools: registers and safety', () => {
     };
     const before = verdict('manual:9');
     const snap = snapshot();
-    snap.deals.push({ ...snap.deals[0]!, id: 'p9', name: 'Manual Place' });
+    snap.deals.push({ ...snap.deals[0]!, id: 'p9', name: 'Manual Place', location: 'Exampleville, OH' });
+    db.prepare(`UPDATE acq_candidates SET state = 'OH' WHERE id = 'manual:9'`).run();
     const deals = (): string[] => (run('get_deal_scores', {}, { snapshot: snap }).data as { candidates: Array<{ deal: string }> }).candidates.map((c) => c.deal);
     try {
       set('manual:9', 'PURSUE', 80); set('deal:page-pub', 'GATE-FLAGGED', 95);
       expect(deals()).toEqual(['Manual Place', 'Public Flex']);
       set('deal:page-pub', 'KILLED', 95);
       expect(deals()).toEqual(['Manual Place']);
-    } finally { set('manual:9', before, 90); set('deal:page-pub', before, 90); }
+    } finally { db.prepare(`UPDATE acq_candidates SET state = NULL WHERE id = 'manual:9'`).run(); set('manual:9', before, 90); set('deal:page-pub', before, 90); }
   });
 
   it('health anomalies come from the latest comparable period, so a trailing ytd does not hide them', () => {
@@ -906,14 +907,15 @@ describe('warehouse tools: refute wf_e63dbe12-d69', () => {
       }));
   });
 
-  it('a record whose own label is another building\'s is left out of every condition list', () => {
-    const hidden = snapshot();
-    hidden.deals.push({ ...hidden.deals[1]!, id: 'k', name: 'Project Kestrel', location: '7788 Beta St, Exampleville, OH' });
-    const nameOnly = snapshot();
-    nameOnly.deals.push({ ...nameOnly.deals[1]!, id: 'k', name: 'Kestrel Yard', location: null });
+  it('every condition row carries its own label; one that points at a confidential deal is left out', () => {
+    const deal = (over: Row) => { const s = snapshot(); s.deals.push({ ...s.deals[1]!, id: 'k', ...over }); return s; };
+    const hidden = deal({ name: 'Project Kestrel', location: '7788 Beta St, Exampleville, OH' });
+    const nameOnly = deal({ name: 'Kestrel Yard', location: null });
+    const down = snapshot({ dataQuality: [{ entity: 'deals', field: 'pipeline', issue: 'x', rawValue: null, severity: 'error' }] });
     for (const [label, s, shown] of [
-      ['7788 Beta St', snapshot(), false], ['7788 Beta St', hidden, false], ['Kestrel Yard Beta', nameOnly, false], ['Beta St flex', hidden, false],
-      ['20 Beta Rd', hidden, true], ['20 Beta Rd', snapshot(), true], ['Beta portfolio', snapshot(), true], ['3 buildings, Beta Rd', snapshot(), true],
+      ['7788 Beta St', snapshot(), '7788 Beta St'], ['12 buildings, Beta Rd', snapshot(), '12 buildings, Beta Rd'], ['20 Building A Beta Rd', hidden, '20 Building A Beta Rd'],
+      ['20 Beta Rd, Testville', hidden, '20 Beta Rd, Testville'], ['20 Beta Rd', down, expect.stringMatching(/withheld/)],
+      ['7788 Beta St', hidden, null], ['Beta St flex', hidden, null], ['20 Beta Rd / 7788 Beta St', hidden, null], ['Kestrel Yard Beta', nameOnly, null],
     ] as const) {
       withOverlay({}, [], () => rows([
         [LABELLED, 'z1', label, 'current'], [COMPONENT, 'z1', 1, 98_765],
@@ -921,11 +923,72 @@ describe('warehouse tools: refute wf_e63dbe12-d69', () => {
         [`INSERT INTO capex_quotes (quote_key, title, property_key, property_master_id, property_label, vendor, quoted_usd) VALUES ('z1', 't', 'beta', 'beta', ?, 'Vendor One', 45678)`, label],
       ], CLEAR, () => {
         const d = run('get_property_condition', {}, { snapshot: s }).data as { reports: Row[]; componentsDue: Row[]; warranties: Row[]; quotes: Row[]; coverage: string };
-        const n = shown ? 1 : 0;
-        expect([d.reports, d.componentsDue, d.warranties, d.quotes].map((x) => x.filter((y) => String(y.property).startsWith('20 Beta')).length), label).toEqual([n, n, n, n]);
-        expect(d.coverage).toMatch(/label does not fit/);
+        for (const list of [d.reports, d.componentsDue, d.warranties, d.quotes]) {
+          expect(list.filter((y) => String(y.property).startsWith('20 Beta')).map((y) => y.filedAs), label).toEqual(shown === null ? [] : [shown]);
+        }
+        expect(d.coverage).toMatch(/noConditionReportFor may still have one/);
+        if (shown === null) expect(JSON.stringify(run('get_property_condition', { property: 'beta' }, { snapshot: s }).data)).toMatch(/"coverage"/);
       }));
     }
+  });
+
+  it('buildings filed under one property are told apart, and asking for one returns only its records', () => {
+    const add = `INSERT INTO pca_reports (report_id, property_key, property_master_id, property_label, report_date, usability_class, immediate_usd) VALUES (?, ?, 'beta', ?, '2026-01', 'current', ?)`;
+    withOverlay({}, [], () => rows([[add, 'y1', 'alder', 'Alder Row', 100], [add, 'y2', 'birch', 'Birch Row', 200], [add, 'y3', 'beta', 'Beta portfolio', 300]], [`DELETE FROM pca_reports WHERE report_id IN ('y1','y2','y3')`], () => {
+      const ask = (property: string) => run('get_property_condition', { property }).data as { reports: Row[]; basis: string };
+      expect(ask('beta').reports.map((x) => [x.filedAs, x.immediateUsd]).sort()).toEqual([['Alder Row', 100], ['Beta portfolio', 300], ['Birch Row', 200]]);
+      expect(ask('alder').reports.map((x) => x.immediateUsd)).toEqual([100]);
+      expect(ask('birch row').reports.map((x) => x.immediateUsd)).toEqual([200]);
+      expect(ask('beta').basis).toMatch(/never add/i);
+    }));
+  });
+
+  it('a score whose link leads to no deal is withheld when another record claims the same deal', async () => {
+    const page = (id: string, sf: number): unknown[] => [`deal:${id}`, 'notion-pipeline', '410 Sample Rd', null, null, id, sf];
+    const seed = twin('seed-1', '410 Sample Rd', { location: '410 Sample Rd, Exampleville, OH' });
+    await withScored([page('gone-1', 111)], () => expect(scored(snapshot({ deals: [seed] })).rows.map((c) => c.sf)).toEqual([111]));
+    await withScored([page('gone-1', 111), page('gone-2', 222)], () => {
+      expect(scored(snapshot({ deals: [seed] })).rows).toEqual([]);
+      expect(scored(snapshot({ deals: [{ ...seed, id: 'gone-2' }] })).rows.map((c) => c.sf)).toEqual([222]); // the linked one keeps its score
+    });
+  });
+
+  it('a record with no link needs the state to agree, however the deal writes it', async () => {
+    for (const [over, state, shown] of [
+      [{ location: '410 Sample Rd, Exampleville OH' }, 'MD', false], [{ location: '410 Sample Rd, Exampleville OH 43215' }, 'OH', true], [{ location: null }, 'OH', false],
+      [{ location: 'Exampleville, OH' }, null, false], [{ location: 'Exampleville, OH' }, 'OH', true], [{ location: '9 Kestrel CT' }, 'CT', false],
+    ] as const) {
+      await withScored([['hubspot:9', 'hubspot-pipeline', '410 Sample Rd', null, state, null, 111]], () =>
+        expect(scored(snapshot({ deals: [twin('seed-1', '410 Sample Rd', over)] })).rows, JSON.stringify([over, state])).toHaveLength(shown ? 1 : 0));
+    }
+  });
+
+  it('manager scorecards name a property that has history but no manager', () => {
+    db.prepare(`UPDATE property_master SET property_manager = NULL WHERE id = 'beta'`).run();
+    try {
+      const d = run('get_manager_scorecards').data as Row;
+      expect(d.noManagerOnFile).toEqual(['20 Beta Rd, Testville']);
+      expect(d.note).toMatch(/noManagerOnFile/);
+    } finally { db.prepare(`UPDATE property_master SET property_manager = 'Manager One' WHERE id = 'beta'`).run(); }
+    expect(run('get_manager_scorecards').data).not.toHaveProperty('noManagerOnFile');
+  });
+
+  it('a withheld expense category has the same number in every tool', () => {
+    const s = snapshot();
+    s.deals.push({ ...s.deals[1]!, id: 'k', name: 'Zephyr Center' });
+    const names = ['Zephyr Center paving', 'Zephyr Center roof'];
+    const id = (p: string) => (db.prepare(`SELECT id FROM import_batches WHERE property_id = 'alpha' AND period_start = '${p}-01-01' LIMIT 1`).get() as { id: number }).id;
+    const add = `INSERT INTO ledger_entries (import_id, property_id, period, raw_account, amount, normalized_category, classification, is_active) VALUES (?, 'alpha', ?, ?, ?, ?, 'opex', 1)`;
+    rows([[add, id('2024'), '2024', 'p', 400, names[0]], [add, id('2025'), '2025', 'p', 450, names[0]], [add, id('2024'), '2024', 'r', 100, names[1]], [add, id('2025'), '2025', 'r', 500, names[1]]],
+      [`DELETE FROM ledger_entries WHERE normalized_category LIKE 'Zephyr%'`], () => {
+        const f = JSON.stringify(run('get_property_financials', { property: 'alpha' }, { snapshot: s }).data);
+        const d = JSON.stringify(run('get_noi_drivers', { property: 'alpha' }, { snapshot: s }).data);
+        const nth = (text: string, re: RegExp) => re.exec(text)?.[1];
+        expect(f + d).not.toContain('Zephyr');
+        expect(nth(f, /\((\d)\)":500/)).toBe(nth(d, /\((\d)\)","noiEffectUsd":-400/));
+        expect(nth(f, /\((\d)\)":450/)).toBe(nth(d, /\((\d)\)","noiEffectUsd":-50/));
+        expect(nth(f, /\((\d)\)":500/)).toBeDefined();
+      });
   });
 
   it('components dropped because the report was stored as stale are explained when a correction revives it', () => {

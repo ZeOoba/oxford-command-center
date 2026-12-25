@@ -3,7 +3,7 @@ import { parseWarehouseMirror } from '../src/lib/warehouse-mirror';
 import { refuseIfSynthetic } from '../server/real-data-status';
 import { join } from 'node:path';
 import { parseWorkbook } from '../server/workbook/parse';
-import { mentionsAnyTerm } from '../server/briefing/confidential-normalize';
+import { confidentialScope } from '../server/ai/tools';
 import type { DealsDegradation } from '../server/sources/notion-deals';
 import { checkSnapshot, hasReconciliationError } from '../server/reconcile-runtime';
 import { getMacro } from '../server/macro/getMacro';
@@ -95,10 +95,8 @@ export function redactConfidential(snapshot: PortfolioSnapshot): {
   // Free-text residue sweep (refute finding, high): human-typed text can name a confidential deal
   // anywhere free text exists, not just tasks. An exhaustive walk, not a bet on the producer —
   // computed once, applied to every free-text field below.
-  const removedNames = confidential
-    .flatMap((d) => [d.name, d.shortName])
-    .filter((s): s is string => !!s);
-  const mentionsRemoved = (s: string | null): boolean => mentionsAnyTerm(s, removedNames);
+  // Same names as the Ask tools: a title's "— City, ST" tail is not what people type.
+  const mentionsRemoved = confidentialScope(snapshot).mentions;
   const scrub = (s: string | null): string | null => (mentionsRemoved(s) ? null : s);
 
   const deals = snapshot.deals

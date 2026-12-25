@@ -313,6 +313,10 @@ describe('OM extract — omExtractEgressGuards + extractOmFields', () => {
       refused(await extract(id, { deals: [pub], dataQuality: [PIPELINE_FAILURE] }, async () => ({ text: `Offering: ${TARGET_NAME}, 40,000 SF` })));
     });
 
+    it('an upload is refused while the snapshot is the last-good fallback, whose deal list can miss a newer deal', async () => {
+      refused(await extract('', { deals: [pub], meta: { fallback: true } }, async () => ({ text: `Offering: ${TARGET_NAME}, 40,000 SF` })));
+    });
+
     it('a warn-severity deals flag or an unrelated error flag does not refuse (no over-block)', async () => {
       const snap: OmExtractSnapshot = {
         deals: [target(), pub],
