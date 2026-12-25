@@ -1,7 +1,7 @@
 import type { Deal, MacroSnapshot, PortfolioSnapshot } from '../../src/contracts/index';
-import { TOOL_DEFS, confidentialScope, runTool, type EntityRefLite, type ToolResult, type WarehouseToolset } from './tools';
+import { PIPELINE_DOWN, TOOL_DEFS, confidentialScope, runTool, type EntityRefLite, type ToolResult, type WarehouseToolset } from './tools';
 import { respond } from './respond';
-import { mentionsClaimedDeal, tightenDeals } from './deal-name-gate';
+import { dealListIncomplete, mentionsClaimedDeal, tightenDeals } from './deal-name-gate';
 import { ASSISTANT_MODEL } from './models';
 
 /**
@@ -365,13 +365,9 @@ export async function runAgent(opts: AgentOptions): Promise<void> {
     { role: 'user' as const, content: question },
   ];
 
-  // The name people actually type ("Kestrel Ridge" for "Kestrel Ridge — Exampleville, OH"), from the snapshot's own
-  // flags, so it also works on the mirror. Question and history only: a hit in public data must not stop a run.
-  const named = confidentialScope(tightenForToolCall(snapshot, opts.dealClaimed)).namedIn;
-  if ([question, ...history.map((h) => h.text)].some((t) => named(t))) {
-    await emit({ type: 'error', message: 'Refusing to send: the question or conversation history names a confidential deal. The request was stopped before reaching the API.' });
-    return;
-  }
+  // Text checked for a deal's everyday name and address before EVERY request (a claim can land mid-run): the
+  // question, the history and each document passage sent. Not tool results: a hit in public data must not stop a run.
+  const freeText = [question, ...history.map((h) => h.text)];
 
   // Pre-send guard on the USER-SUPPLIED half of the payload (cc-audit-army 2026-09-28,
   // ai-question-history-unscanned): the tool-result guard below only covers what tools return, but
@@ -410,6 +406,12 @@ export async function runAgent(opts: AgentOptions): Promise<void> {
           type: 'error',
           message: 'Refusing to send: the conversation names a confidential deal. The request was stopped before reaching the API.',
         });
+        return;
+      }
+      // "Kestrel Ridge" for "Kestrel Ridge — Exampleville, OH". From the snapshot's own flags, so it covers the mirror.
+      const named = confidentialScope(tightenForToolCall(snapshot, opts.dealClaimed)).namedIn;
+      if (freeText.some((t) => named(t))) {
+        await emit({ type: 'error', message: 'Refusing to send: the question or conversation names a confidential deal or its address. The request was stopped before reaching the API.' });
         return;
       }
       // Layer 2 again over everything accumulated, so a roster edit since a result was scanned is
@@ -490,12 +492,14 @@ export async function runAgent(opts: AgentOptions): Promise<void> {
       // No await from here to the next request: the live-roster view below is the one that egresses.
       const live = tightenForToolCall(snapshot, opts.dealClaimed);
       if (found.size > 0) {
-        // Leave out a passage that uses a confidential deal's everyday name; the rest still answers the question.
+        // Leave out a passage that uses a confidential deal's everyday name or address; the rest still answers.
         // One the gate at the top of the loop catches (the full title) is left in, so that it still stops the run.
         const named = confidentialScope(live).namedIn;
         const gated = (x: unknown): boolean => opts.dealClaimed !== undefined && mentionsClaimedDeal(x, snapshot.deals, opts.dealClaimed);
         for (const [b, all] of found) {
+          if (dealListIncomplete(live)) { awaited.set(b, { data: { error: PIPELINE_DOWN }, refs: [] }); continue; }
           const passages = all.filter((x) => gated(x) || ![x.doc, x.snippet, ...(x.alsoIn ?? [])].some((t) => named(t)));
+          freeText.push(...passages.flatMap((x) => [x.doc, x.snippet, ...(x.alsoIn ?? [])]));
           awaited.set(b, { data: { count: passages.length, passages }, refs: [] });
         }
       }

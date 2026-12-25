@@ -409,6 +409,83 @@ describe('everyday names of a deal titled "Name — City, ST"', () => {
     }
   });
 
+  const passages = async (snapshot: PortfolioSnapshot, text: string) =>
+    (await go(snapshot, 'purchase terms?', { docSearch: async () => [{ doc: 'Deals/X.pdf', snippet: text }, { doc: 'Leases/A.pdf', snippet: 'Rent is due' }] }, TURN_TOOL.replace('get_alerts', 'search_documents'))).bodies;
+
+  it.each([
+    ['4410 Sample Rd — Exampleville, OH', null, 'What is the price for 4410 Sample Road?'],
+    ['4410 Sample Rd — Exampleville, OH', null, 'What is the price for 4410 Sample?'],
+    ['4410 Sample Rd — Exampleville, OH', null, 'Where is the Sample Road deal?'],
+    ['Project Kestrel', '4410 E Sample Rd, Exampleville, OH', 'Is 4410 sample st flooded?'],
+    ['Project Kestrel', '8 5th Ave, Exampleville, OH', 'Roof at 8 Fifth Avenue?'],
+    ['Project Kestrel', '935 Mt Sample Rd, Exampleville, OH', 'NOI at 935 Mt Sample?'],
+    ['Project Kestrel', '935 Court St, Exampleville, OH', 'NOI at 935 Court?'],
+    ['Southwest Business Park — Exampleville, OH', null, 'Price of Southwest Business Park?'],
+    ['Kestrel Ridge — Exampleville, OH', null, 'Summarize https://x.example/Deals/Kestrel%20Ridge/OM.pdf'],
+    ['Kestrel Ridge — Exampleville, OH', null, 'Summarize https://x.example/Deals/Kestrel%2520Ridge/OM.pdf'],
+    ['Kestrel Ridge — Exampleville, OH', null, 'Summarize LOI_KestrelRidgeOffer.pdf'],
+    ['Kestrel Ridge — Exampleville, OH', null, 'Notes on Kes-\ntrel Ridge'],
+    ['4410 Sample Rd — Exampleville, OH', null, 'Summarize https://x.example/4410%20Sample%20Road/OM.pdf'],
+    ['4410 Sample Rd — Exampleville, OH', null, 'Summarize PSA_4410SampleRd_Final.pdf'],
+  ])('a deal titled %s at %s: "%s" is refused as a question and left out as a passage', async (name, location, text) => {
+    const s = kestrel();
+    s.deals = [{ ...s.deals[0]!, name, location }];
+    expect((await go(s, text)).bodies).toHaveLength(0);
+    const sent = await passages(s, text);
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toMatch(/Rent is due/);
+    expect(sent[1]).not.toMatch(/Deals\/X\.pdf/);
+  });
+
+  it('an address or street that an owned property or public deal shares is not refused, nor are bare numbers and words', async () => {
+    const s = kestrel();
+    s.deals = [{ ...s.deals[0]!, name: '4410 Sample Rd — Exampleville, OH' }, { ...s.deals[0]!, id: 'd-p', confidential: false, name: '77 Birch Ln — Exampleville, OH' }];
+    s.properties = [{ ...s.properties[0]!, name: '9 Sample Rd, Exampleville' }];
+    for (const q of ['NOI at 9 Sample Rd?', 'Which Sample Rd leases expire?', 'Is 77 Birch Ln closing?', 'Any 4410 SF units?', 'Give me a sample of the leases']) expect((await go(s, q)).bodies, q).toHaveLength(1);
+    expect((await go(s, 'NOI at 4410 Sample Road?')).bodies).toHaveLength(0); // the exact address still is
+  });
+
+  it('a deal that turns confidential mid-run stops the run before its name is sent again', async () => {
+    const s = kestrel();
+    s.deals = [{ ...s.deals[0]!, confidential: false }];
+    let claimed = false;
+    const { bodies, events } = await go(s, 'How is Kestrel Ridge?', { dealClaimed: () => claimed, docSearch: async () => { claimed = true; return []; } }, TURN_TOOL.replace('get_alerts', 'search_documents'));
+    expect(bodies).toHaveLength(1);
+    expect(events.at(-1)).toMatchObject({ type: 'error' });
+  });
+
+  it('while the deal list can be incomplete, documents and contacts are unavailable: a missing deal cannot be checked', async () => {
+    for (const down of [{ meta: { fallback: true } }, { dataQuality: [{ severity: 'error', entity: 'deals', field: 'pipeline', issue: 'x' }] }]) {
+      const s = makeSnap();
+      s.deals = [];
+      const snap = { ...s, ...down, meta: { ...s.meta, ...(down.meta ?? {}) } } as PortfolioSnapshot;
+      expect(runTool('get_relationships', snap, {})).toMatchObject({ data: { error: expect.stringMatching(/deal pipeline cannot be read/) }, refs: [] });
+      expect(JSON.stringify(runTool('search_entities', snap, { query: 'firm 03' }).data)).not.toContain('counterparty');
+      const sent = await passages(snap, 'Kestrel Ridge closes');
+      expect(sent[1]).toMatch(/deal pipeline cannot be read/);
+      expect(sent[1]).not.toMatch(/Kestrel|Rent is due/);
+    }
+  });
+
+  it('get_loans sends a loan status from a fixed list, never the typed cell', () => {
+    const s = kestrel();
+    const statuses: Array<[string | null, string | null]> = [
+      ['Interest Only; payoff when Kestrel Ridge closes', 'interest only'], ['Balloon - see Sample deal', 'balloon'], ['Amortizing', 'amortizing'], ['IO', 'interest only'], ['Int Only', 'interest only'],
+      ['Refinanced with Sample proceeds', 'ended (paid off, refinanced or similar)'], ['Waiting on Sample', 'other; the Debt screen shows it as typed'], ['Closed-End', 'closed end'], [null, null], [' ', null],
+    ];
+    s.loans = statuses.map(([status], i) => ({ ...collisionLoan(), id: `l${i}`, name: `Loan ${i}`, status })) as never;
+    const d = runTool('get_loans', s, {}).data as { loans: Array<{ status: string | null }> };
+    expect(d.loans.map((l) => l.status)).toEqual(statuses.map(([, want]) => want));
+  });
+
+  it('a town as short name does not hide the contacts in that town', () => {
+    const s = kestrel();
+    s.deals = [{ ...s.deals[0]!, name: 'Kestrel Ash — Easton, MD', shortName: 'Easton' }];
+    const c = { ...s.counterparties[0]!, links: { properties: ['p1'], loans: [], deals: [], insurance: [] } };
+    s.counterparties = [{ ...c, id: 'a', name: 'A', market: 'Easton, MD' }, { ...c, id: 'b', name: 'B', email: 'x@eastonbank.test' }, { ...c, id: 'c', name: 'C', market: 'Kestrel Ash' }, { ...c, id: 'd', name: 'D', role: 'Counsel on Easton' }];
+    expect((runTool('get_relationships', s, {}).data as Array<{ name: string }>).map((x) => x.name)).toEqual(['A', 'B']);
+  });
+
   it('a town, or a name an owned property already carries, is not refused', async () => {
     expect((await go(kestrel(), 'What do we own in Exampleville?')).bodies).toHaveLength(1);
     const s = kestrel();

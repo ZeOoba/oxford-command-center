@@ -1,5 +1,6 @@
 import type { PortfolioSnapshot, ScenarioName } from '../../src/contracts/index';
 import { mentionsAnyTerm } from '../briefing/confidential-normalize';
+import { dealListIncomplete, textForms } from './deal-name-gate';
 import { knownTowns, shortDealNames, streetMatcher, usesName } from './confidential-street';
 import {
   buildAnalytics,
@@ -15,6 +16,7 @@ import { isAffiliateNoteProperty, propertyLtvLabel } from '../../src/analytics/d
 import { TOTAL_DEBT_BASIS, EXTERNAL_DEBT_BASIS, affiliateIncompleteNames, affiliateNotesAmountText, debtBasisIssues, ltvIncompleteNames, noiIncompleteNames, portfolioNoiText } from './debt-basis-copy';
 import { fmtUsdCompact, fmtPct } from '../../src/analytics/format';
 import { contractAnnualRent } from '../../src/analytics/lease-rent';
+import { loanStatusLabel } from '../../src/analytics/loan-status';
 import { referenceDate } from '../config';
 
 /**
@@ -76,8 +78,9 @@ export function confidentialScope(s: PortfolioSnapshot): {
   /** `mentions`, or its street address. For contact records. Not for engine sentences or owned names, whose
    *  own numbers and streets can match by chance. */
   noteMentions: (text: string | null | undefined) => boolean;
-  /** The full title, or the name people use for it. For questions and document passages. A `shortName` is not
-   *  checked (ruling 2026-10-15, deal-name-gate.ts), nor a name an owned property or public deal also carries. */
+  /** The full title, the name people use for it, or its street address. For questions, document passages and
+   *  contact emails and markets; reads links and run-together file names. A `shortName` is not
+   *  checked (ruling 2026-10-15, deal-name-gate.ts), nor a name or address an owned property or public deal also carries. */
   namedIn: (text: string | null | undefined) => boolean;
 } {
   const confidential = s.deals.filter((d) => d.confidential);
@@ -91,6 +94,7 @@ export function confidentialScope(s: PortfolioSnapshot): {
   const street = streetMatcher(s);
   const mentions = (text: string | null | undefined): boolean => mentionsAnyTerm(text, names) || usesName(text, typed);
   const publicNames = confidential.length > 0 ? [...(s.properties ?? []), ...s.deals.filter((d) => !d.confidential)].map((x) => x.name) : [];
+  const publicAddresses = [...publicNames, ...s.deals.flatMap((d) => (!d.confidential && d.location ? [d.location] : []))];
   const unshared = typed.filter((n) => !publicNames.some((x) => usesName(x, [n])));
   const titles = confidential.map((d) => d.name).filter((n) => n !== '');
   return {
@@ -98,7 +102,8 @@ export function confidentialScope(s: PortfolioSnapshot): {
     any: confidential.length > 0,
     mentions,
     noteMentions: (text) => mentions(text) || street.prose(text ?? null),
-    namedIn: (text) => mentionsAnyTerm(text, titles) || usesName(text, unshared),
+    namedIn: (text) => confidential.length > 0 && !!text &&
+      textForms(text).some((x) => mentionsAnyTerm(x, titles) || usesName(x, unshared) || street.spoken(x, publicAddresses)),
   };
 }
 
@@ -107,6 +112,9 @@ export function confidentialScope(s: PortfolioSnapshot): {
 const NOTE_ON_FILE = 'On file. Typed notes are not sent to the assistant; the Deals screen shows this one.';
 const withoutNotes = (s: PortfolioSnapshot): PortfolioSnapshot =>
   ({ ...s, deals: s.deals.map((d) => (d.nextAction ? { ...d, nextAction: NOTE_ON_FILE } : d)) });
+
+/** Contacts and documents can name a deal that a partial list does not have, so nothing could be checked. */
+export const PIPELINE_DOWN = 'Not available while the deal pipeline cannot be read. Say so; do not guess.';
 
 /** Stand-in for a detail line whose free text named a confidential deal. Never echoes the term. */
 export const REDACTED_DETAIL = 'Detail withheld — references a confidential deal.';
@@ -128,7 +136,8 @@ function isConfidentialCounterparty(c: PortfolioSnapshot['counterparties'][numbe
     c.links.insurance.length === 0;
   if (droppedAny && linkless) return true;
   // Residue: the node's own free text names a confidential deal.
-  return [c.name, c.firm, c.role, c.email, c.market, c.notes].some((t) => conf.noteMentions(t));
+  // Email and market are not prose: a deal's short name that is a town must not hide every contact there.
+  return [c.name, c.firm, c.role, c.notes].some((t) => conf.noteMentions(t)) || [c.email, c.market].some((t) => conf.namedIn(t));
 }
 
 const asStr = (v: unknown): string => (v == null ? '' : String(v));
@@ -351,7 +360,7 @@ const EXECUTORS: Record<ToolName, Exec> = {
         loans: rows.map((l) => ({
           name: l.name, direction: l.direction, counterparty: l.counterparty,
           balance: fmtUsdCompact(l.absBalance), rate: fmtPct(l.rate, 2), maturity: l.isDemand ? 'Demand' : l.maturity,
-          monthsToMaturity: l.monthsToMaturity, balloon: l.balloon, status: l.status,
+          monthsToMaturity: l.monthsToMaturity, balloon: l.balloon, status: loanStatusLabel(l.status),
         })),
       },
       refs: rows.map((l) => ({ type: 'loan', id: l.id, label: l.name })),
@@ -381,6 +390,7 @@ const EXECUTORS: Record<ToolName, Exec> = {
   },
 
   get_relationships: (s, input) => {
+    if (dealListIncomplete(s)) return { data: { error: PIPELINE_DOWN }, refs: [] };
     const kind = input.kind ? asStr(input.kind) : null;
     const q = input.query ? norm(asStr(input.query)) : null;
     const conf = confidentialScope(s);
@@ -453,9 +463,10 @@ const EXECUTORS: Record<ToolName, Exec> = {
     for (const l of s.leases) if (norm(l.company ?? l.tenantName).includes(q)) refs.push({ type: 'lease', id: l.id, label: l.company ?? l.tenantName });
     for (const l of s.loans) if (norm(l.name).includes(q)) refs.push({ type: 'loan', id: l.id, label: l.name });
     for (const d of s.deals) if (!d.confidential && norm(d.name).includes(q)) refs.push({ type: 'deal', id: d.id, label: d.name });
-    for (const c of s.counterparties) if (!isConfidentialCounterparty(c, conf) && norm(c.name).includes(q)) refs.push({ type: 'counterparty', id: c.id, label: c.name });
+    const down = dealListIncomplete(s);
+    for (const c of s.counterparties) if (!down && !isConfidentialCounterparty(c, conf) && norm(c.name).includes(q)) refs.push({ type: 'counterparty', id: c.id, label: c.name });
     const top = refs.slice(0, 20);
-    return { data: top.map((r) => ({ type: r.type, name: r.label })), refs: top };
+    return { data: [...top.map((r) => ({ type: r.type, name: r.label })), ...(down ? [{ note: 'Contacts are left out while the deal pipeline cannot be read.' }] : [])], refs: top };
   },
 
   run_scenario: (s, input) => {

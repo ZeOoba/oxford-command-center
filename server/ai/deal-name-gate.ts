@@ -7,8 +7,19 @@
 //
 // Runtime-agnostic on purpose (no node builtins): agent.ts also runs in the Cloudflare Pages
 // Function. The live roster verdict is INJECTED as `dealClaimed`.
-import type { Deal } from '../../src/contracts/index';
+import type { DataQualityFlag, Deal } from '../../src/contracts/index';
 import { mentionsAnyTerm, scanTexts } from '../briefing/confidential-normalize';
+
+/** Did the live deal pipeline fail? (server/sources/notion-deals.ts writes this flag and documents it.) */
+export function hasDealsPipelineFailure(flags: readonly DataQualityFlag[]): boolean {
+  return flags.some((f) => f.severity === 'error' && f.entity === 'deals' && f.field === 'pipeline');
+}
+
+/** Can the served deal list be missing a confidential deal? In a Notion outage Brain serves the seed-only list; after
+ *  a failed workbook read (meta.fallback) it serves the last list it had, which can miss a newer deal. The tools that
+ *  send typed or document text stop then. The question itself is still sent: only the roster scan covers it. */
+export const dealListIncomplete = (s: { meta?: { fallback?: boolean }; dataQuality?: readonly DataQualityFlag[] }): boolean =>
+  s.meta?.fallback === true || hasDealsPipelineFailure(s.dataQuality ?? []);
 
 /** The deals as the live roster sees them: a deal `dealClaimed` returns true for (or throws on —
  *  fail closed) is tightened to `confidential:true`. Never loosens a flag and never mutates input. */
@@ -98,6 +109,12 @@ function foldSeparators(s: string, splitCamel: boolean): string {
 /** Max percent-decode passes: one per nesting level of URL-in-URL encoding (Outlook Safe Links wraps
  *  a SharePoint link, so spaces arrive as %2520), bounded so a pathological input cannot loop. */
 const PERCENT_DECODE_PASSES = 3;
+
+/** Those forms, each also with camelCase split: what a pasted link or a run-together file name really says. */
+export function textForms(t: string): string[] {
+  const all = withPercentDecoded(t);
+  return [...new Set([...all, ...all.map((x) => x.replace(/(\p{Ll})(\p{Lu})/gu, '$1 $2'))])];
+}
 
 /** Every form of the text the gate must check: the text itself, each successive percent-decoded form
  *  (SharePoint/OneDrive links, %20 download names, Safe Links' %2520 — the hex digits otherwise

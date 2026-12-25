@@ -41,7 +41,7 @@ import { loadRatifiedRct, loadRatifiedRuleset } from '../warehouse/acquisition';
 import { classifyLatestScore, liveScoringRegime, type LiveScoringRegime } from '../warehouse/acq-score-freshness';
 import { dealListIncomplete } from '../sources/notion-deals';
 import { referenceDate } from '../config';
-import { stateOf, streetMatcher, type StreetMatcher } from './confidential-street';
+import { labelKey, stateOf, streetMatcher, type StreetMatcher } from './confidential-street';
 import { confidentialScope, REDACTED_DETAIL, type EntityRefLite, type ToolResult, type WarehouseToolContext, type WarehouseToolset } from './tools';
 
 const LEDGER_BASIS =
@@ -291,7 +291,7 @@ function propertyFinancials(r: Run): ToolResult {
           ...(shown.length < series.length ? { truncated: `latest ${shown.length} of ${series.length} periods` } : {}),
           expenseCategoriesCover: `latest ${Math.min(3, shown.length)} periods`,
           expensesByCategoryUsd: Object.fromEntries(
-            shown.slice(-3).map((m) => [m.period, Object.fromEntries(Object.entries(m.categories).sort((a, b) => b[1] - a[1]).map(([k, v]) => [label(k), usd(v)]))]),
+            shown.slice(-3).map((m) => [m.period, Object.fromEntries(Object.entries(m.categories).sort((a, b) => b[1] - a[1] || byCode(a[0], b[0])).map(([k, v]) => [label(k), usd(v)]))]),
           ),
           sinceFirstPeriod: since.comparable
             ? { from: since.anchorPeriod, to: since.latestPeriod, noiGrowth: fmtPct(since.noiGrowth), revenueGrowth: fmtPct(since.revenueGrowth), noiCagr: fmtPct(since.noiCagr), ...growthNotes(at(since.anchorPeriod), at(since.latestPeriod)) }
@@ -420,7 +420,7 @@ function managerScorecards(r: Run): ToolResult {
   const metrics = propertyPeriodMetrics(r.db);
   const cards = pmScorecards(r.db, metrics);
   const clean = cleaner(r.ctx, 'curated');
-  if (cards.length === 0) return EMPTY_LEDGER;
+  if (metrics.length === 0) return EMPTY_LEDGER;
   const blank = (pm: string | null): boolean => pm === null || pm.trim() === '';
   const managed = r.db.prepare('SELECT id, name, property_manager AS pm FROM property_master ORDER BY name, id').all() as Array<{ id: string; name: string; pm: string | null }>;
   const managerOf = new Map(managed.map((x) => [x.id, x.pm]));
@@ -704,9 +704,9 @@ function propertyCondition(r: Run): ToolResult {
     const byLabel = new Map<string, typeof p>();
     for (const b of [p.current, ...p.history]) { // newest first
       const label = labelOf.get(b.reportId) ?? p.propertyLabel;
-      const seen = byLabel.get(norm(label));
+      const seen = byLabel.get(labelKey(label));
       if (seen) seen.history.push(b);
-      else byLabel.set(norm(label), { ...p, propertyLabel: label, current: b, history: [] });
+      else byLabel.set(labelKey(label), { ...p, propertyLabel: label, current: b, history: [] });
     }
     return [...byLabel.values()];
   });
@@ -764,9 +764,20 @@ function propertyCondition(r: Run): ToolResult {
   // One building's records can spell its label differently, so a label names its key and the key finds them all.
   const askedKeys = new Set([...labels.map((x) => ({ propertyKey: x.k, propertyLabel: x.label })), ...schedule]
     .filter((x) => q !== '' && fits(x.propertyKey, x.propertyLabel) && (named(x.propertyKey, q) || (!pipelineDown(r.ctx) && named(x.propertyLabel, q)))).map((x) => x.propertyKey));
+  // A curated fact can sit under its own key for the same building.
+  for (const x of curated.extraAssetFacts) {
+    const pair = [x.propertyKey, x.supersedesPropertyKey ?? x.propertyKey];
+    if (pair.some((k) => askedKeys.has(k))) pair.forEach((k) => askedKeys.add(k));
+  }
   const has = (x: { propertyKey: string }): boolean => q === '' || asked.has(masterOf.get(x.propertyKey) ?? '') || askedKeys.has(x.propertyKey);
   const coverage = 'Owned properties only. Open items, quote titles and scopes, and data warnings are written notes and are not included; the Property Condition screen has them. Some records are left out, so a property under noConditionReportFor may still have one on that screen.';
   const props = owned(full.properties).filter(has);
+  // The newest report SHOWN per key, so a withheld one is never hinted at.
+  const newestShown = new Map([...props].reverse().map((p) => [p.propertyKey, p]));
+  const newer = (p: (typeof props)[number]): Record<string, unknown> => {
+    const n = newestShown.get(p.propertyKey)!;
+    return n === p ? {} : { newerReportInGroup: { filedAs: filedAs(n), reportDate: n.current.reportDate } };
+  };
   // From the corrected date: the register's own ageYears was computed before the correction.
   const ageOf = (date: string | null): number | null => (date === null ? null : Math.max(0, Number(full.asOf.slice(0, 4)) - Number(date.slice(0, 4))));
   // No forecast from a report that is history, by its corrected status. Nor from one whose year was corrected:
@@ -787,7 +798,7 @@ function propertyCondition(r: Run): ToolResult {
   }
   return {
     data: {
-      basis: 'Consultant figures are estimates, 100% of the building or buildings in filedAs, the label on the record itself. One property can have separate records for several buildings, and a portfolio report can overlap them, so never add them together. If filedAs is a different address than property, say the record may be filed under the wrong property. Only quotes marked "executed" are actual contracts. A report with status STALE is history, not a current estimate. State the report date. If dataFlagsOnScreen is set, that report has written warnings about its figures: say so and point to the Property Condition screen.',
+      basis: 'Consultant figures are estimates, 100% of the building or buildings in filedAs, the label on the record itself. One property can have separate records for several buildings, and a portfolio report can overlap them, so never add them together. If filedAs is a different address than property, say the record may be filed under the wrong property. If newerReportInGroup is set, that newer report may replace this one. Only quotes marked "executed" are actual contracts. A report with status STALE is history, not a current estimate. State the report date. If dataFlagsOnScreen is set, that report has written warnings about its figures: say so and point to the Property Condition screen.',
       coverage,
       asOf: full.asOf,
       ...without(r, q === '' ? null : asked, new Set(props.map((p) => masterOf.get(p.propertyKey)!)), 'noConditionReportFor'),
@@ -795,9 +806,10 @@ function propertyCondition(r: Run): ToolResult {
         property: nameOfKey(p.propertyKey), filedAs: filedAs(p), reportDate: p.current.reportDate, ageYears: ageOf(p.current.reportDate), consultant: clean(p.current.consultant), status: p.status,
         immediateUsd: usd(p.current.immediateUsd), shortTermUsd: usd(p.current.shortTermUsd), reservesUsd: usd(p.current.reservesUninflUsd), reservesInflatedUsd: usd(p.current.reservesInflUsd), reserveTermYears: p.current.termYears,
         ...(p.flags.length > 0 ? { dataFlagsOnScreen: p.flags.length } : {}),
+        ...newer(p),
         ...(p.history.length > 0 ? { olderReportsOnScreen: p.history.length } : {}),
         ...(p.status === 'STALE' ? {} : !newestInKey.has(p.current.reportId)
-          ? { componentsNote: 'No components due are worked out for this report: that is done only for the newest report in each register group. It does not mean nothing is due.' }
+          ? { componentsNote: 'Components due are not worked out for this report. That does not mean nothing is due.' }
           : redated.has(p.current.reportId)
           ? { componentsNote: 'Components due are left out for this report: its date was corrected and their due years were counted from the old one.' }
           : revived.has(p.current.reportId) ? { componentsNote: 'Components due are left out for this report: it was filed as out of date and later corrected, so none were worked out for it. That does not mean nothing is due.' } : {}),

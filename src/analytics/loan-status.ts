@@ -30,6 +30,20 @@ export function classifyLoanStatus(status: string): 'active' | 'terminal' | 'unr
   return 'unrecognized';
 }
 
+const STATUS_LABELS: Array<[RegExp, string]> = [
+  [/^(?:int(?:erest)? only|io\b)/, 'interest only'], [/^amortizing/, 'amortizing'], [/^balloon/, 'balloon'], [/^closed end/, 'closed end'],
+  [/^construction/, 'construction'], [/^bridge/, 'bridge'], [/^demand/, 'demand'], [/^active/, 'active'],
+];
+
+/** The status in words from this list only. The workbook cell is typed text and can carry a note, so an outside
+ *  surface gets this instead of the cell. */
+export function loanStatusLabel(status: string | null): string | null {
+  if (!status?.trim()) return null;
+  const known = STATUS_LABELS.find(([re]) => re.test(normalizeLoanStatusText(status)));
+  if (known) return known[1];
+  return classifyLoanStatus(status) === 'terminal' ? 'ended (paid off, refinanced or similar)' : 'other; the Debt screen shows it as typed';
+}
+
 /** The loan obligation has ended, so it is not debt. */
 export const isRetiredLoan = (l: { readonly status: string | null }): boolean =>
   l.status !== null && l.status !== undefined && classifyLoanStatus(l.status) === 'terminal';

@@ -964,14 +964,44 @@ describe('warehouse tools: refute wf_e63dbe12-d69', () => {
     withOverlay({}, [], () => rows([[add, 'y1', own, '2024-01', 100], [add, 'y2', own, '2025-01', 200], [add, 'y3', '7788 Beta St', '2025-06', 300]], [`DELETE FROM pca_reports WHERE report_id IN ('y1','y2','y3')`], () => {
       const ask = (s = snapshot()) => (run('get_property_condition', { property: '20 beta' }, { snapshot: s }).data as { reports: Row[] }).reports;
       expect(ask().map((x) => [x.filedAs, x.reportDate, x.immediateUsd, x.olderReportsOnScreen])).toEqual([['7788 Beta St', '2025-06', 300, undefined], [own, '2025-01', 200, 1]]);
-      expect(ask()[1]!.componentsNote).toMatch(/newest report/);
+      expect(ask()[1]!).toMatchObject({ newerReportInGroup: { filedAs: '7788 Beta St', reportDate: '2025-06' }, componentsNote: expect.stringMatching(/^Components due are not worked out/) });
+      expect(ask()[0]).not.toHaveProperty('newerReportInGroup');
       const s = snapshot();
       s.deals.push({ ...s.deals[1]!, id: 'k', name: 'Project Kestrel', location: '7788 Beta St, Exampleville, OH' });
-      expect(ask(s).map((x) => [x.filedAs, x.immediateUsd])).toEqual([[own, 200]]); // the withheld one no longer hides it
+      expect(ask(s).map((x) => [x.filedAs, x.immediateUsd, x.newerReportInGroup])).toEqual([[own, 200, undefined]]);
+      expect(JSON.stringify(ask(s))).not.toMatch(/newer|newest/i); // nor hints that something was withheld
+      // the withheld one no longer hides it
       const none = run('get_property_condition', { property: '7788 beta' }, { snapshot: s }).data as Row; // and its label finds nothing
       expect(none.error).toMatch(/^No condition records match/);
       expect(JSON.stringify(none)).not.toContain('7788');
     }));
+  });
+
+  it('an older report under a respelled label is an older report, not a second building', () => {
+    const add = `INSERT INTO pca_reports (report_id, property_key, property_master_id, property_label, report_date, usability_class, immediate_usd) VALUES (?, 'beta', 'beta', ?, ?, 'current', ?)`;
+    withOverlay({}, [], () => rows([[add, 'y1', 'Bldg 2, 20 N Beta Road', '2024-02', 900], [add, 'y2', 'Building 2 - 20 North Beta Rd.', '2026-03', 40]], [`DELETE FROM pca_reports WHERE report_id IN ('y1','y2')`], () => {
+      const d = run('get_property_condition', { property: '20 beta' }).data as { reports: Row[] };
+      expect(d.reports.map((x) => [x.immediateUsd, x.olderReportsOnScreen])).toEqual([[40, 1]]);
+    }));
+  });
+
+  it('a curated warranty under its own key is found by the label of the building it belongs to, and the other way round', () => {
+    const fact = { propertyKey: 'cur-b', propertyLabel: 'Bldg B Alder', component: 'Roof', installFact: null, installYear: 2010, warranty: null, warrantyEndYear: 2025, evidenceTier: null, provenance: 'x', supersedes: 'Roof', supersedesPropertyKey: 'alder' };
+    withOverlay({}, [fact], () => rows([[`INSERT INTO pca_reports (report_id, property_key, property_master_id, property_label, report_date, usability_class) VALUES ('z1', 'alder', 'beta', 'Alder Building One', '2026-01', 'current')`]], CLEAR, () => {
+      for (const property of ['alder building one', 'bldg b alder']) {
+        const d = run('get_property_condition', { property }).data as { reports: Row[]; warranties: Row[] };
+        expect([d.reports?.length, d.warranties?.map((w) => w.warrantyEnds)], property).toEqual([1, [2025]]);
+      }
+    }));
+  });
+
+  it('with no manager on any property the scorecards say so, not that there is no history', () => {
+    db.prepare('UPDATE property_master SET property_manager = NULL').run();
+    try {
+      const d = run('get_manager_scorecards').data as Row & { managers: Row[] };
+      expect(d.managers).toEqual([]);
+      expect(d.noManagerOnFile).toContain('20 Beta Rd, Testville');
+    } finally { db.prepare(`UPDATE property_master SET property_manager = 'Manager One'`).run(); }
   });
 
   it('asking for a building by one spelling finds its records under the others', () => {

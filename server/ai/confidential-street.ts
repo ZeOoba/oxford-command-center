@@ -30,6 +30,10 @@ const COMMON_NAME = new Set(('holdings llc lp inc corp company partners group re
   'multifamily multi tenant single acquisition opportunity off market light class value add shallow bay').split(' '));
 /** A part holding one of these names a property, not a town. */
 const PROPERTY_NOUN = new Set('center centre commons portfolio industrial flex warehouse plaza building buildings business crossing logistics distribution storage'.split(' '));
+/** Words that only say what KIND of property a deal is. A name made of nothing else ("Distribution Center",
+ *  "Business Park") is not matched: it would withhold unrelated text. Accepted gap. */
+const KIND = new Set(('industrial flex warehouse distribution logistics storage retail office portfolio building buildings bldg bldgs property properties site ' +
+  'parcel parcels lot lots land center centre business light shallow bay multi tenant single multifamily value add off market opportunity acquisition deal project new').split(' '));
 const ORDINALS = 'zeroth first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth thirteenth fourteenth fifteenth sixteenth seventeenth eighteenth nineteenth twentieth'.split(' ');
 
 /** Accent-, case- and punctuation-free tokens; "4410B" and "4410sample" split, "5th" and "fifth" agree. */
@@ -94,6 +98,8 @@ function lines(t: string[]): Line[] {
     if (p[i + 1] === 'highway' && /^\d+$/.test(p[i + 2] ?? '')) return [{ number, rest: `highway${p[i + 2]}` }];
     let end = i + 1;
     while (streetName(p[end])) end++;
+    // "935 Mt Sample Rd", "935 Court St": the first word alone says little, so read up to the suffix.
+    for (let j = i + 2; end === i + 1 && j <= i + 4; j++) if (isSuffix(p, j)) end = j;
     return end > i + 1 ? [{ number, rest: p.slice(i + 1, end).join('') }] : [];
   });
 }
@@ -208,11 +214,11 @@ export function shortDealNames(name: string, towns: ReadonlySet<string>): string
   const terms = pick.flatMap((g) => [g.text, g.text.replace(/^project\s+/i, '').replace(/,?\s+(?:llc|lp|inc|corp|co)\.?$/i, '')]);
   const out = [...new Set(terms)].filter((x) => x !== name && distinct(x));
   if (out.length > 0) return out;
-  // Named only by numbers or initials ("Route 50 Flex", "GE Building", "4410 E 5th Ave"): the whole phrase, exactly.
+  // No distinct word ("Route 50 Flex", "GE Building", "Southwest Business Park"): the whole phrase, exactly.
   const first = groups.find((g) => !g.town)?.text ?? '';
   const words = tokens(first);
   if (first !== name && INITIALS.test(first) && !GENERIC.has(words[0]!) && !isState(first)) return [first]; // "GE — Exampleville, OH"
-  return first !== name && words.length > 1 && words.some((w) => /^\d/.test(w) || (w.length < 3 && !GENERIC.has(w))) ? [first] : [];
+  return first !== name && words.length > 1 && !words.every((w, i) => KIND.has(w) || (w === 'park' && KIND.has(words[i - 1] ?? ''))) ? [first] : [];
 }
 
 /** Two capitals name a deal only when typed as capitals: "GE" is not in "Geneva" or "ge". */
@@ -226,7 +232,8 @@ export function usesName(text: string | null | undefined, names: readonly string
   return names.some((n) => {
     if (INITIALS.test(n)) return text.split(/[^\p{L}\p{N}]+/u).includes(n);
     const p = phrase(n);
-    return p !== '' && (hay.includes(` ${p} `) || hay.includes(` ${p}s `) || t.includes(p.replace(/ /g, '')));
+    const compact = p.replace(/ /g, '');
+    return p !== '' && (hay.includes(` ${p} `) || hay.includes(` ${p}s `) || t.some((w) => w === compact || (compact.length >= 8 && w.startsWith(compact)))); // "kestrelridgeoffer.pdf"
   });
 }
 
@@ -243,7 +250,19 @@ export interface StreetMatcher {
    *  number plus a shared word, two shared numbers ("29000 US 50"), or a shared word used as a place
    *  ("Sample Rd", "the Sample industrial building"). */
   prose: (text: string | null) => boolean;
+  /** For a QUESTION or a document: the exact number and street, or the street with a suffix ("the Sample Rd deal").
+   *  An address or street that `shared` texts (owned properties, public deals) also have does not count. */
+  spoken: (text: string, shared: readonly string[]) => boolean;
 }
+
+const SAME: Record<string, string> = Object.fromEntries(('road rd,street st,avenue ave av,drive dr,boulevard blvd,parkway pkwy,lane ln,court ct,place pl,circle cir,terrace ter,trail trl,square sq,' +
+  'alley aly,crossing xing,plaza plz,cove cv,turnpike tpke,expressway expy,freeway fwy,highway hwy,building buildings bldg bldgs,suite ste,unit units,lot lots,' +
+  'n north,s south,e east,w west,ne northeast,nw northwest,se southeast,sw southwest').split(',').flatMap((g) => g.split(' ').map((w) => [w, g.split(' ')[0]!])));
+/** One key for the spellings of one label: "Bldg 2, 20 N Beta Road" and "Building 2 - 20 North Beta Rd." */
+export const labelKey = (label: string): string => tokens(label).map((w) => SAME[w] ?? w).join(' ');
+
+/** Street names in one address part: the word before a suffix. */
+const streetsIn = (t: string[]): string[] => t.filter((w, i) => w.length > 1 && !/^\d+$/.test(w) && isSuffix(t, i + 1));
 
 /** Reads the confidential deals once; build one per tool call. */
 export function streetMatcher(snapshot: PortfolioSnapshot): StreetMatcher {
@@ -251,7 +270,7 @@ export function streetMatcher(snapshot: PortfolioSnapshot): StreetMatcher {
   const deals = snapshot.deals.filter((d) => d.confidential).map((d) => {
     const parts = [...ownParts(d.name, towns, true), ...(d.shortName ? partsOf(d.shortName) : []), ...(d.location ? ownParts(d.location, towns, false) : [])].map(tokens);
     const each = parts.map(keys);
-    return { words: new Set(each.flatMap((k) => [...k.words])), numbers: new Set(each.flatMap((k) => [...k.numbers])), lines: parts.flatMap(lines) };
+    return { words: new Set(each.flatMap((k) => [...k.words])), numbers: new Set(each.flatMap((k) => [...k.numbers])), lines: parts.flatMap(lines), streets: parts.flatMap(streetsIn) };
   });
   const touches = (t: string[]): boolean => {
     const mine = keys(t);
@@ -265,6 +284,15 @@ export function streetMatcher(snapshot: PortfolioSnapshot): StreetMatcher {
       if (!/^\d/.test(t[0] ?? '') || !mine.has(t[0]!)) return touches(t);
       const rest = t.filter((w) => !mine.has(w));
       return touches(rest) || (rest.some((w) => DIRECTION.has(w) || SUFFIX.has(w)) && deals.some((d) => hasLine(t, d.lines)));
+    },
+    spoken: (text, sharedTexts) => {
+      if (deals.length === 0) return false;
+      const t = tokens(text);
+      const open = sharedTexts.flatMap((x) => partsOf(x).map(tokens));
+      const openLines = new Set(open.flatMap(lines).map((l) => `${l.number} ${l.rest}`));
+      const openWords = new Set(open.flatMap((x) => [...keys(x).words]));
+      const said = streetsIn(t).filter((w) => !openWords.has(w));
+      return deals.some((d) => hasLine(t, d.lines.filter((l) => !openLines.has(`${l.number} ${l.rest}`))) || said.some((w) => d.streets.includes(w)));
     },
     prose: (text) => {
       if (!text || deals.length === 0) return false;

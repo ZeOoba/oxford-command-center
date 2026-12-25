@@ -106,6 +106,14 @@ describe('shortDealNames', () => {
     ['4410 Sample Rd — Kestrel', 'Kestrel'], ['4410 Sample Rd — Kestrel, OH', 'Kestrel'], ['Exampleville — Kestrel, OH', 'Kestrel'], ['Kestrel LLC — Exampleville, OH', 'Kestrel'], ['Project Kestrel', 'Kestrel'],
     ['Kestrel Township — Exampleville, OH', 'Kestrel Township'],
   ])('%s is also called %s', (name, term) => expect(shortDealNames(name, towns)).toContain(term));
+  it('a name made only of common property words is kept as a whole phrase, unless it only says what kind of property it is', () => {
+    for (const n of ['Southwest Business Park', 'Park Center', 'Industrial Way Flex']) {
+      expect(shortDealNames(`${n} — Exampleville, OH`, towns)).toEqual([n]);
+      expect(usesName(`Price of ${n}?`, [n])).toBe(true);
+      expect(usesName('The business park on the southwest side has a center', [n])).toBe(false);
+    }
+    for (const n of ['Distribution Center', 'Industrial Portfolio', 'Business Park', 'Industrial Flex Building']) expect(shortDealNames(`${n} — Exampleville, OH`, towns)).toEqual([]);
+  });
   it('initials and number names match exactly, in capitals when they are two characters', () => {
     expect(shortDealNames('GE — Exampleville, OH', towns)).toEqual(['GE']);
     for (const t of ['the GE deal', 'GE: hold']) expect(usesName(t, ['GE'])).toBe(true);
