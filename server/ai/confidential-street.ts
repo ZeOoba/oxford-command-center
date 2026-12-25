@@ -357,16 +357,39 @@ const SAME: Record<string, string> = Object.fromEntries(('road rd,street st,aven
 /** One key for the spellings of one label: "Bldg 2, 20 N Beta Road" and "Building 2 - 20 North Beta Rd." */
 export const labelKey = (label: string): string => tokens(label).map((w) => SAME[w] ?? w).join(' ');
 
-interface Street { last: string; full: string }
-/** Streets in one address part: the word before a suffix, and the whole name run together ("branch" and "redbranch"
- *  for "9050 Red Branch Rd"), with Mount and Saint folded. */
+/** `names` is what can be read as the street's name, run together: "branch" and "redbranch" for "9050 Red Branch Rd". */
+interface Street { names: string[]; full: string }
+/** Streets in one address part: the words before a suffix, with Mount and Saint folded. */
 const streetsIn = (t: string[]): Street[] => t.flatMap((last, i) => {
   if (last.length < 2 || isNumber(last) || !isSuffix(t, i + 1)) return [];
   let from = i;
-  while (streetName(last) && streetName(t[from - 1])) from--;
-  if (streetName(last) && LEAD.has(t[from - 1] ?? '')) from--;
-  return [{ last, full: fold(t.slice(from, i + 1).join('')) }];
+  if (streetName(last) || last === 'mt') {
+    while (streetName(t[from - 1])) from--;
+    if (LEAD.has(t[from - 1] ?? '')) from--;
+  }
+  const names = Array.from({ length: i - from + 1 }, (_, k) => fold(t.slice(i - k, i + 1).join('')));
+  return [{ names, full: names.at(-1)! }];
 });
+
+const COMPASS: Record<string, string> = { n: 'north', s: 'south', e: 'east', w: 'west', ne: 'northeast', nw: 'northwest', se: 'southeast', sw: 'southwest' };
+/** "W Sample Rd" as "Westsample Rd", because some street names open with a direction and are typed either way. */
+const joined = (t: string[]): string[] => {
+  const out: string[] = [];
+  for (let i = 0; i < t.length; i++) {
+    if (DIRECTION.has(t[i]!) && streetName(t[i + 1])) out.push((COMPASS[t[i]!] ?? t[i]!) + t[++i]!);
+    else out.push(t[i]!);
+  }
+  return out;
+};
+/** An address or text read as typed and with its directions joined on. Only one side is ever read joined: with both,
+ *  "N Sample" and "S Sample" would become two streets where the rest of this file sees one. */
+interface Reading<T> { typed: T; joined: T | null }
+function read<T>(t: string[], how: (t: string[]) => T): Reading<T> {
+  const j = joined(t);
+  return { typed: how(t), joined: j.length === t.length ? null : how(j) };
+}
+const either = <A, B>(text: Reading<A>, deal: Reading<B>, match: (a: A, b: B) => boolean): boolean =>
+  match(text.typed, deal.typed) || (text.joined !== null && match(text.joined, deal.typed)) || (deal.joined !== null && match(text.typed, deal.joined));
 
 /** Reads the confidential deals once; build one per tool call. */
 export function streetMatcher(snapshot: PortfolioSnapshot): StreetMatcher {
@@ -374,12 +397,14 @@ export function streetMatcher(snapshot: PortfolioSnapshot): StreetMatcher {
   const deals = snapshot.deals.filter((d) => d.confidential).map((d) => {
     const parts = [...ownParts(d.name, towns, true), ...(d.shortName ? partsOf(d.shortName) : []), ...(d.location ? ownParts(d.location, towns, false) : [])].map(tokens);
     const each = parts.map(keys);
-    return { words: new Set(each.flatMap((k) => [...k.words])), numbers: new Set(each.flatMap((k) => [...k.numbers])), lines: parts.flatMap(lines), streets: parts.flatMap(streetsIn) };
+    return { words: new Set(each.flatMap((k) => [...k.words])), numbers: new Set(each.flatMap((k) => [...k.numbers])), places: parts.map((p) => ({ lines: read(p, lines), streets: read(p, streetsIn) })) };
   });
+  type Deal = (typeof deals)[number];
+  const givesLine = (text: Reading<Scan>, d: Deal, open: Line[] = []): boolean => d.places.some((p) => either(text, p.lines, (a, b) => hasLine(a, b, open)));
   const touches = (t: string[]): boolean => {
     const mine = keys(t);
-    const read = scan(t);
-    return deals.some((d) => shared(mine.words, d.words) > 0 || shared(mine.numbers, d.numbers) > 0 || hasLine(read, d.lines));
+    const text = read(t, scan);
+    return deals.some((d) => shared(mine.words, d.words) > 0 || shared(mine.numbers, d.numbers) > 0 || givesLine(text, d));
   };
   return {
     address: (text) => text !== null && touches(tokens(text)),
@@ -388,32 +413,35 @@ export function streetMatcher(snapshot: PortfolioSnapshot): StreetMatcher {
       const mine = new Set(own.flatMap((x) => tokens(x ?? '')));
       if (!/^\d/.test(t[0] ?? '') || !mine.has(t[0]!)) return touches(t);
       const rest = t.filter((w) => !mine.has(w));
-      return touches(rest) || (rest.some((w) => DIRECTION.has(w) || SUFFIX.has(w)) && deals.some((d) => hasLine(scan(t), d.lines)));
+      return touches(rest) || (rest.some((w) => DIRECTION.has(w) || SUFFIX.has(w)) && deals.some((d) => givesLine(read(t, scan), d)));
     },
     spoken: (text, sharedTexts) => {
       if (deals.length === 0) return false;
       const t = tokens(text);
       const open = sharedTexts.flatMap((x) => partsOf(x).map(tokens));
-      const openLines = open.flatMap(lines);
+      const openBoth = open.flatMap((x) => [x, joined(x)]);
+      const openLines = openBoth.flatMap(lines);
       // "9 Sample, Exampleville" has no suffix, but its numbered street is a street all the same.
-      const openStreets = [...open.flatMap(streetsIn).map((x) => x.full), ...openLines.filter((l) => !l.suffixed).map((l) => fold(l.words.filter((w) => !towns.has(w)).join('')))].filter(Boolean);
-      const said = streetsIn(t);
-      const read = scan(t);
+      const openStreets = [...openBoth.flatMap(streetsIn).map((x) => x.full), ...openLines.filter((l) => !l.suffixed).map((l) => fold(l.words.filter((w) => !towns.has(w)).join('')))].filter(Boolean);
+      const said = read(t, streetsIn);
+      const spots = read(t, scan);
       // Excused when it ends with a shared street, unless the deal's own longer street says more ("Old Sample Rd").
       const excused = (x: Street, deal: Street[]): boolean =>
         openStreets.some((o) => x.full.endsWith(o) && !deal.some((y) => y.full.length > o.length && x.full.endsWith(y.full)));
-      return deals.some((d) => hasLine(read, d.lines, openLines) || said.some((x) => d.streets.some((y) => y.last === x.last) && !excused(x, d.streets)));
+      const onStreet = (mine: Street[], deal: Street[]): boolean =>
+        mine.some((x) => deal.some((y) => y.names.some((n) => x.names.includes(n))) && !excused(x, deal));
+      return deals.some((d) => givesLine(spots, d, openLines) || d.places.some((p) => either(said, p.streets, onStreet)));
     },
     prose: (text) => {
       if (!text || deals.length === 0) return false;
       const t = tokens(text);
       const { words, numbers } = keys(t);
       for (const w of t) words.add(w);
-      const read = scan(t);
+      const asRead = read(t, scan);
       const placed = (i: number): boolean => PLACE_NOUN.has(t[i] ?? '') || (GENERIC.has(t[i] ?? '') && PLACE_NOUN.has(t[i + 1] ?? ''));
       return deals.some((d) => {
         const n = shared(numbers, d.numbers);
-        return n >= 2 || (n === 1 && shared(words, d.words) > 0) || hasLine(read, d.lines)
+        return n >= 2 || (n === 1 && shared(words, d.words) > 0) || givesLine(asRead, d)
           || t.some((w, i) => (d.words.has(w) && placed(i + 1)) || (d.words.has(w + (t[i + 1] ?? '')) && placed(i + 2)));
       });
     },

@@ -187,6 +187,34 @@ describe('questions and documents', () => {
     expect(spoken({ location: `${location}, Exampleville, OH` }, q.replace(/([a-z])([A-Z])/g, '$1 $2'), ['9 Fairmount Rd', '9 Fair Mount Rd', '9 Red Mount Rd'])).toBe(true);
   });
 
+  it.each([
+    ['4410 Westsample Rd', '4410 West Sample Rd'], ['4410 Westsample Rd', 'the West Sample Rd deal'], ['4410 Westsample Rd', '4410 W. Sample'],
+    ['4410 West Sample Rd', '4410 Westsample'], ['4410 W Sample Rd', 'the Westsample Rd deal'], ['4410 Red Branch Rd', 'the Redbranch Rd deal'],
+    ['4410 Redbranch Rd', 'the Red Branch Rd deal'], ['4410 Fairmount Rd', 'the Fair Mt Rd deal'], ['4410 Fair Mount Rd', 'the Fairmount Rd deal'],
+  ])('a street typed as one word or two is the same street: a deal at %s is caught in "%s"', (location, q) => {
+    const deal = { location: `${location}, Exampleville, OH` };
+    expect(spoken(deal, q)).toBe(true);
+    expect(spoken(deal, q, ['9 Branch Rd', '9 Crow Rd', '9 Westcrow Rd'])).toBe(true);
+  });
+
+  it('prose with the exact number and the street split in two is caught', () => {
+    for (const [location, text] of [['4410 Westsample Rd', 'roof bid for 4410 West Sample'], ['4410 West Sample Rd', 'roof bid for 4410 Westsample']] as const) {
+      const snapshot = { deals: [{ id: 'd', name: 'Project Zed', location: `${location}, Exampleville, OH`, confidential: true }] } as unknown as PortfolioSnapshot;
+      expect(streetMatcher(snapshot).prose(text)).toBe(true);
+    }
+  });
+
+  it('one word or two refuses nothing about an owned street', () => {
+    for (const [location, owned, q] of [
+      ['4410 Westsample Rd', '9 West Sample Rd', 'Leases on Westsample Rd?'], ['4410 Westsample Rd', '9 West Sample Rd', 'Leases on W Sample Rd?'],
+      ['4410 Westsample Rd', '9 Westsample Rd', 'NOI at 9 West Sample Rd?'], ['4410 S Sample Rd', '9 N Sample Rd', 'NOI at 9 N Sample Rd?'],
+      ['4410 S Sample Rd', '9 Sample Rd', 'NOI at 9 S Sample Rd?'], ['4410 Westsample Rd', '9 Sample Rd', 'NOI at 9 Sample Rd?'], ['4410 Westsample Rd', '9 East Sample Rd', 'Leases on East Sample Rd?'],
+      ['4410 Red Branch Rd', '9 Redbranch Rd', 'Leases on Red Branch Rd?'], ['4410 Red Branch Rd', '9 Redbranch Rd', 'Leases on Redbranch Rd?'], ['4410 Red Branch Rd', '9 Branch Rd', 'Leases on Branch Rd?'],
+      ['4410 Oak Rd', '9 Royaloak Rd', 'Leases on Royaloak Rd?'],
+    ] as const) expect(spoken({ location: `${location}, Exampleville, OH` }, q, [`${owned}, Exampleville`]), `${location} / ${q}`).toBe(false);
+    expect(spoken({ location: '4410 Westsample Rd, Exampleville, OH' }, 'the West Sample Rd deal', ['9 Sample Rd'])).toBe(true);
+  });
+
   it('ordinary questions about an owned street are not read as a deal on it', () => {
     for (const [location, owned, q] of [
       ['4410 Blue Mount Rd', '4410 Blue Crow Rd', 'NOI at 4410 Blue Crow Rd?'], ['4410 Sample Rd', '9 Mount Sample Rd', 'Show Mount Sample Rd leases'],
