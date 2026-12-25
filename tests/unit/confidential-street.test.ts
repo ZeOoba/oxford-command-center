@@ -197,6 +197,20 @@ describe('questions and documents', () => {
     expect(spoken(deal, q, ['9 Branch Rd', '9 Crow Rd', '9 Westcrow Rd'])).toBe(true);
   });
 
+  it.each(['Industrial Pkwy', 'Park Dr', 'Center Dr', 'Business Park Dr', 'Plaza Dr', 'Park Central Dr', 'North St'])('two streets that both end in "%s" are told apart by the word before it', (end) => {
+    const deal = { name: `4410 Kestrel ${end} — Exampleville, OH`, location: `4410 Kestrel ${end}, Exampleville, OH` };
+    const owned = [`9 Dunlin ${end}, Exampleville`];
+    for (const q of [`the Kestrel ${end} deal`, `Compare Dunlin ${end} and Kestrel ${end}`]) expect(spoken(deal, q, owned), q).toBe(true);
+    for (const q of [`Leases on Dunlin ${end}?`, `Show Dunlin ${end} rents`, `NOI at 9 Dunlin ${end}?`]) expect(spoken(deal, q, owned), q).toBe(false);
+    expect(spoken(deal, `Leases on ${end}?`, [`9 ${end}, Exampleville`])).toBe(false);
+    expect(spoken(deal, `the Kestrel ${end} deal`, [`9 ${end}, Exampleville`])).toBe(true);
+  });
+
+  it('a common word before the last street word tells two streets apart too', () => {
+    expect(spoken({ location: '4410 Park Sample Dr, Exampleville, OH' }, 'the Park Sample Dr deal', ['9 Business Sample Dr'])).toBe(true);
+    expect(spoken({ location: '4410 Park Sample Dr, Exampleville, OH' }, 'Leases on Business Sample Dr?', ['9 Business Sample Dr'])).toBe(false);
+  });
+
   it('prose with the exact number and the street split in two is caught', () => {
     for (const [location, text] of [['4410 Westsample Rd', 'roof bid for 4410 West Sample'], ['4410 West Sample Rd', 'roof bid for 4410 Westsample']] as const) {
       const snapshot = { deals: [{ id: 'd', name: 'Project Zed', location: `${location}, Exampleville, OH`, confidential: true }] } as unknown as PortfolioSnapshot;

@@ -359,14 +359,14 @@ export const labelKey = (label: string): string => tokens(label).map((w) => SAME
 
 /** `names` is what can be read as the street's name, run together: "branch" and "redbranch" for "9050 Red Branch Rd". */
 interface Street { names: string[]; full: string }
+/** Common words that are part of a street's name when a suffix follows: "Kestrel Industrial Pkwy", "Kestrel Business Park Dr". */
+const NAME_PART = new Set('industrial flex warehouse business park center centre'.split(' '));
 /** Streets in one address part: the words before a suffix, with Mount and Saint folded. */
 const streetsIn = (t: string[]): Street[] => t.flatMap((last, i) => {
   if (last.length < 2 || isNumber(last) || !isSuffix(t, i + 1)) return [];
   let from = i;
-  if (streetName(last) || last === 'mt') {
-    while (streetName(t[from - 1])) from--;
-    if (LEAD.has(t[from - 1] ?? '')) from--;
-  }
+  while (streetName(t[from - 1]) || NAME_PART.has(t[from - 1] ?? '')) from--;
+  if (LEAD.has(t[from - 1] ?? '')) from--;
   const names = Array.from({ length: i - from + 1 }, (_, k) => fold(t.slice(i - k, i + 1).join('')));
   return [{ names, full: names.at(-1)! }];
 });
