@@ -616,12 +616,7 @@ describe('Brain write-backs', () => {
     await brain.refresh();
     expect(await brain.setMarketRent('p1-acme', 13)).toBe('unknown-key'); // a positive write must name a live key
     // The clear is judged against the overlay ON DISK (the queued read-modify-write), which holds the orphan.
-    const { mutateOverlay, loadOverlay } = await import('../../server/overlay');
-    const disk = {
-      dealStages: {}, tasks: [], renewalStages: {}, tenantNotes: {}, dealComps: {}, noiBudgets: {},
-      tenantArrears: {}, acquisitionInputs: {}, leaseRunAssumptions: {}, marketRents: { 'p1-acme': 12, '1 Main St': 11 },
-    };
-    vi.mocked(loadOverlay).mockReturnValueOnce(disk as never);
+    const { mutateOverlay } = await import('../../server/overlay');
     vi.mocked(mutateOverlay).mockImplementationOnce((async (mutate: (o: Record<string, unknown>) => Record<string, unknown>) =>
       mutate({
         dealStages: {}, tasks: [], renewalStages: {}, tenantNotes: {}, dealComps: {}, noiBudgets: {},
@@ -629,10 +624,10 @@ describe('Brain write-backs', () => {
       })) as never);
     expect(await brain.setMarketRent('p1-acme', 0)).toBe('saved'); // but the orphan is clearable
     expect(h.lastOverlay!.marketRents).toEqual({ '1 Main St': 11 });
-    // A clear of a key that is on disk nowhere answers unknown-key WITHOUT publishing a no-op overlay.
-    vi.mocked(mutateOverlay).mockClear();
+    // A clear of a key that is on disk nowhere answers unknown-key WITHOUT rederiving.
+    const adopted = h.lastOverlay;
     expect(await brain.setMarketRent('never-saved', 0)).toBe('unknown-key');
-    expect(mutateOverlay).not.toHaveBeenCalled();
+    expect(h.lastOverlay).toBe(adopted);
   });
 
   it('setTenantNote sets, then clears, a note for a known tenant', async () => {

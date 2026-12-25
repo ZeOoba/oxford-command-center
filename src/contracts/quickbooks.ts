@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { parseAsOfDate } from '../lib/as-of-date';
 
 export const QbMonthly = z.object({
   month: z.string(), // YYYY-MM
@@ -51,7 +52,22 @@ export const TenantArrears = z.object({
 export type TenantArrears = z.infer<typeof TenantArrears>;
 
 /** POST /api/actions/tenant-arrears body. */
-export const TenantArrearsInput = z.object({ leaseId: z.string().min(1), arrears: TenantArrears });
+export const TenantArrearsInput = z.object({
+  leaseId: z.string().min(1),
+  arrears: TenantArrears.extend({
+    // z.coerce.date() would store 2026-02-31 as March 3; the as-of date decides which report wins.
+    asOfDate: z
+      .unknown()
+      .transform((v, ctx) => {
+        const d = parseAsOfDate(v);
+        if (d) return d;
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'not a real calendar day (YYYY-MM-DD)' });
+        return z.NEVER;
+      })
+      .nullable()
+      .optional(),
+  }),
+});
 export type TenantArrearsInput = z.infer<typeof TenantArrearsInput>;
 
 /**

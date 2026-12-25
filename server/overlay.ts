@@ -5,7 +5,8 @@ import type { z } from 'zod';
 import type { PortfolioSnapshot, DealStage, TenantArrears } from '../src/contracts/index';
 import { Task, RenewalStage, CompSet, AcquisitionInput } from '../src/contracts/index';
 import type { LeaseRunAssumptions } from '../src/contracts/lease-run';
-import { coerceNonNegMoney } from '../src/lib/money';
+import { parseAsOfDate } from '../src/lib/as-of-date';
+import { coerceNonNegMoney, isClearAmount } from '../src/lib/money';
 import { deriveArBalances } from './ar/derive-ar-balances';
 import type { ArOnlyLease } from './ar/ar-only-leases';
 import { renameWithRetry } from './lib/rename-retry';
@@ -59,7 +60,7 @@ export function overlayPath(): string {
 
 /** Result of the pre-flight overlay check — mirrors evaluateAnomalyFloor's discriminated shape so
  *  callers act on data instead of each re-implementing the refusal. */
-export type OverlayPrecondition = { refuse: true; reason: string } | { refuse: false };
+export type OverlayPrecondition = { refuse: true; reason: string } | { refuse: false; /** The overlay that was judged: use this, never a second read. */ overlay: Overlay };
 
 /**
  * Pre-flight check for any UNATTENDED writer that is about to merge the overlay onto a freshly
@@ -89,6 +90,10 @@ export type OverlayPrecondition = { refuse: true; reason: string } | { refuse: f
  *                          Zod/coercion. Raw JSON looks populated; the merge zeroes it anyway.
  *                          Applies to EVERY caller: for ar-import-headless a dropped domain would
  *                          be cemented into the canonical overlay by its own saveOverlay().
+ *      DAMAGED ENTRY     — added 2026-12-24 (entryLosses): one entry the loader drops, or an amount or
+ *                          date it cannot read, beside good ones; an unknown section, or a section of
+ *                          the wrong type. ar-import-headless saved the file back with that tenant's
+ *                          balance missing or 0, after which it looked clean.
  *   5. NO ENRICHMENT AT ALL — expectEnriched callers only (the two snapshot writers, which MERGE
  *                          onto a snapshot). A present, well-formed, wholly empty overlay merges
  *                          exactly like EMPTY_OVERLAY.
@@ -162,7 +167,7 @@ export function evaluateOverlayPrecondition(
     };
   }
   const judged = judgeOverlayText(path, text, opts);
-  return judged.refuse ? judged : { refuse: false };
+  return judged.refuse ? judged : { refuse: false, overlay: judged.overlay };
 }
 
 /**
@@ -175,7 +180,7 @@ function judgeOverlayText(
   path: string,
   text: string,
   opts: { expectEnriched?: boolean },
-): { refuse: true; reason: string } | { refuse: false; overlay: Overlay; raw: Record<string, unknown> } {
+): OverlayPrecondition {
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
@@ -218,6 +223,12 @@ function judgeOverlayText(
     };
   }
 
+  // The same loss, one entry at a time.
+  const lost = entryLosses(raw, overlay);
+  if (lost.length > 0) {
+    return { refuse: true, reason: `${path} has content the overlay loader would drop or misread (${lost.join(', ')}) — refusing to proceed. Fix it in the file first.` };
+  }
+
   // A PRESENT, well-formed overlay carrying no enrichment at all merges exactly like EMPTY_OVERLAY.
   // Only the SNAPSHOT writers pass expectEnriched: ar-import-headless and migrate-lease-overlay-ids
   // must not, because an empty overlay is legitimate for a writer that is about to POPULATE it.
@@ -244,7 +255,7 @@ function judgeOverlayText(
       };
     }
   }
-  return { refuse: false, overlay, raw };
+  return { refuse: false, overlay };
 }
 
 /** Advance path through the pipeline (Refinance/Dead are off-path — set explicitly). */
@@ -254,18 +265,6 @@ export function nextStage(stage: DealStage): DealStage | null {
   const i = STAGE_FLOW.indexOf(stage);
   if (i < 0 || i >= STAGE_FLOW.length - 1) return null;
   return STAGE_FLOW[i + 1]!;
-}
-
-/** Coerce a raw asOfDate value (JSON round-trips a Date as an ISO string) to a Date, or null when
- *  absent/unparseable — never throws, matching the rest of this loader's fail-safe-salvage style. */
-function coerceArrearsDate(v: unknown): Date | null {
-  if (v === null || v === undefined) return null;
-  if (v instanceof Date) return Number.isNaN(v.getTime()) ? null : v;
-  if (typeof v === 'string' || typeof v === 'number') {
-    const d = new Date(v);
-    return Number.isNaN(d.getTime()) ? null : d;
-  }
-  return null;
 }
 
 /** Coerce a raw sourceFile value to a non-empty string, or null. */
@@ -280,8 +279,8 @@ function coerceSourceFile(v: unknown): string | null {
  *  negative current bucket (a credit) or a currency-formatted string ('$12,500', '1,200.00'). We
  *  SALVAGE per bucket, never drop a balance: dropping the whole record would silently suppress a
  *  co-occurring real 60+ delinquency (refute F3/edges). A non-object record value carries no buckets
- *  and is skipped. The SAME coerceNonNegMoney is the in-memory backstop in conditions.ts, so the
- *  load path and the rule agree on exactly one coercion (no string/number asymmetry).
+ *  (a list included) and is skipped. The SAME coerceNonNegMoney is the in-memory backstop in
+ *  conditions.ts, so the load path and the rule agree on exactly one coercion (no string/number asymmetry).
  *
  *  asOfDate/sourceFile are carried through ONLY when the raw record has the key at all (refute
  *  2026-07-22: this loader used to silently DROP both fields on every load, which erased the headless
@@ -293,10 +292,10 @@ function parseArrears(raw: unknown): Record<string, TenantArrears> {
   if (!raw || typeof raw !== 'object') return {};
   const out: Record<string, TenantArrears> = {};
   for (const [leaseId, v] of Object.entries(raw as Record<string, unknown>)) {
-    if (!v || typeof v !== 'object') continue; // a non-object record value carries no buckets
+    if (!v || typeof v !== 'object' || Array.isArray(v)) continue; // a non-object record value carries no buckets
     const r = v as Record<string, unknown>;
     const entry: TenantArrears = { d30: coerceNonNegMoney(r.d30), d60: coerceNonNegMoney(r.d60), d90: coerceNonNegMoney(r.d90), d90plus: coerceNonNegMoney(r.d90plus) };
-    if ('asOfDate' in r) entry.asOfDate = coerceArrearsDate(r.asOfDate);
+    if ('asOfDate' in r) entry.asOfDate = parseAsOfDate(r.asOfDate);
     if ('sourceFile' in r) entry.sourceFile = coerceSourceFile(r.sourceFile);
     out[leaseId] = entry;
   }
@@ -449,12 +448,12 @@ function lostSeen(path: string, o: Overlay): boolean {
 }
 
 /**
- * What a save would silently erase: top-level keys the Overlay shape does not carry, and per-entry
- * drops inside a domain (a hand edit with one bad entry). judgeOverlayText only refuses when a WHOLE
- * domain drops, which is right for the CLI readers; a write-back REWRITES the file, so any dropped
- * entry is gone for good (adversarial review 2026-10-30, C14), and readOverlay's caller holds a good
- * copy the drop would replace. Value coercion that keeps the entry
- * (money strings, negative buckets to 0) is the loader's documented contract and is not counted.
+ * What a save would silently erase: top-level keys the Overlay shape does not carry, a section of the
+ * wrong type (which loads as empty), and per-entry drops inside a domain (a hand edit with one bad
+ * entry), plus the values it cannot read (unreadableValues). A writer REWRITES the file, so any of
+ * these is gone for good (adversarial review 2026-10-30, C14). judgeOverlayText applies it for every
+ * reader and writer except loadOverlay. Reading a money string, and a credit or negative as 0, is the
+ * loader's documented contract and is not counted.
  */
 function entryLosses(raw: Record<string, unknown>, loaded: Overlay): string[] {
   const out: string[] = [];
@@ -462,8 +461,50 @@ function entryLosses(raw: Record<string, unknown>, loaded: Overlay): string[] {
   for (const k of Object.keys(raw)) if (!known.has(k)) out.push(`unknown key "${k}"`);
   const count = (v: unknown) => (Array.isArray(v) ? v.length : v && typeof v === 'object' ? Object.keys(v).length : 0);
   for (const k of known) {
+    const v = raw[k];
+    if (v !== undefined && (k === 'tasks' ? !Array.isArray(v) : v === null || typeof v !== 'object' || Array.isArray(v))) {
+      out.push(`${k} is not ${k === 'tasks' ? 'a list' : 'an object'}`);
+      continue;
+    }
     const dropped = count(raw[k]) - count((loaded as unknown as Record<string, unknown>)[k]);
     if (dropped > 0) out.push(`${dropped} ${k} entr${dropped === 1 ? 'y' : 'ies'}`);
+  }
+  const unreadable = unreadableValues(raw);
+  out.push(...unreadable.slice(0, 5));
+  if (unreadable.length > 5) out.push(`and ${unreadable.length - 5} more`);
+  return out;
+}
+
+const ARREARS_BUCKETS = ['d30', 'd60', 'd90', 'd90plus'];
+
+/**
+ * Values the loader keeps but gets wrong: an amount it cannot read becomes 0 (a debt that looks paid),
+ * and a date it cannot read becomes undated or another day, which decides whether an older report may
+ * replace the balance. Names the entry and field, never the value. A record missing some buckets is a
+ * legitimate partial record; one with none of them, or with an unknown field, is not.
+ */
+function unreadableValues(raw: Record<string, unknown>): string[] {
+  const out: string[] = [];
+  const entries = (k: string) => (raw[k] && typeof raw[k] === 'object' ? Object.entries(raw[k] as Record<string, unknown>) : []);
+  for (const k of ['noiBudgets', 'marketRents']) {
+    for (const [id, v] of entries(k)) if (!isClearAmount(v)) out.push(`${k} "${id}" is not a readable amount`);
+  }
+  for (const [id, v] of entries('tenantArrears')) {
+    if (!v || typeof v !== 'object' || Array.isArray(v)) continue; // dropped whole: already counted
+    const at = `tenantArrears "${id}"`;
+    const fields = Object.entries(v);
+    if (!fields.some(([f]) => ARREARS_BUCKETS.includes(f))) out.push(`${at} has no amounts`);
+    for (const [f, x] of fields) {
+      if (ARREARS_BUCKETS.includes(f)) {
+        if (!isClearAmount(x)) out.push(`${at} ${f} is not a readable amount`);
+      } else if (f === 'asOfDate') {
+        if (x != null && !parseAsOfDate(x)) out.push(`${at} asOfDate is not a readable date`);
+      } else if (f === 'sourceFile') {
+        if (x != null && typeof x !== 'string') out.push(`${at} sourceFile is not text`);
+      } else {
+        out.push(`${at} has an unknown field "${f}"`);
+      }
+    }
   }
   return out;
 }
@@ -492,7 +533,8 @@ export const MUTATE_MAX_ATTEMPTS = 3;
  * Queued read-modify-write of overlay.json (roadmap 2026-10-30 item 1.5). Inside the save queue it
  * reads the file ONCE, judges and parses that same text, applies `mutate` to it, writes a temp file,
  * re-checks the file's identity just before the rename and starts over (up to MUTATE_MAX_ATTEMPTS)
- * if another writer published in between. Resolves with the overlay exactly as published.
+ * if another writer published in between. Resolves with the overlay exactly as published. A `mutate`
+ * that returns the very object it was given changed nothing, so nothing is written.
  *
  * REJECTS, writing nothing, on: a read error (a Windows AV/OneDrive lock), unparseable or wrongly
  * shaped JSON, an entry or key the loader would drop (entryLosses), a file that is empty or missing
@@ -525,11 +567,10 @@ export function readOverlay(): Promise<Overlay> {
   const run = saveQueue.then(async () => {
     const path = overlayPath();
     let overlay: Overlay = { ...EMPTY_OVERLAY };
-    if ((await strictIdentity(path)) !== null) {
-      const judged = judgeOverlayText(path, await readTextWithRetry(path), {});
+    const text = await readTextWithRetry(path);
+    if (text !== null) {
+      const judged = judgeOverlayText(path, text, {});
       if (judged.refuse) throw new Error(judged.reason);
-      const lost = entryLosses(judged.raw, judged.overlay);
-      if (lost.length > 0) throw new Error(`${path} has entries the loader would drop (${lost.join(', ')}). Fix them in the file.`);
       overlay = judged.overlay;
     }
     if (lostSeen(path, overlay)) {
@@ -543,11 +584,12 @@ export function readOverlay(): Promise<Overlay> {
 }
 
 export const READ_MAX_ATTEMPTS = 4;
-/** Read, waiting out the brief Windows AV/indexer/OneDrive lock (20, 40, 60 ms) that rename-retry covers for writes. */
-async function readTextWithRetry(path: string): Promise<string> {
+/** The file's text (null when it is missing), waiting out the brief Windows AV/indexer/OneDrive lock
+ *  (20, 40, 60 ms) that rename-retry covers for writes. */
+async function readTextWithRetry(path: string): Promise<string | null> {
   for (let attempt = 1; ; attempt++) {
     try {
-      return readFileSync(path, 'utf8');
+      return (await strictIdentity(path)) === null ? null : readFileSync(path, 'utf8');
     } catch (e) {
       const code = (e as NodeJS.ErrnoException).code ?? '';
       if (attempt >= READ_MAX_ATTEMPTS || !['EPERM', 'EBUSY', 'EACCES'].includes(code)) throw e;
@@ -568,6 +610,29 @@ async function strictIdentity(path: string): Promise<string | null> {
   }
 }
 
+/**
+ * The text to publish, judged with the same loader + entryLosses the next read will apply. A save
+ * carrying something that read refuses (e.g. an unvalidated task field from a malformed API call) would
+ * otherwise publish, then lock out every overlay writer (adversarial review 2026-10-30 round 2, N1). It
+ * judges the TEXT, not the object: a Date in the year 45000 is valid in memory but is written in a form
+ * the next read refuses (refute wf_1b42afc9-f6d). Throws when it is refused. Exported for a writer that
+ * must know before it saves anything else.
+ */
+export function publishableText(o: Overlay): string {
+  // JSON drops an undefined value, so the text could not show that it is missing.
+  for (const [k, section] of Object.entries(o)) {
+    const blank = section === undefined ? k : Object.entries(section as object).find(([, v]) => v === undefined)?.[0];
+    if (blank !== undefined) throw new Error(`refusing to publish an overlay with a blank value (${section === undefined ? k : `${k} "${blank}"`}).`);
+  }
+  const text = JSON.stringify(o, null, 2);
+  const raw = JSON.parse(text) as Record<string, unknown>;
+  const unloadable = entryLosses(raw, parseOverlayRaw(raw as Partial<Overlay>));
+  if (unloadable.length > 0) {
+    throw new Error(`refusing to publish an overlay the loader would not read back (${unloadable.join(', ')}).`);
+  }
+  return text;
+}
+
 async function readModifyWrite(mutate: (o: Overlay) => Overlay): Promise<Overlay> {
   const path = overlayPath();
   await mkdir(dirname(path), { recursive: true });
@@ -585,24 +650,14 @@ async function readModifyWrite(mutate: (o: Overlay) => Overlay): Promise<Overlay
       if (lostSeen(path, judged.overlay)) {
         throw new Error(`${path} is empty or has lost its saved data, but this server last saw data in it (truncated?) — refusing to write over it. Restore it first (or restart the server if the reset was deliberate).`);
       }
-      const lost = entryLosses(judged.raw, judged.overlay);
-      if (lost.length > 0) {
-        throw new Error(`${path} has entries the loader would drop on save (${lost.join(', ')}) — refusing to write over them. Fix them in the file first.`);
-      }
       base = judged.overlay;
     }
     const next = mutate(base);
-    // Validate what we are about to PUBLISH with the same loader + entryLosses the next read will
-    // apply. A mutation carrying an entry the loader drops (e.g. an unvalidated task field from a
-    // malformed API call) would otherwise publish, then make every later read refuse — one bad
-    // request locking out every overlay writer (adversarial review 2026-10-30 round 2, N1).
-    const unloadable = entryLosses(next as unknown as Record<string, unknown>, parseOverlayRaw(next));
-    if (unloadable.length > 0) {
-      throw new Error(`refusing to publish an overlay the loader would not read back (${unloadable.join(', ')}).`);
-    }
+    if (next === base) return base;
+    const text = publishableText(next);
     const tmp = `${path}.tmp-${process.pid}-${Date.now()}-${attempt}`;
     try {
-      await writeFile(tmp, JSON.stringify(next, null, 2));
+      await writeFile(tmp, text);
       if ((await strictIdentity(path)) !== before) {
         if (attempt >= MUTATE_MAX_ATTEMPTS) throw new Error(`${path} kept changing under the write (${attempt} attempts) — not saved.`);
         await rm(tmp, { force: true });
@@ -632,6 +687,13 @@ async function fileIdentity(path: string): Promise<string | null> {
 }
 
 async function writeOverlay(o: Overlay): Promise<boolean> {
+  let text: string;
+  try {
+    text = publishableText(o);
+  } catch (e) {
+    console.error(`✗ overlay not saved: ${e instanceof Error ? e.message : String(e)}`); // callers only see false
+    return false;
+  }
   try {
     const path = overlayPath();
     await mkdir(dirname(path), { recursive: true });
@@ -649,7 +711,7 @@ async function writeOverlay(o: Overlay): Promise<boolean> {
     // single filesystem operation on the same volume — either the old file remains intact or the new
     // one is fully in place; there is no truncated-in-between state to observe.
     const tmp = `${path}.tmp-${process.pid}-${Date.now()}`;
-    await writeFile(tmp, JSON.stringify(o, null, 2));
+    await writeFile(tmp, text);
     // Retried on the Windows AV/indexer/OneDrive transient lock (EPERM/EBUSY/EACCES) -- see
     // lib/rename-retry. Exhausted or abandoned retries land in the catch below and return false.
     await renameWithRetry(tmp, path, { shouldRetry: async () => (await fileIdentity(path)) === before });

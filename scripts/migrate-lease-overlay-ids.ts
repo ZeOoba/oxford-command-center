@@ -11,7 +11,7 @@
 import { parseWorkbook } from '../server/workbook/parse';
 import { loadEnvFile } from '../server/load-env';
 import { workbookPath } from '../server/config';
-import { loadOverlay, saveOverlay, overlayPath, evaluateOverlayPrecondition } from '../server/overlay';
+import { saveOverlay, overlayPath, evaluateOverlayPrecondition } from '../server/overlay';
 import { arOnlyOutsideRoster, loadArOnlyLeases } from '../server/ar/ar-only-leases';
 
 loadEnvFile();
@@ -272,7 +272,7 @@ async function main() {
     process.exit(1);
   }
 
-  const overlay = loadOverlay();
+  const overlay = overlayCheck.overlay;
   let changed = false;
 
   // marketRents is leaseId-keyed too (with precedence over propertyKey — see server/overlay.ts /

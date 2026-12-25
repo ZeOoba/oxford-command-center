@@ -30,6 +30,8 @@ describe('extractAsOfDateFromFilename', () => {
   it('returns null for impossible calendar dates (e.g. Feb 31)', () => {
     expect(extractAsOfDateFromFilename('AR_Aging_2026-02-31.csv')).toBeNull();
     expect(extractAsOfDateFromFilename('AR_Aging_2026-04-31.csv')).toBeNull();
+    expect(extractAsOfDateFromFilename('X Delinquency 7.15.2206.xlsx')).toBeNull(); // a mistyped year
+    expect(extractAsOfDateFromFilename('X 1926-07-15.pdf')).toBeNull();
   });
 
   // Real defect (found 2026-08-16 running Phase 0 Task 5's full dry run): every file in

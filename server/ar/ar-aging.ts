@@ -20,6 +20,8 @@
 // Negative bucket values (clearing credits / prepayments, e.g. an AppFolio "-100.00") are clamped to
 // 0 — a credit is not a past-due balance — matching the overlay's per-bucket salvage (overlay.ts).
 
+import { parseAsOfDate } from '../../src/lib/as-of-date';
+
 /** A single tenant's parsed arrears, with the source context needed for the later Lease.id mapping. */
 export interface ArAgingRow {
   /** Raw tenant/payer name exactly as it appears on the report (pre-mapping; matched to a lease later). */
@@ -184,22 +186,14 @@ function parseAppfolioAging(text: string): ArAgingRow[] {
 /**
  * Extract the AR as-of date from a QB AR export filename.
  * Matches the first YYYY-MM-DD pattern found anywhere in the basename.
- * Returns null when no date is present (manual or renamed files).
+ * Returns null when no date is present (manual or renamed files), or it is not one parseAsOfDate accepts.
  */
-/** Parse one YYYY-MM-DD string, rejecting impossible calendar dates (e.g. 2026-02-31) that JS
- *  would otherwise silently normalize into a different, wrong date instead of raising an error. */
-function parseIsoRoundtrip(iso: string): Date | null {
-  const d = new Date(`${iso}T00:00:00.000Z`);
-  if (!Number.isFinite(d.getTime())) return null;
-  return d.toISOString().slice(0, 10) === iso ? d : null;
-}
-
 export function extractAsOfDateFromFilename(filePath: string): Date | null {
   const base = filePath.replace(/.*[\\/]/, '');
 
   const isoMatch = base.match(/(\d{4}-\d{2}-\d{2})/);
   if (isoMatch) {
-    const d = parseIsoRoundtrip(isoMatch[1]!);
+    const d = parseAsOfDate(isoMatch[1]);
     if (d) return d;
   }
 
@@ -212,7 +206,7 @@ export function extractAsOfDateFromFilename(filePath: string): Date | null {
   if (dotMatch) {
     const [, monthStr, dayStr, yearStr] = dotMatch;
     const iso = `${yearStr}-${monthStr!.padStart(2, '0')}-${dayStr!.padStart(2, '0')}`;
-    const d = parseIsoRoundtrip(iso);
+    const d = parseAsOfDate(iso);
     if (d) return d;
   }
 

@@ -8,7 +8,7 @@
 // failed save rejects with memory unchanged. These run the REAL overlay module against a temp file;
 // every case below was reproduced as data loss against one of three earlier designs.
 import { describe, it, expect, beforeEach, afterAll, vi } from 'vitest';
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { DealStage, RenewalStage, Task } from '../../src/contracts/index';
@@ -23,6 +23,8 @@ const h = vi.hoisted(() => ({
   base: null as Record<string, unknown> | null,
   /** Fail the next N reads of overlay.json with EBUSY (a Windows AV/indexer lock). */
   failOverlayReads: 0,
+  /** Fail the next N stats of overlay.json the same way. */
+  failOverlayStats: 0,
   /** Fail the next N overlay renames (an exhausted transient-lock retry). */
   failRenames: 0,
   /** Run once while a write-back's temp file is being written: between its read and its rename. */
@@ -47,7 +49,14 @@ vi.mock('node:fs/promises', async (importOriginal) => {
     if (typeof path === 'string' && path.includes('overlay.json.tmp-')) h.duringWrite.shift()?.();
     return (real.writeFile as (...a: unknown[]) => Promise<void>)(path, ...rest);
   }) as typeof real.writeFile;
-  return { ...real, writeFile, default: { ...real, writeFile } };
+  const stat = (async (path: unknown, ...rest: unknown[]) => {
+    if (typeof path === 'string' && path.endsWith('overlay.json') && h.failOverlayStats > 0) {
+      h.failOverlayStats--;
+      throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
+    }
+    return (real.stat as (...a: unknown[]) => Promise<unknown>)(path, ...rest);
+  }) as typeof real.stat;
+  return { ...real, writeFile, stat, default: { ...real, writeFile, stat } };
 });
 vi.mock('../../server/lib/rename-retry', async (importOriginal) => {
   const real = await importOriginal<typeof RenameRetryModule>();
@@ -102,6 +111,7 @@ let overlay: typeof OverlayModule;
 
 beforeEach(async () => {
   h.failOverlayReads = 0;
+  h.failOverlayStats = 0;
   h.failRenames = 0;
   h.duringWrite = [];
   delete process.env.ALLOW_EMPTY_OVERLAY;
@@ -291,6 +301,7 @@ describe('refresh() reads overlay.json as it is on disk now', () => {
     ['one damaged balance beside a good one', JSON.stringify({ ...START, tenantNotes: { seed: 'changed' }, tenantArrears: { l1: 500, l2: aged(7) } })],
     ['one damaged note beside a good one', JSON.stringify({ ...START, tenantNotes: { seed: 'changed', other: 5 } })],
     ['a misspelt section', JSON.stringify({ ...START, tenantNotes: { seed: 'changed' }, tenantArrear: { l1: aged(500) } })],
+    ['a balances section of the wrong type', JSON.stringify({ ...START, tenantNotes: { seed: 'changed' }, tenantArrears: 'oops' })],
     ['only lease assumptions left', JSON.stringify({ leaseRunAssumptions: { p1: { ti: 1 } } })],
   ])('%s: keeps serving the last good overlay, never an empty one', async (_label, text) => {
     if (text === null) rmSync(overlayFile);
@@ -332,6 +343,60 @@ describe('refresh() reads overlay.json as it is on disk now', () => {
     const state = await brain.refresh();
     expect(state.lastError).toBeNull();
     expect(brain.getSnapshot()!.tenantArrears).toEqual({ l1: aged(500) });
+  });
+
+  it('a momentary lock on the look-up before the read is retried too', async () => {
+    externalPublish({ ...START, tenantArrears: { l1: aged(500) } });
+    h.failOverlayStats = overlay.READ_MAX_ATTEMPTS - 1;
+    expect((await brain.refresh()).lastError).toBeNull();
+    expect(brain.getSnapshot()!.tenantArrears).toEqual({ l1: aged(500) });
+  });
+
+  // The save is judged as the text it will be on disk: a Date in the year 45000 is a valid Date, but the
+  // text it is written as is refused by every later read, which locked out every writer.
+  it('refuses a save the next read would refuse, and leaves the file and later saves working', async () => {
+    const before = readFileSync(overlayFile, 'utf8');
+    for (const asOfDate of [new Date('45000'), new Date('10/13/20260'), new Date(-1e15)]) {
+      const arrears = { d30: 5, d60: 0, d90: 0, d90plus: 0, asOfDate };
+      await expect(brain.setTenantArrears('l1', arrears)).rejects.toThrow(/tenantArrears "l1" asOfDate/);
+      expect(await overlay.saveOverlay({ ...overlay.EMPTY_OVERLAY, tenantArrears: { l1: arrears } })).toBe(false);
+    }
+    expect(await overlay.saveOverlay({ ...overlay.EMPTY_OVERLAY, noiBudgets: { p1: Infinity } })).toBe(false);
+    expect(readFileSync(overlayFile, 'utf8')).toBe(before);
+    expect(await brain.setTenantArrears('l1', { d30: 5, d60: 0, d90: 0, d90plus: 0, asOfDate: new Date('2026-10-13') })).toBe(true);
+    expect(overlay.evaluateOverlayPrecondition(overlayFile).refuse).toBe(false);
+  });
+
+  it('refuses a save that blanks an entry or a section, which JSON would drop without a trace', async () => {
+    externalPublish({ ...START, tenantArrears: { l1: aged(500) } });
+    const before = readFileSync(overlayFile, 'utf8');
+    await expect(overlay.mutateOverlay((o) => ({ ...o, tenantArrears: { l1: undefined as never } }))).rejects.toThrow(/tenantArrears "l1"/);
+    await expect(overlay.mutateOverlay((o) => ({ ...o, tenantArrears: undefined as never }))).rejects.toThrow(/tenantArrears/);
+    expect(readFileSync(overlayFile, 'utf8')).toBe(before);
+  });
+
+  it('clearing an old market rent keeps its place in the queue, so a rent saved after it is kept', async () => {
+    externalPublish({ ...START, marketRents: { 'old-lease': 9 } });
+    const cleared = brain.setMarketRent('old-lease', 0);
+    const saved = overlay.mutateOverlay((o) => ({ ...o, marketRents: { ...o.marketRents, 'old-lease': 20 } }));
+    expect(await cleared).toBe('saved');
+    await saved;
+    expect(onDisk().marketRents).toEqual({ 'old-lease': 20 });
+  });
+
+  it('clearing a market rent nobody saved does not rewrite the file', async () => {
+    const identity = () => `${readFileSync(overlayFile, 'utf8')}${statSync(overlayFile, { bigint: true }).ino}`;
+    const before = identity();
+    expect(await brain.setMarketRent('never-saved', 0)).toBe('unknown-key');
+    expect(identity()).toBe(before);
+  });
+
+  it('clearing an old market rent while the file is locked reports a failed read, not an unknown key', async () => {
+    externalPublish({ ...START, marketRents: { 'old-lease': 9 } });
+    h.failOverlayReads = 1; // a save does not retry a locked read
+    await expect(brain.setMarketRent('old-lease', 0)).rejects.toThrow(/EBUSY/);
+    expect(await brain.setMarketRent('old-lease', 0)).toBe('saved');
+    expect(onDisk().marketRents).toEqual({});
   });
 
   it('a locked file keeps the last good overlay, withholds the mirror, and the next refresh catches up', async () => {

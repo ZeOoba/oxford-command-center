@@ -92,6 +92,52 @@ async function expected(s: Setup, batches: File[][], old: string, id: string): P
   return (await sweeps(s, [batches[0]!])).owes(id);
 }
 
+describe('a saved balance that is damaged', LONG, () => {
+  it.each([
+    ['one entry', { alpha: 9000, beta: owed(700) }],
+    ['the whole section', 'oops'],
+    ['one amount', { alpha: { ...owed(9000), d30: '9,000 USD' }, beta: owed(700) }],
+    ['one date, which would let this report replace a newer balance', { alpha: owed(9000), beta: { ...owed(700), asOfDate: '2026-10-32' } }],
+  ])('%s: stops, saves nothing and leaves the report in the inbox, then imports once it is fixed', async (_label, arrears) => {
+    reset();
+    setup({});
+    const damaged = JSON.stringify({ tenantNotes: { a: 'kept' }, tenantArrears: arrears });
+    writeFileSync(at('overlay.json'), damaged);
+    const portfolio = readFileSync(at('portfolio.json'), 'utf8');
+    const file = cur('10/13', full({ 1: [t(BETA, '2004', 300)] }));
+    const r = await run([file]);
+    expect(r.out).toMatch(/Fatal: .*tenantArrears/);
+    expect(readFileSync(at('overlay.json'), 'utf8')).toBe(damaged);
+    expect(readFileSync(at('portfolio.json'), 'utf8')).toBe(portfolio);
+    expect(r.files('inbox')).toEqual([file[0]]);
+    expect(r.files('processed')).toEqual([]);
+    expect(r.review).toEqual([]);
+
+    writeFileSync(at('overlay.json'), JSON.stringify({ tenantNotes: { a: 'kept' }, tenantArrears: { alpha: owed(9000), beta: owed(700) } }));
+    const fixed = await run([]);
+    expect(fixed.owes('beta'), fixed.out).toBe('300 @10-13');
+    expect(fixed.files('inbox')).toEqual([]);
+  });
+});
+
+describe('a report with a mistyped year', LONG, () => {
+  it('is set aside alone: the other report imports, and it leaves no evidence that lets a later sweep clear a debt', async () => {
+    const evidence = (): string => (existsSync(at('ar', 'all-tenants-evidence.json')) ? readFileSync(at('ar', 'all-tenants-evidence.json'), 'utf8') : '');
+    reset();
+    setup({ arrears: { gone: owed(700) } });
+    const bad: File = [portal('10/13'), allTenantsGrid('10/13/2206', full({ 0: [t(MOVERS, '2006', 700, true)] }))];
+    const r = await run([bad, cur('10/13', full({ 1: [t(BETA, '2004', 300)] }))]);
+    expect(r.files('failed'), r.out).toEqual([bad[0]]);
+    expect(r.owes('beta'), r.out).toBe('300 @10-13');
+    expect(evidence()).not.toContain('2206');
+
+    // The past tenant on a genuine all-tenants report has no ruling yet, so his balance is held, not cleared.
+    await run([all('10/14', full({ 0: [t(MOVERS, '2006', 700, true)], 1: [t(BETA, '2004', 300)] }))]);
+    const after = await run([cur('10/20', full({ 1: [t(BETA, '2004', 300)] }))]);
+    expect(after.owes('gone'), after.out).toMatch(/^700 /);
+  });
+});
+
 describe('one of a lease\'s accounts does not add up', LONG, () => {
   it.each([
     ['another property is read in full by a second file', { arrears: { beta: owed(5300) } }, 'beta', '5300 @08-21', cur('10/13', full({ 0: [t(BETA, '2004', 5000)], 1: [misread(BETA, '2004', 50, 250)] })), cur('10/13', [page(P[1]!, t(BETA, '2004', 300))])],

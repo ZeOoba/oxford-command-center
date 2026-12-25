@@ -250,8 +250,13 @@ class Brain extends EventEmitter {
   private adoptedSeq = 0;
   private async writeBack(reason: string, mutate: (o: Overlay) => Overlay): Promise<void> {
     const seq = ++this.writeSeq;
-    const published = await mutateOverlay(mutate);
-    if (seq < this.adoptedSeq) return;
+    let changed = true;
+    const published = await mutateOverlay((o) => {
+      const next = mutate(o);
+      changed = next !== o; // reset per retry
+      return next;
+    });
+    if (!changed || seq < this.adoptedSeq) return;
     this.adoptedSeq = seq;
     this.overlay = published;
     // Clear only this error: a workbook failure reported by refresh() is still true after a save.
@@ -343,11 +348,10 @@ class Brain extends EventEmitter {
       // A clear (rentPsf <= 0) of a key already saved in the overlay is always allowed: a lease id
       // changes on tenant turnover, and its orphaned entry must still be removable from the editor
       // (refute wf_36cb3bc1-74f). Only a positive write must name a live key. Existence is judged
-      // inside the queued read-modify-write, against the overlay on disk, not this process's copy.
+      // inside the queued read-modify-write, against the overlay on disk, not this process's copy, and
+      // in one step, so a rent saved after this clear is never deleted by it. A key saved nowhere
+      // returns the overlay untouched, which publishes and rederives nothing (refute wf_95b28eea-c9e).
       if (rentPsf > 0) return 'unknown-key';
-      // Not saved on disk either: answer without publishing a no-op overlay or rederiving (refute
-      // wf_95b28eea-c9e). The queued write below re-checks, in case another writer raced us.
-      if (!Object.prototype.hasOwnProperty.call(loadOverlay().marketRents ?? {}, key)) return 'unknown-key';
       let found = false;
       await this.writeBack('action:market-rent', (o) => {
         found = Object.prototype.hasOwnProperty.call(o.marketRents ?? {}, key); // reset per retry

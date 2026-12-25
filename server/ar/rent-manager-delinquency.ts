@@ -42,6 +42,7 @@
 import type ExcelJS from 'exceljs';
 import type { ArAgingRow } from './ar-aging';
 import { netCredits } from './net-credits';
+import { parseAsOfDate } from '../../src/lib/as-of-date';
 
 /** One physical row's relevant columns, extracted from the worksheet — decoupled from ExcelJS so the
  *  actual parsing/bucketing logic below is pure and unit-testable with plain array fixtures. */
@@ -140,18 +141,13 @@ function bucketForAge(ageDays: number): BucketKey {
 }
 
 /** Extract the as-of date from row 3's text, e.g. "Current tenants as of 07/15/26". Returns null
- *  (never throws) when the phrase is absent, malformed, or the date doesn't round-trip (e.g. 13/45/26
- *  — matches server/ar/ar-aging.ts's extractAsOfDateFromFilename's own round-trip-validation style). */
+ *  (never throws) when the phrase is absent, malformed, or not a date parseAsOfDate accepts (13/45/26, or
+ *  a mistyped year such as 2206, which would outrank every genuine report after it). */
 export function parseAsOfDateFromText(text: string | null | undefined): Date | null {
   if (!text) return null;
   const m = text.match(/as of\s+(\d{1,2})\/(\d{1,2})\/(\d{2,4})/i);
   if (!m) return null;
-  const mm = Number(m[1]);
-  const dd = Number(m[2]);
-  const yy = m[3]!.length === 2 ? 2000 + Number(m[3]) : Number(m[3]);
-  const d = new Date(Date.UTC(yy, mm - 1, dd));
-  const roundTrips = d.getUTCFullYear() === yy && d.getUTCMonth() === mm - 1 && d.getUTCDate() === dd;
-  return roundTrips ? d : null;
+  return parseAsOfDate(`${m[1]}/${m[2]}/${m[3]!.length === 2 ? `20${m[3]}` : m[3]}`);
 }
 
 /** The audience named on the as-of line, or null when it is neither "All tenants" nor "Current tenants". */

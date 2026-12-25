@@ -487,7 +487,11 @@ export function isFinancialSourcePath(p: string): boolean {
     // Priced against RCT v03, the ratified basis denominator — a governor-adjacent constant table.
     path === 'src/brain/replacement-cost.ts' ||
     // The construction-type multiplier / adder arithmetic both the engine and the drawer divide the Basis by (RCT v3.2).
-    path === 'src/lib/rct-adjust.ts'
+    path === 'src/lib/rct-adjust.ts' ||
+    // What the overlay check, the arrears request and the report parsers accept as an amount or an as-of date.
+    path === 'src/lib/money.ts' ||
+    path === 'src/lib/as-of-date.ts' ||
+    path === 'src/contracts/quickbooks.ts'
   );
 }
 
