@@ -17,7 +17,7 @@ import { TOTAL_DEBT_BASIS, EXTERNAL_DEBT_BASIS, affiliateIncompleteNames, affili
 import { fmtUsdCompact, fmtPct } from '../../src/analytics/format';
 import { contractAnnualRent } from '../../src/analytics/lease-rent';
 import { loanStatusLabel } from '../../src/analytics/loan-status';
-import { OWNED_OFF_WORKBOOK, resolveInsuranceProperty } from '../warehouse/insurance-property-map';
+import { isLabelOnlyPolicy, OWNED_OFF_WORKBOOK, resolveInsuranceProperty } from '../warehouse/insurance-property-map';
 import { referenceDate } from '../config';
 
 /**
@@ -116,7 +116,8 @@ const withoutNotes = (s: PortfolioSnapshot): PortfolioSnapshot =>
 
 /** The same text on every call: a notice only when a policy is left out would disclose that one was. */
 const INSURANCE_ALERT_COVERAGE = 'Insurance alerts cover only policies matched to an owned property. A property under noMatchedPolicyFor may still have a lapsed policy; the Insurance screen has them all.';
-/** "29000 Information Lane, Easton MD 21601 (Bldg + land)" is the property's own name with a ZIP and a note after it. */
+/** "29000 Information Lane, Easton MD 21601 (Bldg + land)" is the property's own name with a ZIP and a note after it.
+ *  Only the policy cell is shortened: "(Bldg B)" is not the owned "(Bldg A)". */
 const bareLabel = (x: string): string => labelKey(x.replace(/\s*\([^()]*\)\s*$/, '').replace(/,?\s+\d{5}(?:-\d{4})?\s*$/, ''));
 /** Only policies matched to an owned property, under that property's own name (Gabriel, 2026-12-24): the workbook's
  *  Property cell is typed and can name a deal. Typed coverage and carrier are dropped when they point at a deal, or
@@ -127,9 +128,10 @@ function withOwnedInsurance(s: PortfolioSnapshot, conf: ReturnType<typeof confid
   const idOf = (p: PortfolioSnapshot['insurance'][number]): string | null => {
     const id = resolveInsuranceProperty(p.id, names).propertyId;
     if (id !== null) return id;
-    const same = (key: (x: string) => string): string[] => [...names].filter(([, name]) => key(name) === key(p.property)).map(([k]) => k);
-    const exact = same(labelKey);
-    const near = exact.length > 0 ? exact : same(bareLabel);
+    if (isLabelOnlyPolicy(p.id)) return null;
+    const same = (key: string): string[] => [...names].filter(([, name]) => labelKey(name) === key).map(([k]) => k);
+    const exact = same(labelKey(p.property));
+    const near = exact.length > 0 ? exact : same(bareLabel(p.property));
     return near.length === 1 ? near[0]! : null;
   };
   const down = dealListIncomplete(s);

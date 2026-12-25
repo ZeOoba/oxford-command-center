@@ -501,6 +501,14 @@ describe('everyday names of a deal titled "Name — City, ST"', () => {
       expect(titles(alerts([policy('row-7', '29000 Information Lane, Easton MD 21601 and Sample')]))).toEqual([]);
     });
 
+    it('a policy on another building, or on a location known not to be owned, is not put under an owned name', () => {
+      const p = makeSnap().properties[0]!;
+      const properties = [{ ...p, id: 'a', name: '9 Owned Way, Testville (Bldg A)' }, { ...p, id: 'b', name: '20 Beta Rd, Testville OH' }];
+      const cells = [policy('row-7', '9 Owned Way, Testville (Bldg B)'), policy('ins-etcpoa-p', '20 Beta Rd, Testville OH (ETC POA)'), policy('ins-etcpoa-q', '20 Beta Rd, Testville OH')];
+      expect(titles(alerts(cells, { properties }))).toEqual([]);
+      expect(titles(alerts([policy('row-7', '9 Owned Way, Testville (Bldg A)')], { properties }))).toHaveLength(1);
+    });
+
     it('a cell that fits two owned names once shortened matches neither', () => {
       const p = makeSnap().properties[0]!;
       const properties = [{ ...p, id: 'a', name: '9 Owned Way, Testville (Bldg A)' }, { ...p, id: 'b', name: '9 Owned Way, Testville (Bldg B)' }];

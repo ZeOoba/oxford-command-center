@@ -27,6 +27,9 @@ const STEM_LABEL_ONLY: Record<string, string> = {
   etcpoa: 'Airport Road, Easton MD (ETC POA)',
 };
 
+/** Is this policy on a location known not to be an owned property? Then its typed address must not match one. */
+export const isLabelOnlyPolicy = (policyKey: string): boolean => STEM_LABEL_ONLY[/^ins-([a-z0-9]+)-/.exec(policyKey)?.[1] ?? ''] !== undefined;
+
 export function resolveInsuranceProperty(
   policyKey: string,
   masterNames: ReadonlyMap<string, string>,

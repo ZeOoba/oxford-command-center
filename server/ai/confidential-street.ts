@@ -77,11 +77,15 @@ function keys(t: string[]): Keys {
 }
 
 /** "Mt Sample Rd" and "Mount Sample Rd", "St Clair Ave" and "Saint Clair Ave": the word that opens a street name. */
-const LEAD: Record<string, string> = { mount: 'mt', mt: 'mt', saint: 'st', st: 'st' };
+const LEAD = new Set(['mount', 'mt', 'saint', 'st']);
+/** A run-together street name with those spelled one way, so "Old Mt Sample", "Fair Mount" and "Fairmount" compare alike. */
+const fold = (name: string): string => name.replace(/mount/g, 'mt').replace(/saint/g, 'st');
 /** "One Sample Plaza" is 1 Sample Plaza. */
 const NUMBER_WORDS = 'zero one two three four five six seven eight nine ten eleven twelve'.split(' ');
 /** After these a number word only counts things: "which one Sample Rd tenant", "is there one Sample lease". */
-const COUNTING = new Set('which any that this there each every just only no other another has have than least show me are all'.split(' '));
+const COUNTING = new Set('which there each every just only no other another than least'.split(' '));
+/** Only with the suffix written: "which One Sample deal" still names 1 Sample. */
+const countsAt = (t: string[], i: number): boolean => COUNTING.has(t[i - 1] ?? '') && [2, 3, 4].some((k) => isSuffix(t, i + k));
 
 /** Direction-free, with every road-class wording alike: "8 N Hwy 35" and "8 US Route 35" both read 8, highway, 35.
  *  `at` is each word's place in the original tokens. */
@@ -91,8 +95,7 @@ function plain(t: string[]): { p: string[]; at: number[] } {
   t.forEach((w, i) => {
     if (DIRECTION.has(w)) return;
     const n = NUMBER_WORDS.indexOf(w);
-    // Mount and Saint are folded only where they open the street name: "Fair Mount" is also written "Fairmount".
-    const c = ROUTE.has(w) ? 'highway' : n > 0 && !COUNTING.has(t[i - 1] ?? '') ? String(n) : telling(t[i - 1]) ? w : LEAD[w] ?? w;
+    const c = ROUTE.has(w) ? 'highway' : n > 0 && !countsAt(t, i) ? String(n) : w;
     if (p.at(-1) === 'highway' && (c === 'highway' || c === 'road' || c === 'rd')) return;
     p.push(c);
     at.push(i);
@@ -146,10 +149,10 @@ function lines(t: string[]): Line[] {
     if (!isNumber(number)) return [];
     const { street, to } = houseList(p, i);
     const line = (end: number): Line =>
-      ({ from: Number(number), to, rest: p.slice(street, end).join(''), words: p.slice(street, end), suffixed: isSuffix(p, end), dir: directionsIn(t, at[i]!, at[end - 1]!).all });
+      ({ from: Number(number), to, rest: fold(p.slice(street, end).join('')), words: p.slice(street, end), suffixed: isSuffix(p, end), dir: directionsIn(t, at[i]!, at[end - 1]!).all });
     if (p[street] === 'highway' && isNumber(p[street + 1])) return [line(street + 2)];
     let end = street;
-    if (LEAD[p[end] ?? ''] && streetName(p[end + 1])) end++;
+    if (LEAD.has(p[end] ?? '') && streetName(p[end + 1])) end++;
     while (streetName(p[end])) end++;
     // "935 Mt Sample Rd", "935 Court St": the first word alone says little, so read up to the suffix.
     for (let j = street + 1; end === street && j <= street + 3; j++) if (isSuffix(p, j)) end = j;
@@ -175,21 +178,21 @@ function hasLine({ t, p, at, spots }: Scan, want: Line[], open: Line[] = []): bo
   return spots.some(({ i, from, to, street }) => {
     return want.some((l) => {
       if (from > l.to || to < l.from) return false;
-      // Each start is tried, because a letter can be a unit or the street itself.
-      for (let s = i + 1; s <= street; s++) {
+      // Each start is tried, because a letter can be a unit or the street itself ("4410B St Sample", "4410 B St").
+      for (let s = i + 1; s <= (/^[a-z]$/.test(p[street] ?? '') ? street + 1 : street); s++) {
         let end = s;
-        let said = p[s] ?? '';
-        while (said.length < l.rest.length && end + 1 < p.length && end < s + 8) said += p[++end]!;
+        let said = fold(p[s] ?? '');
+        while (said.length < l.rest.length && end + 1 < p.length && end < s + 8) said = fold(said + p[++end]!);
         if (/\d$/.test(l.rest) ? said !== l.rest : !said.startsWith(l.rest)) continue;
         return !excused(l, from, to, directionsIn(t, at[i]!, at[end]!));
       }
-      // The number after the street: "IC_Sample4410", "Sample Rd 4410". Not "9 Sample Rd, 4410 SF", an area or a year.
-      if (/\d$/.test(l.rest) || AREA.has(p[i + 1] ?? '') || /^(?:19|20)\d\d$/.test(p[i]!)) return false;
+      // The number after the street: "IC_Sample4410", "Sample Rd 4410". Not "9 Sample Rd, 4410 SF", an area, or a
+      // year that only falls inside the deal's range.
+      if (/\d$/.test(l.rest) || AREA.has(p[i + 1] ?? '') || (/^(?:19|20)\d\d$/.test(p[i]!) && from !== l.from && from !== l.to)) return false;
       let start = isSuffix(p, i - 1) ? i - 2 : i - 1;
-      let before = p[start] ?? '';
-      while (before.length < l.rest.length && start > 0) before = p[--start]! + before;
-      const folded = (LEAD[p[start] ?? ''] ?? p[start] ?? '') + before.slice((p[start] ?? '').length);
-      return (before === l.rest || folded === l.rest) && !isNumber(p[start - 1]) && !excused(l, from, to, directionsIn(t, Math.max(-1, at[start]! - 2), at[i]!));
+      let before = fold(p[start] ?? '');
+      while (before.length < l.rest.length && start > 0) before = fold(p[--start]! + before);
+      return before === l.rest && !isNumber(p[start - 1]) && !excused(l, from, to, directionsIn(t, Math.max(-1, at[start]! - 2), at[i]!));
     });
   });
 }
@@ -354,18 +357,16 @@ const SAME: Record<string, string> = Object.fromEntries(('road rd,street st,aven
 /** One key for the spellings of one label: "Bldg 2, 20 N Beta Road" and "Building 2 - 20 North Beta Rd." */
 export const labelKey = (label: string): string => tokens(label).map((w) => SAME[w] ?? w).join(' ');
 
-interface Street { last: string; full: string; folded: string }
+interface Street { last: string; full: string }
 /** Streets in one address part: the word before a suffix, and the whole name run together ("branch" and "redbranch"
- *  for "9050 Red Branch Rd"), also with Mount and Saint folded. */
+ *  for "9050 Red Branch Rd"), with Mount and Saint folded. */
 const streetsIn = (t: string[]): Street[] => t.flatMap((last, i) => {
   if (last.length < 2 || isNumber(last) || !isSuffix(t, i + 1)) return [];
   let from = i;
   while (streetName(last) && streetName(t[from - 1])) from--;
-  if (streetName(last) && LEAD[t[from - 1] ?? '']) from--;
-  const words = t.slice(from, i + 1);
-  return [{ last, full: words.join(''), folded: words.map((w) => LEAD[w] ?? w).join('') }];
+  if (streetName(last) && LEAD.has(t[from - 1] ?? '')) from--;
+  return [{ last, full: fold(t.slice(from, i + 1).join('')) }];
 });
-const endsWithStreet = (a: Pick<Street, 'full' | 'folded'>, b: Pick<Street, 'full' | 'folded'>): boolean => a.full.endsWith(b.full) || a.folded.endsWith(b.folded);
 
 /** Reads the confidential deals once; build one per tool call. */
 export function streetMatcher(snapshot: PortfolioSnapshot): StreetMatcher {
@@ -395,12 +396,12 @@ export function streetMatcher(snapshot: PortfolioSnapshot): StreetMatcher {
       const open = sharedTexts.flatMap((x) => partsOf(x).map(tokens));
       const openLines = open.flatMap(lines);
       // "9 Sample, Exampleville" has no suffix, but its numbered street is a street all the same.
-      const openStreets = [...open.flatMap(streetsIn), ...openLines.filter((l) => !l.suffixed).map((l) => l.words.filter((w) => !towns.has(w)).join('')).filter(Boolean).map((x) => ({ full: x, folded: x }))];
+      const openStreets = [...open.flatMap(streetsIn).map((x) => x.full), ...openLines.filter((l) => !l.suffixed).map((l) => fold(l.words.filter((w) => !towns.has(w)).join('')))].filter(Boolean);
       const said = streetsIn(t);
       const read = scan(t);
       // Excused when it ends with a shared street, unless the deal's own longer street says more ("Old Sample Rd").
       const excused = (x: Street, deal: Street[]): boolean =>
-        openStreets.some((o) => endsWithStreet(x, o) && !deal.some((y) => y.folded.length > o.folded.length && endsWithStreet(x, y)));
+        openStreets.some((o) => x.full.endsWith(o) && !deal.some((y) => y.full.length > o.length && x.full.endsWith(y.full)));
       return deals.some((d) => hasLine(read, d.lines, openLines) || said.some((x) => d.streets.some((y) => y.last === x.last) && !excused(x, d.streets)));
     },
     prose: (text) => {

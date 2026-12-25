@@ -181,7 +181,8 @@ describe('questions and documents', () => {
 
   it.each([
     ['4410 Fairmount Rd', '4410 Fair Mount Rd'], ['4410 Fairmount Rd', '4410 Fair Mount'], ['4410 Fair Mount Rd', '4410 Fairmount'], ['4410 Mount Sample Rd', 'Budget_MountSample4410'],
-    ['4410 Blue Mount Rd', 'the Blue Mount Rd deal'],
+    ['4410 Blue Mount Rd', 'the Blue Mount Rd deal'], ['4410 Old Mount Sample Rd', '4410 Old Mt Sample'], ['4410 Old Saint Sample Rd', '4410 Old St. Sample'],
+    ['4410 Old Mount Sample Rd', '4410 Old Mt Sample Rd'], ['4410 Fair Mount Rd', '4410 Fair Mt Rd'], ['4410B Saint Sample Ct', 'IC_4410B St Sample'], ['One Mount Sample Plaza', '1 Mt Sample'], ['1 Mount Sample Plaza', 'One Saint Sample or One Mount Sample'],
   ])('Mount inside a street name is part of it: a deal at %s is caught in "%s"', (location, q) => {
     expect(spoken({ location: `${location}, Exampleville, OH` }, q.replace(/([a-z])([A-Z])/g, '$1 $2'), ['9 Fairmount Rd', '9 Fair Mount Rd', '9 Red Mount Rd'])).toBe(true);
   });
@@ -189,10 +190,14 @@ describe('questions and documents', () => {
   it('ordinary questions about an owned street are not read as a deal on it', () => {
     for (const [location, owned, q] of [
       ['4410 Blue Mount Rd', '4410 Blue Crow Rd', 'NOI at 4410 Blue Crow Rd?'], ['4410 Sample Rd', '9 Mount Sample Rd', 'Show Mount Sample Rd leases'],
-      ['4410 Sample Rd', '9 Sample Rd', 'The Sample Rd 4410 SF suite'], ['4410 Sample Rd', '9 Sample Rd', 'Sample Rd 4,410 square feet'.replace(',', '')], ['2025 Sample Rd', '9 Sample Rd', 'Sample Rd 2025 NOI'],
+      ['4410 Sample Rd', '9 Sample Rd', 'The Sample Rd 4410 SF suite'], ['4410 Sample Rd', '9 Sample Rd', 'Sample Rd 4,410 square feet'.replace(',', '')], ['2000-2050 Sample Rd', '9 Sample Rd', 'Sample Rd 2025 NOI'],
       ['1 Sample Rd', '9 Sample Rd', 'Which one Sample Rd tenant is late?'], ['1 Sample Rd', '9 Sample Rd', 'Is there one Sample Rd lease left?'],
       ['4410 N Sample St', '4410 S Sample St', 'NOI at 4410 S Sample St, east side?'], ['4410 N Sample St', '4410 Sample St', 'NOI at 4410 Sample St, east side?'],
     ] as const) expect(spoken({ location: `${location}, Exampleville, OH` }, q, [`${owned}, Exampleville`]), q).toBe(false);
+    for (const q of ['show me One Sample', 'Tell me One Sample price', 'What are One Sample Plaza terms', 'which One Sample deal']) {
+      expect(spoken({ location: '1 Sample Plaza, Exampleville, OH' }, q, ['5 Sample Plaza']), q).toBe(true);
+    }
+    for (const q of ['IC memo Sample Rd 2010', 'Budget Sample 2010']) expect(spoken({ location: '2010 Sample Rd, Exampleville, OH' }, q, ['9 Sample Rd']), q).toBe(true);
     expect(spoken({ location: '4410 N Sample St, Exampleville, OH' }, 'NOI at 4410 Sample St N?', ['4410 Sample St, Exampleville'])).toBe(true);
     expect(spoken({ location: '1 Sample Rd, Exampleville, OH' }, 'What is the price on One Sample?', ['9 Sample Rd'])).toBe(true);
   });
