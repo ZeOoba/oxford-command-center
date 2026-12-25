@@ -687,6 +687,14 @@ const warrantyOrder = (a: ClockScheduleRow, b: ClockScheduleRow): number =>
   WARRANTY_RANK[a.warrantyStatus] - WARRANTY_RANK[b.warrantyStatus] || (a.warrantyEndYear ?? 9999) - (b.warrantyEndYear ?? 9999) ||
   byText(a.propertyKey, b.propertyKey) || byText(a.component, b.component) || (a.installYear ?? 0) - (b.installYear ?? 0);
 
+/** Repeats a pass until it adds nothing, so the order of the curated file cannot change the result. */
+function untilStable(size: () => number, pass: () => void): void {
+  for (let before = -1; before !== size();) {
+    before = size();
+    pass();
+  }
+}
+
 /** Strictly later, on the part both dates give: "2025-06" is not later than "2025". False when either is unknown. */
 function isLater(a: string | null, b: string | null): boolean {
   if (a === null || b === null || ![a, b].every((d) => /^\d{4}(-\d{2}){0,2}$/.test(d))) return false;
@@ -731,10 +739,12 @@ function propertyCondition(r: Run): ToolResult {
       .filter((x) => names.has(x.m)).map((x) => [x.k, x.m]),
   );
   // A curated fact can use its own key for a building the register files under another.
-  for (const x of curated.extraAssetFacts) {
-    const m = masterOf.get(x.supersedesPropertyKey ?? '');
-    if (m !== undefined && !masterOf.has(x.propertyKey)) masterOf.set(x.propertyKey, m);
-  }
+  untilStable(() => masterOf.size, () => {
+    for (const x of curated.extraAssetFacts) {
+      const m = masterOf.get(x.supersedesPropertyKey ?? '');
+      if (m !== undefined && !masterOf.has(x.propertyKey)) masterOf.set(x.propertyKey, m);
+    }
+  });
   const nameOfKey = (k: string): string => names.get(masterOf.get(k) ?? '') ?? k;
   // Rows are filed under a property by a word in their label, so another building on a like-named street can land
   // under an owned one. Each row therefore carries its own label, and one that points at a confidential deal is dropped.
@@ -772,10 +782,12 @@ function propertyCondition(r: Run): ToolResult {
   const askedKeys = new Set([...labels.map((x) => ({ propertyKey: x.k, propertyLabel: x.label })), ...schedule]
     .filter((x) => q !== '' && fits(x.propertyKey, x.propertyLabel) && (named(x.propertyKey, q) || (!pipelineDown(r.ctx) && named(x.propertyLabel, q)))).map((x) => x.propertyKey));
   // A curated fact can sit under its own key for the same building.
-  for (const x of curated.extraAssetFacts) {
-    const pair = [x.propertyKey, x.supersedesPropertyKey ?? x.propertyKey];
-    if (pair.some((k) => askedKeys.has(k))) pair.forEach((k) => askedKeys.add(k));
-  }
+  untilStable(() => askedKeys.size, () => {
+    for (const x of curated.extraAssetFacts) {
+      const pair = [x.propertyKey, x.supersedesPropertyKey ?? x.propertyKey];
+      if (pair.some((k) => askedKeys.has(k))) pair.forEach((k) => askedKeys.add(k));
+    }
+  });
   const has = (x: { propertyKey: string }): boolean => q === '' || asked.has(masterOf.get(x.propertyKey) ?? '') || askedKeys.has(x.propertyKey);
   const coverage = 'Owned properties only. Open items, quote titles and scopes, and data warnings are written notes and are not included; the Property Condition screen has them. Some records are left out, so a property under noConditionReportFor may still have one on that screen.';
   const props = owned(full.properties).filter(has);

@@ -152,12 +152,35 @@ describe('questions and documents', () => {
       for (const shared of [[], SAME_STREET]) {
         for (const q of ['NOI at 4410 Sample?', 'NOI at 4420 Sample?', 'NOI at 4416 Sample Rd?', 'the 4410-4420 Sample deal']) expect(spoken(deal, q, shared), `${JSON.stringify(deal)} ${q}`).toBe(true);
       }
-      for (const q of ['NOI at 9 Sample Rd?', 'NOI at 4430 Sample?', 'Any 4410 SF units?', 'sample 4410']) expect(spoken(deal, q, SAME_STREET), `${JSON.stringify(deal)} ${q}`).toBe(false);
+      for (const q of ['NOI at 9 Sample Rd?', 'NOI at 4430 Sample?', 'Any 4410 SF units?', '9 Sample Rd, 4410 SF', 'sample of 4410']) expect(spoken(deal, q, SAME_STREET), `${JSON.stringify(deal)} ${q}`).toBe(false);
     }
   });
 
   it.each(['4410 to 4420 Sample', '4400-4420 Sample', '4400, 4410 and 4420 Sample', '4410A/B Sample', '4410 A & B Sample', '4410 or 4420 Sample Rd', '4400–4410 Sample'])('a deal at 4410 Sample Rd is caught in "%s"', (q) => {
     expect(spoken({ location: '4410 Sample Rd, Exampleville, OH' }, q, SAME_STREET)).toBe(true);
+  });
+
+  it.each([
+    ['4410 Mount Sample Rd', '4410 Mt Sample'], ['4410 Mt Sample Rd', '4410 Mount Sample'], ['4410 St Clair Ave', '4410 Saint Clair'], ['4410 Saint Clair Ave', '4410 St. Clair'], ['4410 Mt Sample', '4410 Mount Sample'],
+    ['4410 Building B Sample Rd', '4410 Sample'], ['4410 Sample Rd', '4410 Bldg 2 Sample'], ['4410 Sample Rd', '4410 Suite B Sample'], ['4410 Unit 5 Sample Rd', '4410 Sample'],
+    ['One Sample Plaza', 'One Sample'], ['One Sample Plaza', '1 Sample'], ['1 Sample Plz', 'One Sample'],
+    ['4410 Sample Rd', 'IC_Sample4410.pdf'], ['4410 Sample Rd', 'Sample Rd 4410'], ['4410 Blue Branch Rd', 'OM BlueBranch 4410'], ['4410-4420 Sample Rd', 'IC_Sample4420'],
+  ])('a deal at %s is caught in "%s", on a shared street or not', (a, q) => {
+    for (const deal of [{ name: `${a} — Exampleville, OH` }, { location: `${a}, Exampleville, OH` }]) {
+      for (const shared of [[], ['9 Sample Rd, Exampleville', '9 St Clair Ave', '9 Mount Sample Rd', '9 Blue Branch Rd']]) expect(spoken(deal, q, shared), `${JSON.stringify(deal)}`).toBe(true);
+    }
+  });
+
+  it('the wider spellings refuse nothing about an owned address', () => {
+    const mt = { location: '4410 Mt Sample Rd, Exampleville, OH' };
+    for (const q of ['NOI at 9 Mount Sample Rd?', 'Leases on Mt Sample Rd?', 'NOI at 9 Mt. Sample?']) expect(spoken(mt, q, ['9 Mount Sample Rd, Exampleville']), q).toBe(false);
+    const deal = { location: '4410 Sample Rd, Exampleville, OH' };
+    for (const q of ['NOI at Sample 4410?', 'IC_Sample4410']) expect(spoken(deal, q, ['4410 Sample Rd, Exampleville']), q).toBe(false);
+    for (const q of ['9 Sample 4410 SF', 'one of the Sample leases', 'sample 44', 'Unit 4410 at 9 Sample']) expect(spoken(deal, q, ['9 Sample Rd']), q).toBe(false);
+  });
+
+  it('a spelled-out number leaves the everyday name of a deal alone', () => {
+    expect(shortDealNames('One Kestrel Center — Exampleville, OH', new Set())).toEqual(['One Kestrel Center']);
   });
 
   it('a one-letter street is a street, not a unit, and a route number starts no list', () => {
@@ -186,8 +209,8 @@ describe('questions and documents', () => {
   it('the same number on the other side of the street is excused only as the owned property writes it', () => {
     const deal = { location: '4410 N Sample St, Exampleville, OH' };
     const owned = ['4410 S Sample St, Exampleville'];
-    for (const q of ['NOI at 4410 S Sample St?', 'NOI at 4410 South Sample?']) expect(spoken(deal, q, owned), q).toBe(false);
-    for (const q of ['NOI at 4410 N Sample St?', 'NOI at 4410 North Sample?', 'NOI at 4410 Sample St N?', 'NOI at 4410 Sample St?']) expect(spoken(deal, q, owned), q).toBe(true);
+    for (const q of ['NOI at 4410 S Sample St?', 'NOI at 4410 South Sample?', 'OM S Sample St 4410']) expect(spoken(deal, q, owned), q).toBe(false);
+    for (const q of ['NOI at 4410 N Sample St?', 'NOI at 4410 North Sample?', 'NOI at 4410 Sample St N?', 'NOI at 4410 Sample St?', 'OM N Sample St 4410']) expect(spoken(deal, q, owned), q).toBe(true);
     expect(spoken(deal, 'NOI at 4410 Sample St?', ['4410 Sample St, Exampleville'])).toBe(false);
     expect(spoken(deal, 'NOI at 4410 Sample St?', ['4410 North Sample St, Exampleville'])).toBe(false); // the two addresses are one
   });

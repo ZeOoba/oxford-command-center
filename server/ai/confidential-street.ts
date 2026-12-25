@@ -76,6 +76,11 @@ function keys(t: string[]): Keys {
   return { words, numbers };
 }
 
+/** "Mt Sample Rd" and "Mount Sample Rd", "St Clair Ave" and "Saint Clair Ave": the word that opens a street name. */
+const LEAD: Record<string, string> = { mount: 'mt', mt: 'mt', saint: 'st', st: 'st' };
+/** "One Sample Plaza" is 1 Sample Plaza. */
+const NUMBER_WORDS = 'zero one two three four five six seven eight nine ten eleven twelve'.split(' ');
+
 /** Direction-free, with every road-class wording alike: "8 N Hwy 35" and "8 US Route 35" both read 8, highway, 35.
  *  `at` is each word's place in the original tokens. */
 function plain(t: string[]): { p: string[]; at: number[] } {
@@ -83,7 +88,8 @@ function plain(t: string[]): { p: string[]; at: number[] } {
   const at: number[] = [];
   t.forEach((w, i) => {
     if (DIRECTION.has(w)) return;
-    const c = ROUTE.has(w) ? 'highway' : w;
+    const n = NUMBER_WORDS.indexOf(w);
+    const c = ROUTE.has(w) ? 'highway' : n > 0 ? String(n) : LEAD[w] ?? w;
     if (p.at(-1) === 'highway' && (c === 'highway' || c === 'road' || c === 'rd')) return;
     p.push(c);
     at.push(i);
@@ -94,7 +100,7 @@ function plain(t: string[]): { p: string[]; at: number[] } {
 const isNumber = (w: string | undefined): boolean => /^\d+$/.test(w ?? '');
 const JOINER = new Set('and or to thru through'.split(' '));
 /** Before a number, these make it a unit or a route number, which starts no list of house numbers. */
-const NOT_HOUSE = new Set('highway suite ste unit bldg building lot parcel phase'.split(' '));
+const UNIT = new Set('suite ste unit bldg building lot parcel phase'.split(' '));
 /** "4410B", "4410A/B": a lone letter, unless a suffix follows ("4410 K St"). */
 const isUnitLetter = (p: string[], i: number): boolean => /^[a-z]$/.test(p[i] ?? '') && !isSuffix(p, i + 1);
 
@@ -105,10 +111,12 @@ function houseList(p: string[], i: number): { street: number; to: number } {
   const from = Number(p[i]);
   let to = from;
   let j = i + 1;
-  if (NOT_HOUSE.has(p[i - 1] ?? '')) return { street: j, to };
+  if (p[i - 1] === 'highway' || UNIT.has(p[i - 1] ?? '')) return { street: j, to };
   for (let first = true; ; j++) {
     const w = p[j];
-    if (isNumber(w)) {
+    if (UNIT.has(w ?? '') && (isNumber(p[j + 1]) || isUnitLetter(p, j + 1))) {
+      j++; // "4410 Building B Sample Rd"
+    } else if (isNumber(w)) {
       // "4410-20" is short for 4410-4420.
       const next = w!.length >= 2 && w!.length < p[i]!.length ? Number(p[i]!.slice(0, -w!.length) + w!) : Number(w);
       if (first && next > from && next - from <= 200) to = next;
@@ -135,6 +143,7 @@ function lines(t: string[]): Line[] {
       ({ from: Number(number), to, rest: p.slice(street, end).join(''), words: p.slice(street, end), suffixed: isSuffix(p, end), dir: directionsIn(t, at[i]!, at[end - 1]!) });
     if (p[street] === 'highway' && isNumber(p[street + 1])) return [line(street + 2)];
     let end = street;
+    if (LEAD[p[end] ?? ''] && streetName(p[end + 1])) end++;
     while (streetName(p[end])) end++;
     // "935 Mt Sample Rd", "935 Court St": the first word alone says little, so read up to the suffix.
     for (let j = street + 1; end === street && j <= street + 3; j++) if (isSuffix(p, j)) end = j;
@@ -147,6 +156,8 @@ function lines(t: string[]): Line[] {
 function hasLine(t: string[], want: Line[], open: Line[] = []): boolean {
   if (want.length === 0) return false;
   const { p, at } = plain(t);
+  const excused = (l: Line, from: number, to: number, dir: string): boolean =>
+    open.some((o) => o.rest === l.rest && [from, to].every((x) => x === o.from || x === o.to) && (o.dir === dir || o.dir === l.dir));
   return p.some((n, i) => {
     if (!isNumber(n)) return false;
     const from = Number(n);
@@ -159,10 +170,14 @@ function hasLine(t: string[], want: Line[], open: Line[] = []): boolean {
         let said = p[s] ?? '';
         while (said.length < l.rest.length && end + 1 < p.length && end < s + 8) said += p[++end]!;
         if (/\d$/.test(l.rest) ? said !== l.rest : !said.startsWith(l.rest)) continue;
-        const dir = directionsIn(t, at[i]!, at[end]!);
-        return !open.some((o) => o.rest === l.rest && [from, to].every((x) => x === o.from || x === o.to) && (o.dir === dir || o.dir === l.dir));
+        return !excused(l, from, to, directionsIn(t, at[i]!, at[end]!));
       }
-      return false;
+      // The number after the street: "IC_Sample4410", "Sample Rd 4410". Not "9 Sample Rd, 4410 SF".
+      if (/\d$/.test(l.rest)) return false;
+      let start = isSuffix(p, i - 1) ? i - 2 : i - 1;
+      let before = p[start] ?? '';
+      while (before.length < l.rest.length && start > 0) before = p[--start]! + before;
+      return before === l.rest && !isNumber(p[start - 1]) && !excused(l, from, to, directionsIn(t, Math.max(-1, at[start]! - 2), at[i]!));
     });
   });
 }
@@ -199,7 +214,7 @@ const townLike = (part: string): boolean => {
   const t = tokens(part);
   return t.length > 0 && !t.some((w, i) => /^\d/.test(w) || PROPERTY_NOUN.has(w) || (i > 0 && isSuffix(t, i)));
 };
-const numberedStreet = (part: string | undefined): boolean => lines(tokens(part ?? '')).length > 0;
+const numberedStreet = (part: string | undefined): boolean => /\d/.test(part ?? '') && lines(tokens(part ?? '')).length > 0;
 
 /** The town parts of one address, by position: just before the state, or last after a numbered street. */
 function townsAt(address: string): string[] {
@@ -332,8 +347,8 @@ export const labelKey = (label: string): string => tokens(label).map((w) => SAME
 const streetsIn = (t: string[]): Array<{ last: string; full: string }> => t.flatMap((last, i) => {
   if (last.length < 2 || isNumber(last) || !isSuffix(t, i + 1)) return [];
   let from = i;
-  while (streetName(last) && streetName(t[from - 1])) from--;
-  return [{ last, full: t.slice(from, i + 1).join('') }];
+  while (streetName(last) && !LEAD[t[from] ?? ''] && (streetName(t[from - 1]) || LEAD[t[from - 1] ?? ''])) from--;
+  return [{ last, full: t.slice(from, i + 1).map((w) => LEAD[w] ?? w).join('') }];
 });
 
 /** Reads the confidential deals once; build one per tool call. */

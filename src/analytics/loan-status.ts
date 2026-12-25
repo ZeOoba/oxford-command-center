@@ -31,17 +31,22 @@ export function classifyLoanStatus(status: string): 'active' | 'terminal' | 'unr
 }
 
 const STATUS_LABELS: Array<[RegExp, string]> = [
-  [/^(?:int(?:erest)? only|io\b)/, 'interest only'], [/^amortizing/, 'amortizing'], [/^balloon/, 'balloon'], [/^closed end/, 'closed end'],
-  [/^construction/, 'construction'], [/^bridge/, 'bridge'], [/^demand/, 'demand'], [/^active/, 'active'],
+  [/\b(?:int(?:erest)? only|io)\b/, 'interest only'], [/\bamortizing\b/, 'amortizing'], [/\bballoon\b/, 'balloon'], [/\bclosed end\b/, 'closed end'],
+  [/\bconstruction\b/, 'construction'], [/\bbridge\b/, 'bridge'], [/\bdemand\b/, 'demand'],
 ];
+const STARTS_KNOWN = /^(?:int(?:erest)? only|io|amortizing|balloon|closed end|construction|bridge|demand|active)\b/;
 
 /** The status in words from this list only. The workbook cell is typed text and can carry a note, so an outside
- *  surface gets this instead of the cell. */
+ *  surface gets this instead of the cell. A cell that also says the loan ended, or names two loan types, is not
+ *  reduced to its first word. */
 export function loanStatusLabel(status: string | null): string | null {
   if (!status?.trim()) return null;
-  const known = STATUS_LABELS.find(([re]) => re.test(normalizeLoanStatusText(status)));
-  if (known) return known[1];
-  return classifyLoanStatus(status) === 'terminal' ? 'ended (paid off, refinanced or similar)' : 'other; the Debt screen shows it as typed';
+  const text = normalizeLoanStatusText(status);
+  if (classifyLoanStatus(status) === 'terminal') return 'ended (paid off, refinanced or similar)';
+  if (!STARTS_KNOWN.test(text)) return 'other; the Debt screen shows it as typed';
+  if (KNOWN_TERMINAL_PATTERN.test(text)) return 'unclear, may have ended; the Debt screen shows it as typed';
+  const types = STATUS_LABELS.filter(([re]) => re.test(text)).map(([, label]) => label);
+  return types.length > 1 ? 'more than one term typed; the Debt screen shows it as typed' : types[0] ?? 'active';
 }
 
 /** The loan obligation has ended, so it is not debt. */

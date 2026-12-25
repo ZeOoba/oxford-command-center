@@ -1012,6 +1012,18 @@ describe('warehouse tools: refute wf_e63dbe12-d69', () => {
     }));
   });
 
+  it('curated warranties that share a building are all found, whatever order the file lists them in', () => {
+    const fact = (propertyKey: string, propertyLabel: string, component: string, supersedesPropertyKey: string) =>
+      ({ propertyKey, propertyLabel, component, installFact: null, installYear: 2010, warranty: null, warrantyEndYear: 2025, evidenceTier: null, provenance: 'x', supersedes: component, supersedesPropertyKey });
+    const facts = [fact('cur-a', 'Alder Wing', 'Roof', 'beta'), fact('cur-c', 'Cedar Wing', 'HVAC', 'beta'), fact('cur-d', 'Dogwood Wing', 'Paving', 'cur-a')];
+    for (const order of [[0, 1, 2], [2, 1, 0], [1, 2, 0]]) {
+      withOverlay({}, order.map((i) => facts[i]!), () => rows([[LABELLED, 'z1', '20 Beta Rd, Testville', 'current']], CLEAR, () => {
+        const d = run('get_property_condition', { property: 'cedar wing' }).data as { warranties: Row[] };
+        expect(d.warranties.map((w) => w.component).filter((c) => ['Roof', 'HVAC', 'Paving'].includes(String(c))).sort(), String(order)).toEqual(['HVAC', 'Paving', 'Roof']);
+      }));
+    }
+  });
+
   it('with no manager on any property the scorecards say so, not that there is no history', () => {
     db.prepare('UPDATE property_master SET property_manager = NULL').run();
     try {

@@ -506,9 +506,13 @@ describe('everyday names of a deal titled "Name — City, ST"', () => {
 
   it('get_loans sends a loan status from a fixed list, never the typed cell', () => {
     const s = kestrel();
+    const UNCLEAR = 'unclear, may have ended; the Debt screen shows it as typed';
+    const SEVERAL = 'more than one term typed; the Debt screen shows it as typed';
     const statuses: Array<[string | null, string | null]> = [
       ['Interest Only; payoff when Kestrel Ridge closes', 'interest only'], ['Balloon - see Sample deal', 'balloon'], ['Amortizing', 'amortizing'], ['IO', 'interest only'], ['Int Only', 'interest only'],
-      ['Refinanced with Sample proceeds', 'ended (paid off, refinanced or similar)'], ['Waiting on Sample', 'other; the Debt screen shows it as typed'], ['Closed-End', 'closed end'], [null, null], [' ', null],
+      ['Refinanced with Sample proceeds', 'ended (paid off, refinanced or similar)'], ['Waiting on Sample', 'other; the Debt screen shows it as typed'], ['Closed-End', 'closed end'], [null, null],
+      ['Int Only - Paid Off 2025', 'ended (paid off, refinanced or similar)'], ['Balloon paid off', UNCLEAR], ['Bridge (repaid)', UNCLEAR], ['Active - refinanced 2025', UNCLEAR],
+      ['IO expired 2025; amortizing', SEVERAL], ['Amortizing, balloon 2027', SEVERAL], ['Active, interest only', 'interest only'], ['Balloon Due Feb-27', 'balloon'], ['Active', 'active'], [' ', null],
     ];
     s.loans = statuses.map(([status], i) => ({ ...collisionLoan(), id: `l${i}`, name: `Loan ${i}`, status })) as never;
     const d = runTool('get_loans', s, {}).data as { loans: Array<{ status: string | null }> };
