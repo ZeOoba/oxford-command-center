@@ -41,7 +41,7 @@ import { loadRatifiedRct, loadRatifiedRuleset } from '../warehouse/acquisition';
 import { classifyLatestScore, liveScoringRegime, type LiveScoringRegime } from '../warehouse/acq-score-freshness';
 import { hasDealsPipelineFailure } from '../sources/notion-deals';
 import { referenceDate } from '../config';
-import { addressTouchesConfidential } from './confidential-street';
+import { streetMatcher, type StreetMatcher } from './confidential-street';
 import { confidentialScope, REDACTED_DETAIL, type EntityRefLite, type ToolResult, type WarehouseToolContext, type WarehouseToolset } from './tools';
 
 const LEDGER_BASIS =
@@ -201,18 +201,35 @@ function propertyRefs(snapshot: PortfolioSnapshot, ids: Iterable<string>): Entit
 
 const OUTAGE_DETAIL = 'Text withheld while the deal pipeline cannot be read.';
 /** In a Notion outage Brain serves the seed-only deal list, so a Notion-only confidential deal is not
- *  there to check against. Same signal the OM-extract guard refuses on (egress-guards.ts). */
-const pipelineDown = (ctx: WarehouseToolContext): boolean => hasDealsPipelineFailure(ctx.snapshot.dataQuality ?? []);
+ *  there to check against (same signal the OM-extract guard refuses on, egress-guards.ts). After a failed
+ *  workbook read (meta.fallback) Brain serves the last deal list it had, which can miss a newer deal. */
+const pipelineDown = (ctx: WarehouseToolContext): boolean =>
+  ctx.snapshot.meta.fallback === true || hasDealsPipelineFailure(ctx.snapshot.dataQuality ?? []);
 
-/** Short typed labels: withheld in place when one names a confidential deal or shares any street word or
- *  number with its address, and always while the deal list is incomplete. Too strict for sentences, and none are sent. */
-function cleaner(ctx: WarehouseToolContext): (t: string | null) => string | null {
+/** Withheld in place when it points at a confidential deal by name, street or live roster.
+ *  "label": short typed labels (vendor, carrier, system). Any shared street word or number hides one, and an
+ *  incomplete deal list hides them all. "curated": our own vocabulary and engine sentences (manager names,
+ *  expense categories, anomaly details), where a lone shared number is chance and an outage blanks nothing. */
+function cleaner(ctx: WarehouseToolContext, kind: 'label' | 'curated' = 'label'): (t: string | null) => string | null {
   const conf = confidentialScope(ctx.snapshot);
-  const down = pipelineDown(ctx);
+  const street = streetMatcher(ctx.snapshot);
+  const touches = kind === 'label' ? street.address : street.prose;
+  const down = kind === 'label' && pipelineDown(ctx);
   return (t) => {
     if (t === null || t === '') return t;
     if (down) return OUTAGE_DETAIL;
-    return conf.mentions(t) || addressTouchesConfidential(t, ctx.snapshot) || ctx.confidentialScan?.(t) ? REDACTED_DETAIL : t;
+    return conf.mentions(t) || touches(t) || ctx.confidentialScan?.(t) ? REDACTED_DETAIL : t;
+  };
+}
+
+/** A withheld expense category keeps one number for the whole answer, so amounts stay apart and years line up. */
+function categoryLabels(clean: (t: string | null) => string | null): (category: string) => string {
+  const seen = new Map<string, string>();
+  let withheld = 0;
+  return (k) => {
+    const label = seen.get(k) ?? (clean(k) === k ? k : `${REDACTED_DETAIL} (${++withheld})`);
+    seen.set(k, label);
+    return label;
   };
 }
 
@@ -250,6 +267,7 @@ function propertyFinancials(r: Run): ToolResult {
   if (groups.size === 0) return EMPTY_LEDGER;
   const head = { basis: LEDGER_BASIS, lastImportedAt: lastImport(r.db), ...without(r, sel.ids, groups) };
   const refs = propertyRefs(r.ctx.snapshot, groups.keys());
+  const label = categoryLabels(cleaner(r.ctx, 'curated'));
 
   if (!sel.ids) {
     const rows = [...groups.values()].map((series) => {
@@ -279,7 +297,7 @@ function propertyFinancials(r: Run): ToolResult {
           ...(shown.length < series.length ? { truncated: `latest ${shown.length} of ${series.length} periods` } : {}),
           expenseCategoriesCover: `latest ${Math.min(3, shown.length)} periods`,
           expensesByCategoryUsd: Object.fromEntries(
-            shown.slice(-3).map((m) => [m.period, Object.fromEntries(Object.entries(m.categories).sort((a, b) => b[1] - a[1]).map(([k, v]) => [k, usd(v)]))]),
+            shown.slice(-3).map((m) => [m.period, Object.fromEntries(Object.entries(m.categories).sort((a, b) => b[1] - a[1]).map(([k, v]) => [label(k), usd(v)]))]),
           ),
           sinceFirstPeriod: since.comparable
             ? { from: since.anchorPeriod, to: since.latestPeriod, noiGrowth: fmtPct(since.noiGrowth), revenueGrowth: fmtPct(since.revenueGrowth), noiCagr: fmtPct(since.noiCagr), ...growthNotes(at(since.anchorPeriod), at(since.latestPeriod)) }
@@ -313,6 +331,7 @@ function noiDrivers(r: Run): ToolResult {
   if (a.grainHint === null || a.grainHint !== b.grainHint) {
     return { data: { error: `${a.period} (${a.grainHint ?? 'unknown'}) and ${b.period} (${b.grainHint ?? 'unknown'}) cover different lengths and cannot be compared.`, available }, refs: [] };
   }
+  const label = categoryLabels(cleaner(r.ctx, 'curated'));
   const d = decomposeNoiChange(noiImpactByCategory(a), noiImpactByCategory(b));
   return {
     data: {
@@ -323,7 +342,7 @@ function noiDrivers(r: Run): ToolResult {
         ? { warningEscrow: `${ESCROW_CAVEAT} A tax or insurance change here can be a booking change, not a saving.`, notBookedUsd: { [a.period]: usd(a.escrowNotInNoi ?? 0), [b.period]: usd(b.escrowNotInNoi ?? 0) } }
         : {}),
       sign: 'Positive raised NOI; negative lowered it.',
-      ...(() => { const c = cap(d.drivers, 12); return { drivers: c.rows.map((x) => ({ category: x.category, noiEffectUsd: usd(x.delta), shareOfChange: x.contributionPct === null ? null : fmtPct(x.contributionPct) })), ...(c.truncated ? { truncated: c.truncated } : {}) }; })(),
+      ...(() => { const c = cap(d.drivers, 12); return { drivers: c.rows.map((x) => ({ category: label(x.category), noiEffectUsd: usd(x.delta), shareOfChange: x.contributionPct === null ? null : fmtPct(x.contributionPct) })), ...(c.truncated ? { truncated: c.truncated } : {}) }; })(),
     },
     refs: propertyRefs(r.ctx.snapshot, [b.propertyId]),
   };
@@ -378,6 +397,7 @@ function propertyHealth(r: Run): ToolResult {
   if ('error' in sel) return sel.error;
   const metrics = propertyPeriodMetrics(r.db);
   const inScope = (id: string): boolean => !sel.ids || sel.ids.has(id);
+  const clean = cleaner(r.ctx, 'curated'); // an anomaly quotes the expense category
   // Score over the FULL cohort, then filter: quartiles are relative to every property.
   const scores = scoreProperties(r.db, metrics).filter((s) => inScope(s.propertyId));
   if (scores.length === 0) return EMPTY_LEDGER;
@@ -391,11 +411,11 @@ function propertyHealth(r: Run): ToolResult {
       note: 'Rules-engine output. capitalAction is advisory, not a decision. Anomalies compare anomalyPeriod with comparedWith, the period before it. Read any warningYtd or warningBasis before calling a change real.',
       ...without(r, sel.ids, series),
       properties: scores.map((s) => ({
-        property: s.propertyName ?? s.propertyId, period: s.period, grain: series.get(s.propertyId)?.find((m) => m.period === s.period)?.grainHint ?? 'unknown', health: Math.round(s.health), healthBand: s.healthBand,
+        property: s.propertyName ?? s.propertyId, period: s.period, grain: series.get(s.propertyId)?.find((m) => m.period === s.period)?.grainHint ?? 'unknown', health: s.health, healthBand: s.healthBand,
         attention: s.attentionBand, capitalAction: s.capitalAction, noiPerSfQuartile: s.noiPerSfQuartile, reasons: s.reasons, anomalyPeriod: pairs.get(s.propertyId)?.[1].period ?? null, comparedWith: pairs.get(s.propertyId)?.[0].period ?? null,
         ...escrow(series.get(s.propertyId)?.find((m) => m.period === s.period)),
         ...growthNotes(pairs.get(s.propertyId)?.[0], pairs.get(s.propertyId)?.[1]),
-        anomalies: anomalies.filter((a) => a.propertyId === s.propertyId).map((a) => ({ severity: a.severity, period: a.period, detail: a.detail })),
+        anomalies: anomalies.filter((a) => a.propertyId === s.propertyId).map((a) => ({ severity: a.severity, period: a.period, detail: clean(a.detail) })),
       })),
     },
     refs: propertyRefs(r.ctx.snapshot, scores.map((s) => s.propertyId)),
@@ -405,6 +425,7 @@ function propertyHealth(r: Run): ToolResult {
 function managerScorecards(r: Run): ToolResult {
   const metrics = propertyPeriodMetrics(r.db);
   const cards = pmScorecards(r.db, metrics);
+  const clean = cleaner(r.ctx, 'curated');
   if (cards.length === 0) return EMPTY_LEDGER;
   const managerOf = new Map((r.db.prepare('SELECT id, property_manager AS pm FROM property_master').all() as Array<{ id: string; pm: string | null }>).map((x) => [x.id, x.pm]));
   // The rows pmScorecards averages: latest full year (else latest period) for the level, the latest
@@ -432,7 +453,7 @@ function managerScorecards(r: Run): ToolResult {
         const flagged = mine.map((x) => ({ property: x.name, ...(inLevel.includes(x) ? escrow(x.level) : {}), ...(inGrowth.includes(x) ? growthEscrow(x.pair) : {}) })).filter((x) => Object.keys(x).length > 1);
         const growth = inGrowth.map((x) => ({ property: x.name, ...growthWarnings(x.pair?.[0], x.pair?.[1]) })).filter((x) => Object.keys(x).length > 1);
         return {
-          manager: c.propertyManager, properties: c.propertyCount, avgNoiPerSf: psf(c.avgNoiPerSf),
+          manager: clean(c.propertyManager), properties: c.propertyCount, avgNoiPerSf: psf(c.avgNoiPerSf),
           noiPerSfFrom: inLevel.map((x) => `${x.name}: ${grainOf(x.level)}`),
           avgNoiGrowth: fmtPct(c.avgNoiGrowth), noiGrowthFrom: inNoi.map(span),
           avgExpenseGrowth: fmtPct(c.avgExpenseGrowth), expenseGrowthFrom: inExpense.map(span),
@@ -460,14 +481,14 @@ interface CandidateRow { id: string; address: string | null; county: string | nu
  * dropped when it also touches a confidential deal by name, id, street word or number. Matching is exact
  * to SHOW and loose to HIDE.
  */
-function publicDeal(c: CandidateRow, ctx: WarehouseToolContext, conf: ReturnType<typeof confidentialScope>): PortfolioSnapshot['deals'][number] | null {
+function publicDeal(c: CandidateRow, ctx: WarehouseToolContext, conf: ReturnType<typeof confidentialScope>, street: StreetMatcher): PortfolioSnapshot['deals'][number] | null {
   const key = norm(c.address ?? '');
   const matches = ctx.snapshot.deals.filter(
     (d) => d.id === c.notionDealId || `deal:${d.id}` === c.id || (key !== '' && [d.name, d.shortName, /\d/.test(d.location ?? '') ? d.location : null].some((f) => f !== null && norm(f) === key)),
   );
   if (key === '' || matches.length === 0 || matches.some((d) => d.confidential)) return null;
   if ([c.address, c.id, c.market, c.county].some((f) => conf.mentions(f))) return null;
-  if (addressTouchesConfidential(c.address, ctx.snapshot)) return null;
+  if (street.address(c.address)) return null;
   if (ctx.confidentialScan?.([c.id, c.address, c.county, c.market])) return null;
   return matches[0]!;
 }
@@ -477,6 +498,7 @@ function dealScores(r: Run): ToolResult {
     return { data: { error: 'Deal scores are unavailable while the deal pipeline cannot be read.' }, refs: [] };
   }
   const conf = confidentialScope(r.ctx.snapshot);
+  const street = streetMatcher(r.ctx.snapshot);
   const q = norm(str(r.input.query));
   const rows = (r.db.prepare(`
     SELECT c.id, c.address, c.county, c.market, c.rentable_sf AS rentableSf, c.notion_deal_id AS notionDealId,
@@ -487,7 +509,7 @@ function dealScores(r: Run): ToolResult {
     ORDER BY CASE s.verdict WHEN 'PURSUE' THEN 0 WHEN 'WATCH' THEN 1 WHEN 'PASS' THEN 2 WHEN 'FLOOR-FLAGGED' THEN 3 WHEN 'GATE-FLAGGED' THEN 4 ELSE 5 END,
              s.composite DESC, c.created_at DESC, c.id
   `).all() as CandidateRow[])
-    .flatMap((c) => { const deal = publicDeal(c, r.ctx, conf); return deal ? [{ c, deal }] : []; })
+    .flatMap((c) => { const deal = publicDeal(c, r.ctx, conf, street); return deal ? [{ c, deal }] : []; })
     .filter(({ deal }) => q === '' || [deal.name, deal.shortName].some((f) => f !== null && norm(f).includes(q)));
 
   // Unloadable config or governors ⇒ null ⇒ every row reads stale, as on /acq/intel. Never "current".
@@ -557,7 +579,7 @@ function propertyTax(r: Run): ToolResult {
 }
 
 // The same text on every call: a notice only when something is left out would disclose that it was.
-const INSURANCE_COVERAGE = 'Only policies whose location is matched to an owned property. Any others are left out of this list and the total, so a property under noMatchedPolicyFor may still be insured. The median is over the whole register.';
+const INSURANCE_COVERAGE = 'Only policies whose location is matched to an owned property. Any others are left out of this list and the total, so a property under noMatchedPolicyFor may still be insured. The median is given only when every policy it counts is in this list.';
 /** Soonest expiry first, then by content: the row id depends on import order. */
 const expiryOrder = (a: PolicyEconomics, b: PolicyEconomics): number =>
   (a.daysToExpiry === b.daysToExpiry ? 0 : (a.daysToExpiry ?? Infinity) - (b.daysToExpiry ?? Infinity)) ||
@@ -574,6 +596,10 @@ function insurance(r: Run): ToolResult {
   // which may be a deal's; it is left out before any match, total or error list.
   const book = rep.renewalCalendar.filter((p) => names.has(p.propertyId ?? '')).sort(expiryOrder);
   const nameFor = (p: PolicyEconomics): string => names.get(p.propertyId ?? '')!;
+  // With a policy the median counts left out, the median would describe more than is shown.
+  const inBook = new Set(book.map((p) => p.policyId));
+  const median = rep.benchmark.sufficient
+    && rep.renewalCalendar.every((p) => inBook.has(p.policyId) || p.cohort !== 'property-package' || p.ratePer100Tiv === null || p.renewalBucket === 'expired');
   const ids = new Set(masterRows(r.db).filter((p) => [p.id, p.name, p.address].some((f) => q !== '' && named(f, q))).map((p) => p.id));
   const policies = raw === '' ? book : book.filter((p) => ids.has(p.propertyId ?? ''));
   if (raw !== '' && policies.length === 0) {
@@ -593,12 +619,12 @@ function insurance(r: Run): ToolResult {
       coverage: INSURANCE_COVERAGE,
       ...without(r, raw === '' ? null : ids, new Set(policies.map((p) => p.propertyId ?? '')), 'noMatchedPolicyFor'),
       medianCovers: 'Unexpired property and package policies only; do not hold another policy type against it.',
-      medianRatePer100InsuredValue: rep.benchmark.sufficient ? psf(rep.benchmark.medianRatePer100Tiv) : 'insufficient cohort',
+      medianRatePer100InsuredValue: median ? psf(rep.benchmark.medianRatePer100Tiv) : 'not available',
       byExpiry: shown.rows.map((p) => {
         const blank = noPremium.has(p.policyId);
         return {
           property: nameFor(p), type: clean(p.policyType), carrier: clean(p.carrier), premiumUsd: blank ? 'not on file' : usd(p.premium), insuredValueUsd: usd(p.tiv),
-          ratePer100: blank ? null : psf(p.ratePer100Tiv), daysToExpiry: p.daysToExpiry, renewal: p.renewalBucket, premiumVsMedianUsd: blank ? null : usd(p.excessPremiumVsMedian),
+          ratePer100: blank ? null : psf(p.ratePer100Tiv), daysToExpiry: p.daysToExpiry, renewal: p.renewalBucket, premiumVsMedianUsd: blank || !median ? null : usd(p.excessPremiumVsMedian),
         };
       }),
       ...(shown.truncated ? { truncated: shown.truncated } : {}),
