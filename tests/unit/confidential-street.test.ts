@@ -111,10 +111,21 @@ describe('shortDealNames', () => {
     ['Kestrel — Newtown', '4410 Sample Rd, Newtown, OH'], ['Kestrel — Exampleville, OH', '4410 Sample Rd'], ['Kestrel (Vacant)', null], ['Kestrel — Package 1', null], ['Kestrel — Ohio', null],
   ])('%s at %s adds only Kestrel', (name, location) => expect(shortDealNames(deal(name, location), towns)).toEqual(['Kestrel']));
   it('a comma inside a name adds no half of it', () => expect(shortDealNames(deal('Smith, Jones Portfolio'), towns)).not.toContain('Smith'));
-  it.each(['Kestrel Portfolio — Exampleville, OH', 'Kestrel Commerce Center — Exampleville, OH', 'Kestrel Phase II', 'The Kestrel', 'Project Kestrel Park', 'Kestrel Business Park, Bldg 3', 'Kestrel Flex, Exampleville'])(
+  it.each(['Kestrel Portfolio — Exampleville, OH', 'Kestrel Commerce Center — Exampleville, OH', 'Kestrel Phase II', 'The Kestrel', 'Project Kestrel Park', 'Kestrel Business Park, Bldg 3', 'Kestrel Flex, Exampleville',
+    'Kestrel 70 Logistics Center — Exampleville, OH', 'Kestrel 317 Commerce Center', 'Kestrel Trade Center', 'Kestrel Light Industrial Portfolio', 'Kestrel Commerce Center North', 'Kestrel Building A',
+    'Kestrel Cold Storage', 'Kestrel Small Bay Portfolio', '4410 Kestrel Commerce Center', 'Kestrel Portfolio Exampleville OH', 'Kestrel Exampleville OH', 'Exampleville, Kestrel Park'])(
     '%s is also called just Kestrel', (name) => expect(shortDealNames(deal(name), towns)).toContain('Kestrel'));
   it.each(['Exampleville Portfolio', 'Exampleville Business Park — Exampleville, OH'])('%s in Exampleville does not withhold the town', (name) =>
     expect(shortDealNames(deal(name, '5 Sample Rd, Exampleville, OH'), towns).map((t) => t.toLowerCase())).not.toContain('exampleville'));
+  it.each(['Two Building Portfolio', 'Kestrel (Two Buildings)', 'Kestrel — Main Building', 'Kestrel — Truck Yard', 'Commerce Park', 'Ohio Industrial Portfolio', 'I-70 Logistics Center', 'Kestrel — Corporate Campus'])(
+    '%s leaves no ordinary word as a term', (name) => {
+      for (const t of ['Two bids in', 'the main contractor', 'truck court', 'Commerce', 'Corporate guaranty', 'Ohio', 'Route 70 frontage']) expect(usesName(t, shortDealNames(deal(name), towns))).toBe(false);
+    });
+  it('a name made of qualifier words stays a term', () => {
+    expect(shortDealNames(deal('Solar Center — Exampleville, OH'), towns)).toEqual(['Solar Center']);
+    expect(shortDealNames(deal('Exampleville / Solar Business Park'), towns)).toContain('Solar Business Park');
+    expect(shortDealNames(deal('4410 Sample Rd Portfolio'), towns)).toEqual(['4410 Sample Rd Portfolio', '4410 Sample Rd']);
+  });
   it('a numbered deal named for its market does not withhold the market', () => {
     const d = { ...deal('Columbus 2'), market: 'Columbus OH' as const };
     expect(shortDealNames(d, knownTowns({ deals: [d] } as unknown as PortfolioSnapshot))).toEqual(['Columbus 2']);
