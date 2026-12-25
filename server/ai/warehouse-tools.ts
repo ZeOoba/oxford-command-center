@@ -687,6 +687,13 @@ const warrantyOrder = (a: ClockScheduleRow, b: ClockScheduleRow): number =>
   WARRANTY_RANK[a.warrantyStatus] - WARRANTY_RANK[b.warrantyStatus] || (a.warrantyEndYear ?? 9999) - (b.warrantyEndYear ?? 9999) ||
   byText(a.propertyKey, b.propertyKey) || byText(a.component, b.component) || (a.installYear ?? 0) - (b.installYear ?? 0);
 
+/** Strictly later, on the part both dates give: "2025-06" is not later than "2025". False when either is unknown. */
+function isLater(a: string | null, b: string | null): boolean {
+  if (a === null || b === null || ![a, b].every((d) => /^\d{4}(-\d{2}){0,2}$/.test(d))) return false;
+  const n = Math.min(a.length, b.length);
+  return a.slice(0, n) > b.slice(0, n);
+}
+
 function propertyCondition(r: Run): ToolResult {
   const register = buildPropertyConditionReport(r.db, today());
   if (!register.loaded) return { data: { error: 'No property condition reports are loaded in the warehouse.' }, refs: [] };
@@ -772,10 +779,9 @@ function propertyCondition(r: Run): ToolResult {
   const has = (x: { propertyKey: string }): boolean => q === '' || asked.has(masterOf.get(x.propertyKey) ?? '') || askedKeys.has(x.propertyKey);
   const coverage = 'Owned properties only. Open items, quote titles and scopes, and data warnings are written notes and are not included; the Property Condition screen has them. Some records are left out, so a property under noConditionReportFor may still have one on that screen.';
   const props = owned(full.properties).filter(has);
-  // The newest report SHOWN per key, so a withheld one is never hinted at.
-  const newestShown = new Map([...props].reverse().map((p) => [p.propertyKey, p]));
+  // Among the reports SHOWN for the key, so a withheld one is never hinted at, and by corrected date.
   const newer = (p: (typeof props)[number]): Record<string, unknown> => {
-    const n = newestShown.get(p.propertyKey)!;
+    const n = props.filter((x) => x.propertyKey === p.propertyKey).reduce((best, x) => (isLater(x.current.reportDate, best.current.reportDate) ? x : best), p);
     return n === p ? {} : { newerReportInGroup: { filedAs: filedAs(n), reportDate: n.current.reportDate } };
   };
   // From the corrected date: the register's own ageYears was computed before the correction.

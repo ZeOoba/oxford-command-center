@@ -977,6 +977,23 @@ describe('warehouse tools: refute wf_e63dbe12-d69', () => {
     }));
   });
 
+  it('a report is called newer only when both dates are known and one is later, by the corrected dates', () => {
+    const add = `INSERT INTO pca_reports (report_id, property_key, property_master_id, property_label, report_date, usability_class, immediate_usd) VALUES (?, 'beta', 'beta', ?, ?, 'current', ?)`;
+    const seen = (a: string | null, b: string | null, overlay: Record<string, unknown> = {}) => {
+      let out: unknown;
+      withOverlay(overlay, [], () => rows([[add, 'y1', 'Alder Row', a, 1], [add, 'y2', 'Birch Row', b, 2]], [`DELETE FROM pca_reports WHERE report_id IN ('y1','y2')`], () => {
+        const d = run('get_property_condition', { property: '20 beta' }).data as { reports: Row[] };
+        out = Object.fromEntries(d.reports.map((x) => [x.filedAs, (x.newerReportInGroup as { filedAs: string } | undefined)?.filedAs]));
+      }));
+      return out;
+    };
+    const none = { 'Alder Row': undefined, 'Birch Row': undefined };
+    for (const [a, b] of [['2025-06', '2025-06'], [null, '2025-06'], ['2025-06', null], [null, null], ['2025', '2025-06'], ['2025-06', '2025-06-20']] as const) expect(seen(a, b), `${a} ${b}`).toEqual(none);
+    for (const [a, b] of [['2024-01', '2025-06'], ['2024', '2025-06'], ['2025-06-01', '2025-06-20']] as const) expect(seen(a, b), `${a} ${b}`).toEqual({ ...none, 'Alder Row': 'Birch Row' });
+    // y2 is stored as the later one, and corrected to be the earlier
+    expect(seen('2024-01', '2025-06', { corrections: [{ propertyKey: 'beta', reportId: 'y2', set: { reportDate: '2021-06' }, reason: 't', provenance: { report: 't', page: null } }] })).toEqual({ ...none, 'Birch Row': 'Alder Row' });
+  });
+
   it('an older report under a respelled label is an older report, not a second building', () => {
     const add = `INSERT INTO pca_reports (report_id, property_key, property_master_id, property_label, report_date, usability_class, immediate_usd) VALUES (?, 'beta', 'beta', ?, ?, 'current', ?)`;
     withOverlay({}, [], () => rows([[add, 'y1', 'Bldg 2, 20 N Beta Road', '2024-02', 900], [add, 'y2', 'Building 2 - 20 North Beta Rd.', '2026-03', 40]], [`DELETE FROM pca_reports WHERE report_id IN ('y1','y2')`], () => {

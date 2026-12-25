@@ -1,7 +1,7 @@
 import type { PortfolioSnapshot, ScenarioName } from '../../src/contracts/index';
 import { mentionsAnyTerm } from '../briefing/confidential-normalize';
 import { dealListIncomplete, textForms } from './deal-name-gate';
-import { knownTowns, shortDealNames, streetMatcher, usesName } from './confidential-street';
+import { knownTowns, labelKey, shortDealNames, streetMatcher, usesName } from './confidential-street';
 import {
   buildAnalytics,
   portfolioKpis,
@@ -17,6 +17,7 @@ import { TOTAL_DEBT_BASIS, EXTERNAL_DEBT_BASIS, affiliateIncompleteNames, affili
 import { fmtUsdCompact, fmtPct } from '../../src/analytics/format';
 import { contractAnnualRent } from '../../src/analytics/lease-rent';
 import { loanStatusLabel } from '../../src/analytics/loan-status';
+import { resolveInsuranceProperty } from '../warehouse/insurance-property-map';
 import { referenceDate } from '../config';
 
 /**
@@ -112,6 +113,25 @@ export function confidentialScope(s: PortfolioSnapshot): {
 const NOTE_ON_FILE = 'On file. Typed notes are not sent to the assistant; the Deals screen shows this one.';
 const withoutNotes = (s: PortfolioSnapshot): PortfolioSnapshot =>
   ({ ...s, deals: s.deals.map((d) => (d.nextAction ? { ...d, nextAction: NOTE_ON_FILE } : d)) });
+
+/** The same text on every call: a notice only when a policy is left out would disclose that one was. */
+const INSURANCE_ALERT_COVERAGE = 'Insurance alerts cover only policies matched to an owned property; the Insurance screen has them all.';
+/** Only policies matched to an owned property, under that property's own name (Gabriel, 2026-12-24): the workbook's
+ *  Property cell is typed and can name a deal. Typed coverage and carrier are dropped when they point at a deal, or
+ *  when the deal list is incomplete and nothing could be checked. */
+function withOwnedInsurance(s: PortfolioSnapshot, conf: ReturnType<typeof confidentialScope>): PortfolioSnapshot {
+  const names = new Map(s.properties.map((p) => [p.id, p.name]));
+  const down = dealListIncomplete(s);
+  const clean = (t: string | null): string | null => (down || conf.noteMentions(t) ? null : t);
+  return {
+    ...s,
+    insurance: s.insurance.flatMap((p) => {
+      const id = resolveInsuranceProperty(p.id, names).propertyId;
+      const name = id !== null ? names.get(id) : s.properties.find((x) => labelKey(x.name) === labelKey(p.property))?.name;
+      return name === undefined ? [] : [{ ...p, property: name, coverage: clean(p.coverage), carrier: clean(p.carrier) }];
+    }),
+  };
+}
 
 /** Contacts and documents can name a deal that a partial list does not have, so nothing could be checked. */
 export const PIPELINE_DOWN = 'Not available while the deal pipeline cannot be read. Say so; do not guess.';
@@ -407,22 +427,22 @@ const EXECUTORS: Record<ToolName, Exec> = {
   get_alerts: (s) => {
     // Alert day-counts and near-term exposure track the run date, not the workbook data date.
     const ref = referenceDate();
-    const raw = evaluateConditions(withoutNotes(s), { referenceDate: ref });
+    const conf = confidentialScope(s);
+    const raw = evaluateConditions(withOwnedInsurance(withoutNotes(s), conf), { referenceDate: ref });
     const r = revenueAtRisk(s.leases, ref);
     // Confidentiality pass BEFORE anything is derived. Every count, ref and row below comes off the
     // filtered list: reporting `count: 3` beside two visible alerts would itself disclose that a
     // third deal exists and is being withheld.
-    const conf = confidentialScope(s);
     const insights = !conf.any
       ? raw
       : raw
           // The deal's own alerts, by id — the only case where dropping the row is correct: the row
           // IS the confidential deal, so no redacted version of it is safe to keep.
           .filter((i) => !(i.entityType === 'deal' && i.entityId && conf.ids.has(i.entityId)))
-          // TITLE is deliberately NEVER checked here (2nd refute pass, 2026-09-10 — an earlier
-          // version of this function did, and that was itself the bug). A title is
-          // template-derived from the entity's OWN canonical name field, never free text (verified
-          // across every category in conditions.ts) — a surviving row's title can only coincide with
+          // TITLE is deliberately not checked here (2nd refute pass, 2026-09-10 — an earlier
+          // version of this function did, and that was itself the bug). A title is built from the
+          // entity's own name. An insurance title also used the typed Property and Coverage cells, which
+          // withOwnedInsurance has already replaced or dropped. A surviving row's title can only coincide with
           // a confidential deal's name/shortName by substring accident (shortName "Easton" landing
           // inside "29000 Information Lane, Easton MD"), never by actually referencing the deal.
           // Redacting that title bought NOTHING: the identical canonical name is already reachable
@@ -445,6 +465,7 @@ const EXECUTORS: Record<ToolName, Exec> = {
         critical: insights.filter((i) => i.severity === 'critical').length,
         warnings: insights.filter((i) => i.severity === 'warning').length,
         revenueExposedNext90d: fmtUsdCompact(r.within90dRent),
+        coverage: INSURANCE_ALERT_COVERAGE,
         alerts: insights.slice(0, 15).map((i) => ({ severity: i.severity, category: i.category, title: i.title, detail: i.detail })),
       },
       refs,

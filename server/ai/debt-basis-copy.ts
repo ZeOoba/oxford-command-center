@@ -13,8 +13,10 @@ import { loanBalanceGapText } from '../../src/analytics/governor-inputs';
 export const TOTAL_DEBT_BASIS = 'Σ investment-property loan balances (Property NOI sheet); Oxford-affiliate notes excluded';
 export const EXTERNAL_DEBT_BASIS = 'Σ third-party borrower loans (loan schedule); Oxford-affiliate notes excluded';
 
+/** For the assistant. checkDebtBasis ends an unattributed loan's sentence with the loan schedule's typed collateral
+ *  cell, which can hold anything, so everything after the fixed wording is cut. The Health screen shows it in full. */
 export function debtBasisIssues(flags: readonly DataQualityFlag[]): string[] {
-  return flags.filter(isDebtBasisFlag).map((f) => f.issue);
+  return flags.filter(isDebtBasisFlag).map((f) => f.issue.replace(/( is not attributed to any property row)[\s\S]*$/, '$1'));
 }
 
 export function externalDebtSentence(d: DebtSummary): string {

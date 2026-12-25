@@ -467,6 +467,43 @@ describe('everyday names of a deal titled "Name — City, ST"', () => {
     }
   });
 
+  describe('get_alerts and insurance', () => {
+    const policy = (id: string, property: string, over: Record<string, unknown> = {}) =>
+      ({ id, property, entity: null, coverage: 'Package', effective: null, expires: null, policyNo: null, carrier: 'Carrier 01', premium: 1000, daysToExpiry: null, status: 'Expired', notes: null, flags: [], tiv: null, deductible: null, coverageLimit: null, ...over });
+    const alerts = (insurance: unknown[], over: Record<string, unknown> = {}) => {
+      const s = makeSnap();
+      s.properties = [{ ...s.properties[0]!, id: '29000-information-lane-easton-md' }];
+      return runTool('get_alerts', { ...s, insurance, ...over } as unknown as PortfolioSnapshot, {});
+    };
+    type Alerts = { count: number; coverage: string; alerts: Array<{ category: string; title: string; detail: string }> };
+    const titles = (r: ReturnType<typeof alerts>) => (r.data as Alerts).alerts.filter((a) => a.category === 'insurance').map((a) => a.title);
+    const DOWN = { dataQuality: [{ severity: 'error', entity: 'deals', field: 'pipeline', issue: 'x' }] };
+
+    it('a policy that is not matched to an owned property leaves no title, ref or count, in an outage too', () => {
+      const unmatched = [policy('ins-sample-pckg', '4410 Sample Rd'), policy('ins-etcpoa-pckg', 'Road association'), policy('x9', 'Kestrel Yard'), policy('ins-1851southclub-flt', 'Sample solar')];
+      for (const over of [{}, { deals: [] }, DOWN]) {
+        const none = alerts([], over);
+        expect(alerts(unmatched, over)).toEqual(none);
+        expect((none.data as Alerts).coverage).toMatch(/matched to an owned property/); // said on every call
+      }
+    });
+
+    it('a matched policy is titled with the owned property name, never the typed cell', () => {
+      const want = ['Policy expired — 29000 Information Lane, Easton MD · Package'];
+      expect(titles(alerts([policy('ins-29000info-pckg', 'Info Ln, bundled with Sample')]))).toEqual(want);
+      expect(titles(alerts([policy('row-7', '29000 Information Lane - Easton, MD')]))).toEqual(want); // by exact name when the key says nothing
+      expect(titles(alerts([policy('row-7', '29000 Information')]))).toEqual([]);
+    });
+
+    it('typed coverage and carrier are dropped when they point at a deal, and in an outage', () => {
+      const typed = policy('ins-29000info-pckg', 'x', { coverage: `Rider for ${SECRET_SHORT}`, carrier: `${SECRET_SHORT} Mutual` });
+      const r = alerts([typed]);
+      expect(JSON.stringify(r)).not.toContain(SECRET_SHORT);
+      expect(titles(r)).toEqual(['Policy expired — 29000 Information Lane, Easton MD · Coverage']);
+      expect(JSON.stringify(alerts([typed], { ...DOWN, deals: [] }))).not.toContain(SECRET_SHORT);
+    });
+  });
+
   it('get_loans sends a loan status from a fixed list, never the typed cell', () => {
     const s = kestrel();
     const statuses: Array<[string | null, string | null]> = [

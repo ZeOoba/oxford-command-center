@@ -3,7 +3,7 @@
 // server/ai/confidential-street.ts. Pairs come from the 2026-12-24 second, third and fourth reviews; all names are synthetic.
 import { describe, expect, it } from 'vitest';
 import type { PortfolioSnapshot } from '../../src/contracts/index';
-import { addressTouchesConfidential, knownTowns, proseTouchesConfidential, shortDealNames, usesName } from '../../server/ai/confidential-street';
+import { addressTouchesConfidential, knownTowns, proseTouchesConfidential, shortDealNames, streetMatcher, usesName } from '../../server/ai/confidential-street';
 
 const snap = (location: string | null, over: Record<string, unknown> = {}): PortfolioSnapshot =>
   ({ deals: [{ id: 'k', name: 'Project Kestrel', shortName: null, location, confidential: true, ...over }] }) as unknown as PortfolioSnapshot;
@@ -136,6 +136,67 @@ describe('several deals at once', () => {
     s.deals.push({ ...s.deals[0]!, id: 'k2', name: b });
     expect(addressTouchesConfidential('10 KESTREL DR', s)).toBe(true);
     expect(proseTouchesConfidential('the Kestrel building', s)).toBe(true);
+  });
+});
+
+describe('questions and documents', () => {
+  const spoken = (deal: { name?: string; location?: string }, text: string, shared: string[] = []) =>
+    streetMatcher(snap(deal.location ?? null, { name: deal.name ?? 'Project Kestrel' })).spoken(text, shared);
+  const SAME_STREET = ['9 Sample Rd, Exampleville'];
+
+  it.each([
+    '4410-4420 Sample Rd', '4410 - 4420 Sample Rd', '4410–4420 Sample Rd', '4410 & 4420 Sample Rd', '4410 and 4420 Sample Rd', '4410 to 4420 Sample Rd', '4410 thru 4420 Sample Rd',
+    '4410/4420 Sample Rd', '4410 / 4420 Sample Rd', '4410, 4420 Sample Rd', '4410, 4416, and 4420 Sample Rd', '4410-20 Sample Rd', '4410A-4420B Sample Rd', '4410-4420 N Sample Rd',
+  ])('a deal at %s is caught by either end, in its title or its address, on a shared street or not', (a) => {
+    for (const deal of [{ name: `${a} — Exampleville, OH` }, { location: `${a}, Exampleville, OH` }]) {
+      for (const shared of [[], SAME_STREET]) {
+        for (const q of ['NOI at 4410 Sample?', 'NOI at 4420 Sample?', 'NOI at 4416 Sample Rd?', 'the 4410-4420 Sample deal']) expect(spoken(deal, q, shared), `${JSON.stringify(deal)} ${q}`).toBe(true);
+      }
+      for (const q of ['NOI at 9 Sample Rd?', 'NOI at 4430 Sample?', 'Any 4410 SF units?', 'sample 4410']) expect(spoken(deal, q, SAME_STREET), `${JSON.stringify(deal)} ${q}`).toBe(false);
+    }
+  });
+
+  it.each(['4410 to 4420 Sample', '4400-4420 Sample', '4400, 4410 and 4420 Sample', '4410A/B Sample', '4410 A & B Sample', '4410 or 4420 Sample Rd', '4400–4410 Sample'])('a deal at 4410 Sample Rd is caught in "%s"', (q) => {
+    expect(spoken({ location: '4410 Sample Rd, Exampleville, OH' }, q, SAME_STREET)).toBe(true);
+  });
+
+  it('a one-letter street is a street, not a unit, and a route number starts no list', () => {
+    expect(spoken({ location: '4410 K St, Exampleville, OH' }, 'NOI at 4410 K St?')).toBe(true);
+    expect(spoken({ location: '4410-4420 US Highway 9, Exampleville, OH' }, 'NOI at 4410 US Hwy 9?')).toBe(true);
+    expect(spoken({ location: '4410 US Highway 9, Exampleville, OH' }, 'NOI at 9 Sample?')).toBe(false);
+  });
+
+  it.each([
+    ['its town', '9 Owned Way, Sampleton', 'Where is the Sampleton Rd deal?', '4410 Sampleton Rd'],
+    ['a building name', 'Kestrel Sample Center', 'Where is the Sample Rd deal?', '4410 Sample Rd'],
+    ['part of another street', '9 Red Sample Rd', 'Where is the Blue Sample Rd deal?', '4410 Blue Sample Rd'],
+    ['part of another street, the longer one', '9 Blue Sample Rd', 'Where is the Red Sample Rd deal?', '4410 Red Sample Rd'],
+    ['a shorter street', '9 Sample Rd', 'Where is the Old Sample Rd deal?', '4410 Old Sample Rd'],
+  ])('an owned property that shares the street word only as %s does not excuse the street', (_why, owned, q, location) => {
+    expect(spoken({ location: `${location}, Exampleville, OH` }, q, [owned])).toBe(true);
+  });
+
+  it('an owned property on the same street does excuse it, suffix or not', () => {
+    for (const owned of ['9 Sample Rd, Exampleville', '9 Sample, Exampleville', '9-11 N Sample Road']) {
+      for (const q of ['Which Sample Rd leases expire?', 'NOI at 9 Sample Rd?']) expect(spoken({ location: '4410 Sample Rd, Exampleville, OH' }, q, [owned]), owned).toBe(false);
+    }
+    expect(spoken({ location: '4410 Blue Sample Rd, Exampleville, OH' }, 'Leases on Red Sample Rd?', ['9 Red Sample Rd'])).toBe(false);
+  });
+
+  it('the same number on the other side of the street is excused only as the owned property writes it', () => {
+    const deal = { location: '4410 N Sample St, Exampleville, OH' };
+    const owned = ['4410 S Sample St, Exampleville'];
+    for (const q of ['NOI at 4410 S Sample St?', 'NOI at 4410 South Sample?']) expect(spoken(deal, q, owned), q).toBe(false);
+    for (const q of ['NOI at 4410 N Sample St?', 'NOI at 4410 North Sample?', 'NOI at 4410 Sample St N?', 'NOI at 4410 Sample St?']) expect(spoken(deal, q, owned), q).toBe(true);
+    expect(spoken(deal, 'NOI at 4410 Sample St?', ['4410 Sample St, Exampleville'])).toBe(false);
+    expect(spoken(deal, 'NOI at 4410 Sample St?', ['4410 North Sample St, Exampleville'])).toBe(false); // the two addresses are one
+  });
+
+  it('an owned range excuses its own ends and itself, not a deal inside it', () => {
+    const owned = ['4400-4420 Sample Rd, Exampleville'];
+    const deal = { location: '4410 Sample Rd, Exampleville, OH' };
+    for (const q of ['NOI at 4400-4420 Sample Rd?', 'NOI at 4400 Sample?']) expect(spoken(deal, q, owned), q).toBe(false);
+    expect(spoken(deal, 'NOI at 4410 Sample Rd?', owned)).toBe(true);
   });
 });
 

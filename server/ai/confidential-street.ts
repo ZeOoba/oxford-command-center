@@ -76,47 +76,112 @@ function keys(t: string[]): Keys {
   return { words, numbers };
 }
 
-/** Direction-free, with every road-class wording alike: "8 N Hwy 35" and "8 US Route 35" both read 8, highway, 35. */
-function plain(t: string[]): string[] {
-  const out: string[] = [];
-  for (const w of t) {
-    if (DIRECTION.has(w)) continue;
+/** Direction-free, with every road-class wording alike: "8 N Hwy 35" and "8 US Route 35" both read 8, highway, 35.
+ *  `at` is each word's place in the original tokens. */
+function plain(t: string[]): { p: string[]; at: number[] } {
+  const p: string[] = [];
+  const at: number[] = [];
+  t.forEach((w, i) => {
+    if (DIRECTION.has(w)) return;
     const c = ROUTE.has(w) ? 'highway' : w;
-    if (out.at(-1) === 'highway' && (c === 'highway' || c === 'road' || c === 'rd')) continue;
-    out.push(c);
-  }
-  return out;
+    if (p.at(-1) === 'highway' && (c === 'highway' || c === 'road' || c === 'rd')) return;
+    p.push(c);
+    at.push(i);
+  });
+  return { p, at };
 }
 
-interface Line { number: string; rest: string }
+const isNumber = (w: string | undefined): boolean => /^\d+$/.test(w ?? '');
+const JOINER = new Set('and or to thru through'.split(' '));
+/** Before a number, these make it a unit or a route number, which starts no list of house numbers. */
+const NOT_HOUSE = new Set('highway suite ste unit bldg building lot parcel phase'.split(' '));
+/** "4410B", "4410A/B": a lone letter, unless a suffix follows ("4410 K St"). */
+const isUnitLetter = (p: string[], i: number): boolean => /^[a-z]$/.test(p[i] ?? '') && !isSuffix(p, i + 1);
 
-/** House number plus street name or route, run together, so an exact address is caught even with a one-digit number. */
+/** Several numbers can share one street: "4410-4420 Sample", "4410, 4416 and 4420 Sample", "4410A/B Sample".
+ *  `street` is where the words after the list begin; `to` is the far end of a range (or the next number listed,
+ *  so a number between two listed ones also counts). */
+function houseList(p: string[], i: number): { street: number; to: number } {
+  const from = Number(p[i]);
+  let to = from;
+  let j = i + 1;
+  if (NOT_HOUSE.has(p[i - 1] ?? '')) return { street: j, to };
+  for (let first = true; ; j++) {
+    const w = p[j];
+    if (isNumber(w)) {
+      // "4410-20" is short for 4410-4420.
+      const next = w!.length >= 2 && w!.length < p[i]!.length ? Number(p[i]!.slice(0, -w!.length) + w!) : Number(w);
+      if (first && next > from && next - from <= 200) to = next;
+      first = false;
+    } else if (!isUnitLetter(p, j) && !(JOINER.has(w ?? '') && (isNumber(p[j + 1]) || isUnitLetter(p, j + 1)))) return { street: j, to };
+  }
+}
+
+/** The directions written around a street: "4410 N Sample St", "4410 Sample St N". */
+function directionsIn(t: string[], from: number, end: number): string {
+  const after = isSuffix(t, end + 1) ? end + 2 : end + 1;
+  return [...t.slice(from + 1, end + 1), t[after] ?? ''].filter((w) => DIRECTION.has(w)).map((w) => SAME[w] ?? w).sort().join(' ');
+}
+
+interface Line { from: number; to: number; rest: string; words: string[]; suffixed: boolean; dir: string }
+
+/** House number or range plus street name or route, run together, so an exact address is caught even with a one-digit number. */
 function lines(t: string[]): Line[] {
-  const p = plain(t);
+  const { p, at } = plain(t);
   return p.flatMap((number, i) => {
-    if (!/^\d+$/.test(number)) return [];
-    if (p[i + 1] === 'highway' && /^\d+$/.test(p[i + 2] ?? '')) return [{ number, rest: `highway${p[i + 2]}` }];
-    let end = i + 1;
+    if (!isNumber(number)) return [];
+    const { street, to } = houseList(p, i);
+    const line = (end: number): Line =>
+      ({ from: Number(number), to, rest: p.slice(street, end).join(''), words: p.slice(street, end), suffixed: isSuffix(p, end), dir: directionsIn(t, at[i]!, at[end - 1]!) });
+    if (p[street] === 'highway' && isNumber(p[street + 1])) return [line(street + 2)];
+    let end = street;
     while (streetName(p[end])) end++;
     // "935 Mt Sample Rd", "935 Court St": the first word alone says little, so read up to the suffix.
-    for (let j = i + 2; end === i + 1 && j <= i + 4; j++) if (isSuffix(p, j)) end = j;
-    return end > i + 1 ? [{ number, rest: p.slice(i + 1, end).join('') }] : [];
+    for (let j = street + 1; end === street && j <= street + 3; j++) if (isSuffix(p, j)) end = j;
+    return end > street ? [line(end)] : [];
   });
 }
 
-function hasLine(t: string[], want: Line[]): boolean {
+/** Does the text give one of these numbers with its street? An address in `open` (owned or public) is excused only
+ *  as itself: the same ends, and the direction it is written with, or the one the deal has too. */
+function hasLine(t: string[], want: Line[], open: Line[] = []): boolean {
   if (want.length === 0) return false;
-  const p = plain(t);
-  return p.some((n, i) => want.some((l) => {
-    if (l.number !== n) return false;
-    if (/\d$/.test(l.rest)) return `${p[i + 1]}${p[i + 2]}` === l.rest;
-    return p.slice(i + 1, i + 9).join('').startsWith(l.rest);
-  }));
+  const { p, at } = plain(t);
+  return p.some((n, i) => {
+    if (!isNumber(n)) return false;
+    const from = Number(n);
+    const { street, to } = houseList(p, i);
+    return want.some((l) => {
+      if (from > l.to || to < l.from) return false;
+      // Each start is tried, because a letter can be a unit or the street itself.
+      for (let s = i + 1; s <= street; s++) {
+        let end = s;
+        let said = p[s] ?? '';
+        while (said.length < l.rest.length && end + 1 < p.length && end < s + 8) said += p[++end]!;
+        if (/\d$/.test(l.rest) ? said !== l.rest : !said.startsWith(l.rest)) continue;
+        const dir = directionsIn(t, at[i]!, at[end]!);
+        return !open.some((o) => o.rest === l.rest && [from, to].every((x) => x === o.from || x === o.to) && (o.dir === dir || o.dir === l.dir));
+      }
+      return false;
+    });
+  });
 }
 
-/** The parts people separate with commas, dashes, bars, brackets and semicolons. */
-const partsOf = (text: string): string[] =>
-  text.split(/\s[-–—/]\s|[–—,;|()\n:]/).map((x) => x.replace(/\s+/g, ' ').trim()).filter(Boolean);
+/** "4410", "4410A &", "4410, 4416 and": a piece of a list of house numbers whose street comes in a later part. */
+const onlyNumbers = (part: string): boolean => {
+  const t = tokens(part);
+  return isNumber(t[0]) && t.every((w) => isNumber(w) || /^[a-z]$/.test(w) || JOINER.has(w));
+};
+/** The parts people separate with commas, dashes, bars, brackets and semicolons. A list of house numbers stays with its street. */
+const partsOf = (text: string): string[] => {
+  const out: string[] = [];
+  for (const x of text.split(/\s[-–—/]\s|[–—,;|()\n:]/).map((y) => y.replace(/\s+/g, ' ').trim()).filter(Boolean)) {
+    const prev = out.at(-1);
+    if (prev !== undefined && onlyNumbers(prev) && /^(?:(?:and|or|to|thru|through|&)\s+)?\d/i.test(x)) out[out.length - 1] = `${prev} ${x}`;
+    else out.push(x);
+  }
+  return out;
+};
 const phrase = (part: string): string => tokens(part).join(' ');
 const isState = (part: string | undefined): boolean => part !== undefined && (STATE_PART.test(part) || STATE_NAMES.has(phrase(part).replace(/ \d{5}( \d{4})?$/, '')));
 /** The two-letter state an address ends with ("Exampleville, OH", "Exampleville OH 43215"); null when it does not say. */
@@ -250,8 +315,9 @@ export interface StreetMatcher {
    *  number plus a shared word, two shared numbers ("29000 US 50"), or a shared word used as a place
    *  ("Sample Rd", "the Sample industrial building"). */
   prose: (text: string | null) => boolean;
-  /** For a QUESTION or a document: the exact number and street, or the street with a suffix ("the Sample Rd deal").
-   *  An address or street that `shared` texts (owned properties, public deals) also have does not count. */
+  /** For a QUESTION or a document: the exact number (or one in the deal's range) and street, or the street with a
+   *  suffix ("the Sample Rd deal"). An address or street that `shared` texts (owned properties, public deals) also
+   *  have does not count; a town or building name of theirs is not a street. */
   spoken: (text: string, shared: readonly string[]) => boolean;
 }
 
@@ -261,8 +327,14 @@ const SAME: Record<string, string> = Object.fromEntries(('road rd,street st,aven
 /** One key for the spellings of one label: "Bldg 2, 20 N Beta Road" and "Building 2 - 20 North Beta Rd." */
 export const labelKey = (label: string): string => tokens(label).map((w) => SAME[w] ?? w).join(' ');
 
-/** Street names in one address part: the word before a suffix. */
-const streetsIn = (t: string[]): string[] => t.filter((w, i) => w.length > 1 && !/^\d+$/.test(w) && isSuffix(t, i + 1));
+/** Streets in one address part: the word before a suffix, and the whole name run together ("branch" and "redbranch"
+ *  for "9050 Red Branch Rd"). */
+const streetsIn = (t: string[]): Array<{ last: string; full: string }> => t.flatMap((last, i) => {
+  if (last.length < 2 || isNumber(last) || !isSuffix(t, i + 1)) return [];
+  let from = i;
+  while (streetName(last) && streetName(t[from - 1])) from--;
+  return [{ last, full: t.slice(from, i + 1).join('') }];
+});
 
 /** Reads the confidential deals once; build one per tool call. */
 export function streetMatcher(snapshot: PortfolioSnapshot): StreetMatcher {
@@ -289,10 +361,14 @@ export function streetMatcher(snapshot: PortfolioSnapshot): StreetMatcher {
       if (deals.length === 0) return false;
       const t = tokens(text);
       const open = sharedTexts.flatMap((x) => partsOf(x).map(tokens));
-      const openLines = new Set(open.flatMap(lines).map((l) => `${l.number} ${l.rest}`));
-      const openWords = new Set(open.flatMap((x) => [...keys(x).words]));
-      const said = streetsIn(t).filter((w) => !openWords.has(w));
-      return deals.some((d) => hasLine(t, d.lines.filter((l) => !openLines.has(`${l.number} ${l.rest}`))) || said.some((w) => d.streets.includes(w)));
+      const openLines = open.flatMap(lines);
+      // "9 Sample, Exampleville" has no suffix, but its numbered street is a street all the same.
+      const openStreets = [...open.flatMap(streetsIn).map((x) => x.full), ...openLines.filter((l) => !l.suffixed).map((l) => l.words.filter((w) => !towns.has(w)).join(''))].filter(Boolean);
+      const said = streetsIn(t);
+      // Excused when it ends with a shared street, unless the deal's own longer street says more ("Old Sample Rd").
+      const excused = (full: string, deal: Array<{ full: string }>): boolean =>
+        openStreets.some((o) => full.endsWith(o) && !deal.some((x) => x.full.length > o.length && full.endsWith(x.full)));
+      return deals.some((d) => hasLine(t, d.lines, openLines) || said.some((x) => d.streets.some((y) => y.last === x.last) && !excused(x.full, d.streets)));
     },
     prose: (text) => {
       if (!text || deals.length === 0) return false;
