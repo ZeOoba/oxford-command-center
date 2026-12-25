@@ -31,6 +31,7 @@ describe('address fields: hidden however either side is written', () => {
     ['Birch & Sample Rds, Exampleville', '4410 SAMPLE RD'], ['4 US Highway 9, Exampleville', '4 US HWY 9'], ['US Highway 9, Exampleville', '77 US HWY 9'],
     ['4410 Sample Rd Exampleville OH 43215', '4410 SAMPLE RD'], ['4410 Sample Way Birch Ln OH 43215', '9 BIRCH LN'], ['4410 Sample Rd, Exampleville, OH 43215, USA', '4410 SAMPLE RD'], ['Exampleville, OH - 4410 Sample Rd', '4410 SAMPLE RD'],
     ['12 Blue Branch Rd', 'ins-9bluebranch-prop'], ['9 Bluebranch Rd', '7 BLUE BRANCH RD'], ['8 Broadway', '8 N BROADWAY'],
+    ['Broadway, OH', 'Broadway roof'], ['Broadway', 'Broadway roof'], ['Broadway - Testville, OH', 'Broadway roof'], ['Broadway\nTestville, OH', 'Broadway roof'], ['Broadway Testville OH 43000', 'Broadway roof'],
   ])('%s hides %s', (location, parcel) => {
     expect(addressTouchesConfidential(parcel, snap(location))).toBe(true);
   });

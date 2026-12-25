@@ -822,6 +822,134 @@ describe('warehouse tools: refute wf_e63dbe12-d69', () => {
     expect((run('get_noi_drivers', { property: 'alpha', from: 2022, to: 2023 }).data as Row).error).toMatch(/periods/);
     expect(run('get_property_benchmarks', { metric: 'noi', period: 2024 }).data).toMatchObject({ period: '2024' });
   });
+
+  // Refute wf_a794e2f0-b2a, 2026-12-24.
+  const twin = (id: string, name: string, over: Row = {}): PortfolioSnapshot['deals'][number] =>
+    ({ id, name, shortName: null, location: '500 Example Ave, Exampleville, OH', confidential: false, notionDealId: null, ...over }) as never;
+  const CANDIDATE = `INSERT INTO acq_candidates (id, source, address, county, state, status, notion_deal_id, rentable_sf) VALUES (?, ?, ?, ?, ?, 'active', ?, ?)`;
+  const withScored = async (list: unknown[][], check: () => void): Promise<void> => {
+    const ids = list.map((x) => x[0] as string);
+    try {
+      for (const args of list) { db.prepare(CANDIDATE).run(...args); await score(args[0] as string); }
+      check();
+    } finally {
+      db.exec('PRAGMA foreign_keys = OFF'); // scores and candidates point at each other
+      const children = (db.prepare(`SELECT m.name FROM sqlite_master m, pragma_table_info(m.name) c WHERE m.type = 'table' AND c.name = 'candidate_id'`).all() as Array<{ name: string }>).map((x) => x.name);
+      for (const t of children) db.prepare(`DELETE FROM ${t} WHERE candidate_id IN (${ids.map(() => '?').join()})`).run(...ids);
+      db.prepare(`DELETE FROM acq_candidates WHERE id IN (${ids.map(() => '?').join()})`).run(...ids);
+      db.exec('PRAGMA foreign_keys = ON');
+    }
+  };
+  const scored = (s: PortfolioSnapshot, input: Row = {}): { rows: Row[]; refs: string[] } => {
+    const r = run('get_deal_scores', input, { snapshot: s });
+    return { rows: (r.data as { candidates: Row[] }).candidates, refs: r.refs.map((x) => x.id) };
+  };
+
+  it('a score goes to the deal its record is linked to, whatever other deal shares the address and in any order', async () => {
+    const [a, b] = [twin('page-a', 'Example Old Bid'), twin('page-b', 'Example Phase Two')];
+    await withScored([['deal:page-b', 'notion-pipeline', '500 Example Ave, Exampleville, OH', null, 'OH', 'page-b', 111]], () => {
+      for (const deals of [[a, b], [b, a]]) {
+        const out = scored(snapshot({ deals }));
+        expect(out.rows.map((c) => c.deal)).toEqual(['Example Phase Two']);
+        expect(out.refs).toEqual(['page-b']);
+        expect(scored(snapshot({ deals }), { query: 'phase two' }).rows).toHaveLength(1);
+      }
+    });
+  });
+
+  it('a record with no link is shown only when exactly one deal fits, and two records for one deal are told apart', async () => {
+    const [a, b] = [twin('page-a', 'Example Old Bid'), twin('page-b', 'Example Phase Two')];
+    await withScored([
+      ['hubspot:9', 'hubspot-pipeline', '500 Example Ave, Exampleville, OH', null, 'OH', null, 111],
+      ['deal:page-a', 'notion-pipeline', '500 Example Ave, Exampleville, OH', null, 'OH', 'page-a', 111],
+    ], () => {
+      expect(scored(snapshot({ deals: [a, b] })).rows).toHaveLength(1); // the unlinked one fits both
+      const out = scored(snapshot({ deals: [a] })).rows;
+      expect(out.map((c) => [c.deal, c.record]).sort()).toEqual([['Example Old Bid', 'hubspot-pipeline'], ['Example Old Bid', 'notion-pipeline']]);
+      expect(scored(snapshot({ deals: [a, twin('sec2', 'Hidden Twin', { confidential: true })] })).rows).toEqual([]); // a confidential twin hides both
+    });
+  });
+
+  it('a county parcel is never sent, even at a public deal\'s own address; nor is a namesake in another state', async () => {
+    const deals = [twin('page-a', '410 Sample Rd', { location: '410 Sample Rd, Exampleville, OH' })];
+    await withScored([
+      ['parcel:oh:x:1', 'parcel-screen', '410 SAMPLE RD', 'Other County', 'OH', null, 77_777],
+      ['manual:77', 'manual', '410 Sample Rd', null, 'MD', null, 66_666],
+      ['manual:78', 'manual', '410 Sample Rd', null, 'OH', null, 55_555],
+    ], () => expect(scored(snapshot({ deals })).rows.map((c) => c.sf)).toEqual([55_555]));
+  });
+
+  it('manager scorecards name the properties and managers with no P&L history', () => {
+    const add = `INSERT INTO property_master (id, name, rentable_sf, property_manager) VALUES (?, ?, 10000, ?)`;
+    rows([[add, 'n1', '1 Noledger Rd', 'Manager One'], [add, 'n2', '2 Noledger Rd', 'Manager Two'], [add, 'n3', '3 Noledger Rd', null]], [`DELETE FROM property_master WHERE id IN ('n1','n2','n3')`], () => {
+      const d = run('get_manager_scorecards').data as Row & { managers: Row[] };
+      expect(d.noHistoryFor).toEqual(['1 Noledger Rd', '2 Noledger Rd', '3 Noledger Rd']);
+      expect(d.managersWithNoHistory).toEqual(['Manager Two']);
+      expect(d.managers.map((m) => m.manager)).toEqual(['Manager One']);
+      expect(d.managers[0]).toMatchObject({ propertiesWithHistory: 2, noHistoryFor: ['1 Noledger Rd'] });
+      expect(d.note).toMatch(/noHistoryFor/);
+    });
+  });
+
+  const LABELLED = `INSERT INTO pca_reports (report_id, property_key, property_master_id, property_label, report_date, usability_class, immediate_usd, consultant) VALUES (?, 'beta', 'beta', ?, '2026-01', ?, 123456, 'Consultant A')`;
+  const CLEAR = [`DELETE FROM pca_components WHERE report_id = 'z1'`, `DELETE FROM pca_reports WHERE report_id = 'z1'`, `DELETE FROM asset_facts WHERE row_seq = 800`, `DELETE FROM capex_quotes WHERE quote_key = 'z1'`];
+
+  it('condition reports are found by address, and a matched property with nothing on file is named', () => {
+    const master = `INSERT INTO property_master (id, name, address) VALUES ('annex', 'Beta Annex', '77 Testing Rd')`;
+    withOverlay({}, [], () => rows([[master], [`UPDATE property_master SET address = '78 Testing Rd' WHERE id = 'beta'`], [LABELLED, 'z1', '20 Beta Rd', 'current']],
+      [...CLEAR, `DELETE FROM property_master WHERE id = 'annex'`, `UPDATE property_master SET address = NULL WHERE id = 'beta'`], () => {
+        const d = run('get_property_condition', { property: 'testing rd' });
+        expect(d.data).not.toHaveProperty('error'); // word match: "78 Testing Rd" holds it
+        expect((run('get_property_condition', { property: '78 testing' }).data as { reports: Row[] }).reports).toHaveLength(1);
+        expect((d.data as Row).noConditionReportFor).toEqual(['Beta Annex']);
+        expect((run('get_property_condition', { property: '77 testing' }).data as Row).error).toMatch(/No condition records/);
+      }));
+  });
+
+  it('a record whose own label is another building\'s is left out of every condition list', () => {
+    const hidden = snapshot();
+    hidden.deals.push({ ...hidden.deals[1]!, id: 'k', name: 'Project Kestrel', location: '7788 Beta St, Exampleville, OH' });
+    const nameOnly = snapshot();
+    nameOnly.deals.push({ ...nameOnly.deals[1]!, id: 'k', name: 'Kestrel Yard', location: null });
+    for (const [label, s, shown] of [
+      ['7788 Beta St', snapshot(), false], ['7788 Beta St', hidden, false], ['Kestrel Yard Beta', nameOnly, false], ['Beta St flex', hidden, false],
+      ['20 Beta Rd', hidden, true], ['20 Beta Rd', snapshot(), true], ['Beta portfolio', snapshot(), true], ['3 buildings, Beta Rd', snapshot(), true],
+    ] as const) {
+      withOverlay({}, [], () => rows([
+        [LABELLED, 'z1', label, 'current'], [COMPONENT, 'z1', 1, 98_765],
+        [`INSERT INTO asset_facts (property_key, property_master_id, property_label, row_seq, component, warranty_end_year) VALUES ('beta', 'beta', ?, 800, 'Roof', 2010)`, label],
+        [`INSERT INTO capex_quotes (quote_key, title, property_key, property_master_id, property_label, vendor, quoted_usd) VALUES ('z1', 't', 'beta', 'beta', ?, 'Vendor One', 45678)`, label],
+      ], CLEAR, () => {
+        const d = run('get_property_condition', {}, { snapshot: s }).data as { reports: Row[]; componentsDue: Row[]; warranties: Row[]; quotes: Row[]; coverage: string };
+        const n = shown ? 1 : 0;
+        expect([d.reports, d.componentsDue, d.warranties, d.quotes].map((x) => x.filter((y) => String(y.property).startsWith('20 Beta')).length), label).toEqual([n, n, n, n]);
+        expect(d.coverage).toMatch(/label does not fit/);
+      }));
+    }
+  });
+
+  it('components dropped because the report was stored as stale are explained when a correction revives it', () => {
+    const provenance = { sourceFile: 't', sourceDate: '2026-01-01', priceBasis: 'PCA_CONSULTANT_ESTIMATE', status: 'CURRENT' };
+    withOverlay({ corrections: [{ propertyKey: 'beta', reportId: 'z1', set: { usabilityClass: 'current' }, reason: 't', provenance }] }, [], () =>
+      rows([[LABELLED, 'z1', '20 Beta Rd', 'stale'], [COMPONENT, 'z1', 1, 250_000]], CLEAR, () => {
+        const d = condition();
+        expect(d.reports[0]).toMatchObject({ status: 'CURRENT', componentsNote: expect.stringMatching(/corrected/) });
+        expect(d.componentsDue).toEqual([]);
+      }));
+  });
+
+  it('the all-property answer says which warranties it does not list', () => {
+    const fact = `INSERT INTO asset_facts (property_key, property_master_id, property_label, row_seq, component, warranty_end_year) VALUES ('beta', 'beta', '20 Beta Rd', 800, 'Roof', 2090)`;
+    withOverlay({}, [], () => rows([[LABELLED, 'z1', '20 Beta Rd', 'current'], [fact]], CLEAR, () => {
+      expect(run('get_property_condition').data).toMatchObject({ warranties: [], warrantiesNotListed: { active: 1, noEndDate: 0 } });
+      expect(condition().warranties).toHaveLength(1);
+      expect(condition()).not.toHaveProperty('warrantiesNotListed');
+    }));
+  });
+
+  it('insurance states that its amounts are not scaled to Oxford-share', () => {
+    expect((run('get_insurance').data as Row).basis).toMatch(/not scaled to Oxford-share/);
+  });
 });
 
 const sse = (...frames: object[]): string => frames.map((f) => `event: x\ndata: ${JSON.stringify(f)}\n\n`).join('');

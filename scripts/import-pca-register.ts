@@ -31,6 +31,7 @@ import {
 import { openWarehouse } from '../server/warehouse/db';
 import type { WarehouseDb } from '../server/warehouse/db';
 import { refuseIfSynthetic } from '../server/real-data-status';
+import { labelNumberConflicts } from '../server/warehouse/property-label';
 
 // ── property resolution ───────────────────────────────────────────────────────────────────────
 
@@ -73,7 +74,8 @@ export interface ResolvedProperty {
 /** Register property text → ledger key + property_master id (only when that id is in `known`). */
 export function resolveProperty(label: string, known: ReadonlySet<string>): ResolvedProperty {
   const rule = PROPERTY_RULES.find((r) => r.test.test(label));
-  if (!rule) return { key: slug(label), masterId: null };
+  // A street name alone can match a different building; its own street number says so.
+  if (!rule || (rule.masterId !== null && labelNumberConflicts(label, [rule.masterId]))) return { key: slug(label), masterId: null };
   return { key: rule.key, masterId: rule.masterId !== null && known.has(rule.masterId) ? rule.masterId : null };
 }
 

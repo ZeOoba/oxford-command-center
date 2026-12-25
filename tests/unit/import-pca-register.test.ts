@@ -126,6 +126,12 @@ describe('parseRegister', () => {
     expect(resolveProperty('3520 E Fulton St', KNOWN)).toEqual({ key: 'e-fulton', masterId: null });
     expect(resolveProperty('Somewhere New 123', KNOWN)).toEqual({ key: 'somewhere-new-123', masterId: null });
   });
+
+  it('a street name alone never files another building under an owned one', () => {
+    expect(resolveProperty('55 New Plant Ct', KNOWN)).toEqual({ key: 'new-plant', masterId: '55-new-plant-ct-owings-mills-md' });
+    expect(resolveProperty('New Plant Court flex', KNOWN).masterId).toBe('55-new-plant-ct-owings-mills-md');
+    expect(resolveProperty('7788 New Plant St, Exampleville', KNOWN)).toEqual({ key: '7788-new-plant-st-exampleville', masterId: null });
+  });
 });
 
 describe('real-register quirks', () => {
