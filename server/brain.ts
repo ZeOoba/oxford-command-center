@@ -5,7 +5,7 @@ import { watch, type FSWatcher } from 'chokidar';
 import { PortfolioSnapshot, type BrainState, type DataQualityFlag, type Task, type DealStage, type RenewalStage, type CompSet, type AcquisitionInput, type TenantArrears, type QbActuals, type Property } from '../src/contracts/index';
 import { tenantScorecards } from '../src/brain/tenants';
 import { parseWorkbook } from './workbook/parse';
-import { applyOverlay, evaluateOverlayPrecondition, loadOverlay, mutateOverlay, overlayPath, type Overlay } from './overlay';
+import { applyOverlay, evaluateOverlayPrecondition, loadOverlay, mutateOverlay, overlayPath, readOverlay, type Overlay } from './overlay';
 import { loadArOnlyLeasesOrWarn } from './ar/ar-only-leases';
 import { checkSnapshot, hasReconciliationError } from './reconcile-runtime';
 import { syntheticDataFlags } from './real-data-status';
@@ -71,6 +71,8 @@ class Brain extends EventEmitter {
   /** Same contract as dealsDegraded above, for the M365 To-Do source (2026-09-05). */
   private m365Degraded: M365TasksDegradation | null = null;
   private overlay: Overlay = loadOverlay();
+  /** Why the last refresh() could not re-read overlay.json; null once a read or write-back succeeds. */
+  private overlayReadError: string | null = null;
   private state: BrainState = {
     status: 'idle',
     source: 'none',
@@ -97,6 +99,9 @@ class Brain extends EventEmitter {
     this.setState({ status: 'refreshing' });
     try {
       const { snapshot, flags, dealsDegraded, m365Degraded } = await parseWorkbook(workbookPath());
+      // After the parse, so the overlay is as new as the workbook, and before the first use of
+      // this.snapshot below: from here to adoption nothing awaits, so a write-back cannot interleave.
+      await this.reloadOverlay();
 
       // Anomaly floor: gate the in-memory ADOPTION itself, not just the disk mirror below --
       // this.snapshot is what refresh()/rederive() serve live to the UI/API, so refusing only
@@ -161,7 +166,7 @@ class Brain extends EventEmitter {
         status: 'fresh',
         source: 'workbook',
         lastUpdated: new Date().toISOString(),
-        lastError: null,
+        lastError: this.overlayErrorText(),
         flagCount: adopted.dataQuality.length,
         workbookPath: workbookPath(),
       });
@@ -177,6 +182,31 @@ class Brain extends EventEmitter {
       this.emit('snapshot', { reason: `${reason}:fallback`, flags: [] as DataQualityFlag[] });
     }
     return this.state;
+  }
+
+  /**
+   * Adopt overlay.json as it is on disk now. Another process writes it (the headless AR import), and
+   * merging this process's older copy served, and mirrored, superseded arrears until a restart or a
+   * write-back. A refused read keeps the last good copy: serving slightly old enrichment beats
+   * serving none, and persist() withholds the shared mirror meanwhile.
+   */
+  private async reloadOverlay(): Promise<void> {
+    const seq = ++this.writeSeq;
+    try {
+      const fresh = await readOverlay();
+      if (seq < this.adoptedSeq) return;
+      this.adoptedSeq = seq;
+      this.overlay = fresh;
+      this.overlayReadError = null;
+    } catch (err) {
+      this.overlayReadError = err instanceof Error ? err.message : String(err);
+      console.error(`✗ Brain.refresh: overlay.json could not be re-read; keeping the last good copy: ${this.overlayReadError}`);
+    }
+  }
+
+  /** The unread overlay as BrainState.lastError reports it: System Health shows it, and the AR import stops on it. */
+  private overlayErrorText(): string | null {
+    return this.overlayReadError === null ? null : `overlay.json could not be re-read, so balances and saved edits may be out of date: ${this.overlayReadError}`;
   }
 
   /** Re-derive the merged snapshot from the cached base + overlay (no workbook re-parse). */
@@ -224,6 +254,9 @@ class Brain extends EventEmitter {
     if (seq < this.adoptedSeq) return;
     this.adoptedSeq = seq;
     this.overlay = published;
+    // Clear only this error: a workbook failure reported by refresh() is still true after a save.
+    if (this.overlayReadError !== null && this.state.lastError === this.overlayErrorText()) this.setState({ lastError: null });
+    this.overlayReadError = null;
     // The save is durable at this point. A rederive failure must not turn it into a reported
     // failure: the client would retry and, for addTask, duplicate the task (review round 2, C7).
     try {
@@ -399,6 +432,15 @@ class Brain extends EventEmitter {
     if (overlayCheck.refuse) {
       console.error(
         `✗ Brain.persist: declining to write ${SNAPSHOT_PATH} — ${overlayCheck.reason} Serving in ` +
+          `memory; the on-disk mirror is left at its last good state.`,
+      );
+      return;
+    }
+    // The file may read cleanly again by now, but this snapshot was merged from the older copy.
+    if (this.overlayReadError !== null) {
+      console.error(
+        `✗ Brain.persist: declining to write ${SNAPSHOT_PATH} — overlay.json could not be re-read ` +
+          `(${this.overlayReadError}), so this snapshot may carry superseded arrears. Serving it in ` +
           `memory; the on-disk mirror is left at its last good state.`,
       );
       return;

@@ -73,6 +73,10 @@ vi.mock('../../server/overlay', () => ({
     dealComps: {}, noiBudgets: {}, tenantArrears: {}, acquisitionInputs: {}, leaseRunAssumptions: {},
   })),
   saveOverlay: vi.fn(),
+  readOverlay: vi.fn(async () => ({
+    dealStages: {}, tasks: [], renewalStages: {}, tenantNotes: {},
+    dealComps: {}, noiBudgets: {}, tenantArrears: {}, acquisitionInputs: {}, leaseRunAssumptions: {},
+  })),
   // Write-backs are queued read-modify-writes now (item 1.5, covered for real in
   // brain-overlay-sync.test.ts); here the "disk" is an empty overlay and the mutation result is
   // what Brain adopts.

@@ -266,6 +266,111 @@ describe('writes by other writers survive', () => {
   });
 });
 
+describe('refresh() reads overlay.json as it is on disk now', () => {
+  const aged = (d90: number) => ({ d30: 0, d60: 0, d90, d90plus: 0 });
+
+  it('serves an AR import another process published after this server started', async () => {
+    externalPublish({ ...START, tenantArrears: { l1: aged(500) } });
+    await brain.refresh();
+    expect(brain.getSnapshot()!.tenantArrears).toEqual({ l1: aged(500) });
+  });
+
+  it('does not bring back a balance another process has since cleared', async () => {
+    await brain.setTenantArrears('l1', aged(500));
+    externalPublish(START);
+    await brain.refresh();
+    expect(brain.getSnapshot()!.tenantArrears).toEqual({});
+  });
+
+  it.each([
+    ['null', 'null'],
+    ['{}', '{}'],
+    ['unparseable JSON', '{"tenantNotes": {'],
+    ['a domain the loader would drop', JSON.stringify({ ...START, dealComps: { d1: { bogus: true } } })],
+    ['a missing file', null],
+    ['one damaged balance beside a good one', JSON.stringify({ ...START, tenantNotes: { seed: 'changed' }, tenantArrears: { l1: 500, l2: aged(7) } })],
+    ['one damaged note beside a good one', JSON.stringify({ ...START, tenantNotes: { seed: 'changed', other: 5 } })],
+    ['a misspelt section', JSON.stringify({ ...START, tenantNotes: { seed: 'changed' }, tenantArrear: { l1: aged(500) } })],
+    ['only lease assumptions left', JSON.stringify({ leaseRunAssumptions: { p1: { ti: 1 } } })],
+  ])('%s: keeps serving the last good overlay, never an empty one', async (_label, text) => {
+    if (text === null) rmSync(overlayFile);
+    else externalPublish(text);
+    const state = await brain.refresh();
+    expect(state.status).toBe('fresh');
+    expect(state.source).toBe('workbook'); // the workbook read still counts
+    expect(state.lastError).toMatch(/overlay\.json could not be re-read/); // and the refusal is visible
+    expect(brain.getSnapshot()!.tenantNotes).toEqual({ seed: 'kept' });
+  });
+
+  it('a damaged balance never replaces the good one already served, and the mirror is withheld', async () => {
+    await brain.setTenantArrears('l1', aged(500));
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    externalPublish({ ...onDisk(), tenantArrears: { l1: 500, l2: aged(7) } });
+    await brain.refresh();
+    expect(brain.getSnapshot()!.tenantArrears).toEqual({ l1: aged(500) });
+    expect(error.mock.calls.flat().join('\n')).toMatch(/1 tenantArrears entry.*declining to write/s);
+    error.mockRestore();
+  });
+
+  it('a write-back refuses a file that kept only lease assumptions, as a refresh does', async () => {
+    externalPublish({ leaseRunAssumptions: { p1: { ti: 1 } } });
+    await expect(brain.setDealStage('d1', 'Closing' as DealStage)).rejects.toThrow(/last saw data/);
+    expect(onDisk()).toEqual({ leaseRunAssumptions: { p1: { ti: 1 } } });
+  });
+
+  it('clearing the last saved item through this server is not mistaken for a lost file', async () => {
+    await overlay.setLeaseRunAssumptions('p1', {});
+    await overlay.mutateOverlay((o) => ({ ...o, tenantNotes: {} }));
+    const state = await brain.refresh();
+    expect(state.lastError).toBeNull();
+    expect(brain.getSnapshot()!.tenantNotes).toEqual({});
+  });
+
+  it('a momentary lock is retried, so the outside import is served and mirrored at once', async () => {
+    externalPublish({ ...START, tenantArrears: { l1: aged(500) } });
+    h.failOverlayReads = overlay.READ_MAX_ATTEMPTS - 1;
+    const state = await brain.refresh();
+    expect(state.lastError).toBeNull();
+    expect(brain.getSnapshot()!.tenantArrears).toEqual({ l1: aged(500) });
+  });
+
+  it('a locked file keeps the last good overlay, withholds the mirror, and the next refresh catches up', async () => {
+    externalPublish({ ...START, tenantArrears: { l1: aged(500) } });
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    h.failOverlayReads = overlay.READ_MAX_ATTEMPTS;
+    expect((await brain.refresh()).lastError).toMatch(/EBUSY/);
+    expect(brain.getSnapshot()!.tenantNotes).toEqual({ seed: 'kept' });
+    expect(brain.getSnapshot()!.tenantArrears).toEqual({});
+    expect(error.mock.calls.flat().join('\n')).toMatch(/declining to write .*could not be re-read/s);
+    error.mockClear();
+    expect((await brain.refresh()).lastError).toBeNull();
+    expect(brain.getSnapshot()!.tenantArrears).toEqual({ l1: aged(500) });
+    expect(error.mock.calls.flat().join('\n')).not.toMatch(/could not be re-read/);
+    error.mockRestore();
+  });
+
+  it('a write-back clears the withheld mirror, because it re-read the file', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    h.failOverlayReads = overlay.READ_MAX_ATTEMPTS;
+    await brain.refresh();
+    expect(brain.getState().lastError).toMatch(/EBUSY/);
+    error.mockClear();
+    await brain.setDealStage('d1', 'Closing' as DealStage);
+    expect(brain.getState().lastError).toBeNull();
+    expect(error.mock.calls.flat().join('\n')).not.toMatch(/could not be re-read/);
+    error.mockRestore();
+  });
+
+  it.each([['refresh first', true], ['write-back first', false]])('overlapping a write-back never loses it (%s)', async (_label, refreshFirst) => {
+    const work = refreshFirst
+      ? [brain.refresh(), brain.setDealStage('d1', 'Closing' as DealStage)]
+      : [brain.setDealStage('d1', 'Closing' as DealStage), brain.refresh()];
+    await Promise.all(work);
+    expect(servedStage('d1')).toBe('Closing');
+    expect(onDisk().dealStages).toEqual({ d1: 'Closing' });
+  });
+});
+
 describe('concurrent write-backs', () => {
   it('12 concurrent write-backs to different keys all land', async () => {
     const results = await Promise.all(Array.from({ length: 12 }, (_, i) => brain.setDealStage(`d${i}`, 'Closing' as DealStage)));
