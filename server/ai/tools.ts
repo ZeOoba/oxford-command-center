@@ -1,5 +1,7 @@
 import type { PortfolioSnapshot, ScenarioName } from '../../src/contracts/index';
 import { mentionsAnyTerm } from '../briefing/confidential-normalize';
+import { dealListIncomplete, textForms } from './deal-name-gate';
+import { knownTowns, labelKey, shortDealNames, streetMatcher, titleNames, titleTowns, touchesName, usesName } from './confidential-street';
 import {
   buildAnalytics,
   portfolioKpis,
@@ -8,12 +10,15 @@ import {
   debtSummary,
 } from '../../src/analytics/engine';
 import { evaluateConditions } from '../../src/analytics/conditions';
+import type { InsightCategory } from '../../src/analytics/types';
 import { isInvestmentProperty, landlordCostsNotSourced } from '../../src/analytics/property-basis';
 import { BLANK_IN_WORKBOOK, blankGovernorInputs } from '../../src/analytics/governor-inputs';
 import { isAffiliateNoteProperty, propertyLtvLabel } from '../../src/analytics/debt-basis';
 import { TOTAL_DEBT_BASIS, EXTERNAL_DEBT_BASIS, affiliateIncompleteNames, affiliateNotesAmountText, debtBasisIssues, ltvIncompleteNames, noiIncompleteNames, portfolioNoiText } from './debt-basis-copy';
 import { fmtUsdCompact, fmtPct } from '../../src/analytics/format';
 import { contractAnnualRent } from '../../src/analytics/lease-rent';
+import { loanStatusLabel } from '../../src/analytics/loan-status';
+import { isLabelOnlyPolicy, OWNED_OFF_WORKBOOK, resolveInsuranceProperty } from '../warehouse/insurance-property-map';
 import { referenceDate } from '../config';
 
 /**
@@ -32,6 +37,20 @@ export interface EntityRefLite {
 export interface ToolResult {
   data: unknown;
   refs: EntityRefLite[];
+}
+
+/** What a warehouse tool sees: the snapshot already tightened by the live roster, and the roster text scan. */
+export interface WarehouseToolContext {
+  snapshot: PortfolioSnapshot;
+  confidentialScan?: (value: unknown) => { dealLabel: string } | null;
+}
+/** Server-only tools over the SQLite warehouse (server/ai/warehouse-tools.ts), injected into runAgent.
+ *  Only the TYPE lives here: this module also runs on the Cloudflare mirror, which has no warehouse.
+ *  `run` is synchronous on purpose (no await between the roster check and the next request). */
+export interface WarehouseToolset {
+  defs: ReadonlyArray<{ name: string; description: string; input_schema: { type: 'object'; properties: Record<string, unknown>; required?: string[] } }>;
+  labels: Readonly<Record<string, string>>;
+  run: (name: string, input: Record<string, unknown>, ctx: WarehouseToolContext) => ToolResult;
 }
 type Exec = (snapshot: PortfolioSnapshot, input: Record<string, unknown>) => ToolResult;
 
@@ -54,25 +73,122 @@ type Exec = (snapshot: PortfolioSnapshot, input: Record<string, unknown>) => Too
  * say). scripts/bake-mirror.ts's redactConfidential hit the identical case; that was a high-severity
  * refute finding there, so it is built in here rather than waiting to be rediscovered.
  */
-function confidentialScope(s: PortfolioSnapshot): {
+export function confidentialScope(s: PortfolioSnapshot): {
   ids: Set<string>;
   any: boolean;
+  /** Hides a row or detail: the title, shortName, everyday name, or a name shortened from the title. */
   mentions: (text: string | null | undefined) => boolean;
+  /** `mentions`, or its street address. For contact records. Not for engine sentences or owned names, whose
+   *  own numbers and streets can match by chance. */
+  noteMentions: (text: string | null | undefined) => boolean;
+  /** A name shortened from the title, for an email address ("leasing@kestrel.test"). Never a deal's own town. */
+  shortNamed: (text: string | null | undefined) => boolean;
+  /** The full title, the name people use for it, or its street address. For questions, document passages and
+   *  contact emails and markets; reads links and run-together file names. Not checked: a name shortened from the
+   *  title (Gabriel, 2026-12-24: it hides rows, never refuses a question), a `shortName` (ruling 2026-10-15,
+   *  deal-name-gate.ts), and a name or address an owned property or public deal also carries. */
+  namedIn: (text: string | null | undefined) => boolean;
+  /** namedIn for a question or the history, which are ordinary sentences: "our 5 main tenants" is not 5 Main St. */
+  askedAbout: (text: string | null | undefined) => boolean;
 } {
   const confidential = s.deals.filter((d) => d.confidential);
   const ids = new Set(confidential.map((d) => d.id));
   const names = confidential
     .flatMap((d) => [d.name, d.shortName])
     .filter((n): n is string => !!n);
+  // What people type: Notion titles end "— City, ST", and nobody writes that part in a note.
+  const none = new Set<string>();
+  const forTitles = confidential.length > 0 ? titleTowns(s) : none;
+  const typed = confidential.flatMap((d) => titleNames(d.name, forTitles, d.location));
+  // Shortened further ("Kestrel" for "Kestrel Center"): hides rows and details, never refuses a question (Gabriel, 2026-12-24).
+  const towns = confidential.length > 0 ? knownTowns(s) : none;
+  const short = [...new Set(confidential.flatMap((d) => shortDealNames(d, towns)))];
+  const hiding = [...new Set([...typed, ...short])];
+  const street = streetMatcher(s);
+  const mentions = (text: string | null | undefined): boolean => mentionsAnyTerm(text, names) || touchesName(text, hiding);
+  const publicNames = confidential.length > 0 ? [...(s.properties ?? []), ...s.deals.filter((d) => !d.confidential)].map((x) => x.name) : [];
+  const publicAddresses = [...publicNames, ...s.deals.flatMap((d) => (!d.confidential && d.location ? [d.location] : []))];
+  const unshared = typed.filter((n) => !publicNames.some((x) => usesName(x, [n])));
+  const titles = confidential.map((d) => d.name).filter((n) => n !== '');
+  const named = (text: string | null | undefined, question: boolean): boolean => confidential.length > 0 && !!text &&
+    textForms(text).some((x) => mentionsAnyTerm(x, titles) || usesName(x, unshared) || street.spoken(x, publicAddresses, question));
   return {
     ids,
     any: confidential.length > 0,
-    mentions: (text) => mentionsAnyTerm(text, names),
+    mentions,
+    shortNamed: (text) => touchesName(text, short),
+    noteMentions: (text) => mentions(text) || street.prose(text ?? null),
+    namedIn: (text) => named(text, false),
+    askedAbout: (text) => named(text, true),
   };
 }
 
+/** Stand-in for a deal's typed next action. Notes are never sent (Gabriel, 2026-12-24): people write a deal's
+ *  shorthand in them ("hold until Sample closes") and no matcher catches every one. */
+const NOTE_ON_FILE = 'On file. Typed notes are not sent to the assistant; the Deals screen shows this one.';
+const withoutNotes = (s: PortfolioSnapshot): PortfolioSnapshot =>
+  ({ ...s, deals: s.deals.map((d) => (d.nextAction ? { ...d, nextAction: NOTE_ON_FILE } : d)) });
+
+/** The same text on every call: a notice only when a policy is left out would disclose that one was. */
+const INSURANCE_ALERT_COVERAGE = 'Insurance alerts cover only policies matched to an owned property. Any owned property may have a further policy that is not matched here, and one under noMatchedPolicyFor may still have a lapsed policy; the Insurance screen has them all.';
+/** "29000 Information Lane, Easton MD 21601 (Bldg + land)" is the property's own name with a ZIP and a note after it.
+ *  Only the policy cell is shortened: "(Bldg B)" is not the owned "(Bldg A)". */
+const bareLabel = (x: string): string => labelKey(x.replace(/\s*\([^()]*\)\s*$/, '').replace(/,?\s+\d{5}(?:-\d{4})?\s*$/, ''));
+/** Only policies matched to an owned property, under that property's own name (Gabriel, 2026-12-24): the workbook's
+ *  Property cell is typed and can name a deal. Typed coverage and carrier are dropped when they point at a deal, or
+ *  when the deal list is incomplete and nothing could be checked. */
+function withOwnedInsurance(s: PortfolioSnapshot, conf: ReturnType<typeof confidentialScope>): { snapshot: PortfolioSnapshot; noMatchedPolicyFor: string[] } {
+  const names = new Map([...s.properties.map((p): [string, string] => [p.id, p.name]), ...OWNED_OFF_WORKBOOK]);
+  const matched = new Set<string>();
+  const idOf = (p: PortfolioSnapshot['insurance'][number]): string | null => {
+    const id = resolveInsuranceProperty(p.id, names).propertyId;
+    if (id !== null) return id;
+    if (isLabelOnlyPolicy(p.id)) return null;
+    const same = (key: string): string[] => [...names].filter(([, name]) => labelKey(name) === key).map(([k]) => k);
+    const exact = same(labelKey(p.property));
+    const near = exact.length > 0 ? exact : same(bareLabel(p.property));
+    return near.length === 1 ? near[0]! : null;
+  };
+  const down = dealListIncomplete(s);
+  const clean = (t: string | null): string | null => (down || conf.noteMentions(t) ? null : t);
+  const insurance = s.insurance.flatMap((p) => {
+    const id = idOf(p);
+    if (id === null) return [];
+    matched.add(id);
+    return [{ ...p, property: names.get(id)!, coverage: clean(p.coverage), carrier: clean(p.carrier) }];
+  });
+  return { snapshot: { ...s, insurance }, noMatchedPolicyFor: [...names].filter(([id]) => !matched.has(id)).map(([, name]) => name) };
+}
+
+/** Contacts and documents can name a deal that a partial list does not have, so nothing could be checked. */
+export const PIPELINE_DOWN = 'Not available while the deal pipeline cannot be read. Say so; do not guess.';
+
 /** Stand-in for a detail line whose free text named a confidential deal. Never echoes the term. */
-const REDACTED_DETAIL = 'Detail withheld — references a confidential deal.';
+export const REDACTED_DETAIL = 'Detail withheld — references a confidential deal.';
+
+/** Stand-in for a loan or bank account named after a confidential deal. Its amounts stay, so every total still adds up. */
+export const WITHHELD_NAME = 'Name withheld';
+type Scope = ReturnType<typeof confidentialScope>;
+/** Only the deal's title, everyday name or address. A name shortened from the title can be another loan's own word
+ *  ("Zephyr Point Distribution Loan" beside a deal called "Zephyr"), and a name an owned property carries is excused. */
+const cleanName = (t: string, conf: Scope): string => (conf.namedIn(t) ? WITHHELD_NAME : t);
+/** A loan or a purchase entity's bank account is often named after the deal before it closes. */
+function withCleanNames(s: PortfolioSnapshot, conf: Scope): PortfolioSnapshot {
+  if (!conf.any) return s;
+  return {
+    ...s,
+    loans: s.loans.map((l) => ({ ...l, name: cleanName(l.name, conf), counterparty: l.counterparty && cleanName(l.counterparty, conf) })),
+    cash: { ...s.cash, largestEntity: s.cash.largestEntity && cleanName(s.cash.largestEntity, conf), entities: s.cash.entities.map((e) => ({ ...e, entity: cleanName(e.entity, conf) })) },
+  };
+}
+/** The debt basis flags quote loan names. */
+const basisFlags = (s: PortfolioSnapshot, conf: Scope): string[] =>
+  debtBasisIssues(s.dataQuality ?? []).map((t) => (conf.namedIn(t) ? 'A loan does not match between the loan schedule and the property loan balances. Name withheld; see System Health.' : t));
+/** Said whenever a list is cut, so a partial list is never read as the whole. */
+const cut = (shown: number, total: number): { truncated?: string } => (total > shown ? { truncated: `showing ${shown} of ${total}` } : {});
+
+/** The same, for a tool that returns a bare list. */
+const cutNote = (shown: number, total: number): Array<{ note: string }> => (total > shown ? [{ note: `showing ${shown} of ${total}; narrow the query for the rest` }] : []);
 
 /** Shared confidentiality visibility rule for a counterparty (OI-225 refute finding: this was
  *  implemented only in get_relationships and silently absent from search_entities, so the exact
@@ -91,12 +207,15 @@ function isConfidentialCounterparty(c: PortfolioSnapshot['counterparties'][numbe
     c.links.insurance.length === 0;
   if (droppedAny && linkless) return true;
   // Residue: the node's own free text names a confidential deal.
-  return conf.mentions(c.name) || conf.mentions(c.firm) || conf.mentions(c.role) || conf.mentions(c.notes);
+  // Email and market are not prose: a deal's short name that is a town must not hide every contact there.
+  return [c.name, c.firm, c.role, c.notes].some((t) => conf.noteMentions(t)) || [c.email, c.market].some((t) => conf.namedIn(t)) || conf.shortNamed(c.email);
 }
 
 const asStr = (v: unknown): string => (v == null ? '' : String(v));
 const asNum = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 const norm = (s: string): string => s.toLowerCase().trim();
+
+const ALERT_CATEGORIES: readonly InsightCategory[] = ['debt', 'lease', 'insurance', 'concentration', 'occupancy', 'cash', 'deal', 'data', 'anomaly', 'collections', 'capex'];
 
 // ── tool JSON-schema definitions (sent to Anthropic) ───────────────────────────
 export const TOOL_DEFS = [
@@ -149,7 +268,7 @@ export const TOOL_DEFS = [
   },
   {
     name: 'get_deals',
-    description: 'Acquisitions pipeline: each deal with stage, market, estimated price, cap rate, IRR, and next action.',
+    description: 'Acquisitions pipeline: each deal with stage, market, estimated price, cap rate and IRR. nextAction says only whether one is on file.',
     input_schema: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
@@ -166,8 +285,8 @@ export const TOOL_DEFS = [
   },
   {
     name: 'get_alerts',
-    description: 'Active portfolio alerts/insights: balloons due, expiring/expired leases, lapsed insurance, cash concentration, low occupancy. Use for "what is at risk / needs attention".',
-    input_schema: { type: 'object', properties: {}, additionalProperties: false },
+    description: 'Active portfolio alerts/insights: balloons due, expiring/expired leases, lapsed insurance, cash concentration, low occupancy. Use for "what is at risk / needs attention". Without a category it returns the 15 most severe and a count per category; give a category to list every alert of that kind (e.g. "insurance" for which policies have lapsed).',
+    input_schema: { type: 'object', properties: { category: { type: 'string', enum: [...ALERT_CATEGORIES], description: 'One kind of alert, from countByCategory.' } }, additionalProperties: false },
   },
   {
     name: 'search_entities',
@@ -199,6 +318,7 @@ const EXECUTORS: Record<ToolName, Exec> = {
     // WALT is a "years from now" figure → run-date basis (referenceDate), not the frozen
     // workbook data date. Other KPIs here are level metrics, unaffected by the reference.
     const k = portfolioKpis(s, s.meta.scenario, referenceDate());
+    const flags = basisFlags(s, confidentialScope(s));
     // Same investment-only basis as the KPI cells above (ratified 2026-09-23): the market slices
     // must sum to `value` / `noi`, not to a residence-inclusive total beside them.
     const investment = s.properties.filter(isInvestmentProperty);
@@ -226,7 +346,7 @@ const EXECUTORS: Record<ToolName, Exec> = {
         totalDebtBasis: TOTAL_DEBT_BASIS,
         ...(affiliateNotesAmountText(k) !== null ? { affiliateNotesExcluded: affiliateNotesAmountText(k) } : {}),
         ...(affiliateIncompleteNames(k).length > 0 ? { affiliateIncomplete: affiliateIncompleteNames(k) } : {}),
-        ...(debtBasisIssues(s.dataQuality ?? []).length ? { debtBasisFlags: debtBasisIssues(s.dataQuality ?? []) } : {}),
+        ...(flags.length ? { debtBasisFlags: flags } : {}),
         totalCash: fmtUsdCompact(k.totalCash.value),
         waltYears: k.walt.value,
         valueByMarket: marketAllocation(investment, 'value').map((m) => ({ market: m.market, value: fmtUsdCompact(m.value), pct: fmtPct(m.pct) })),
@@ -257,9 +377,10 @@ const EXECUTORS: Record<ToolName, Exec> = {
 
   get_property: (s, input) => {
     const q = norm(asStr(input.query));
-    const matches = s.properties.filter((p) => norm(p.name).includes(q) || norm(p.market).includes(q) || norm(p.type).includes(q)).slice(0, 8);
+    const all = s.properties.filter((p) => norm(p.name).includes(q) || norm(p.market).includes(q) || norm(p.type).includes(q));
+    const matches = all.slice(0, 8);
     return {
-      data: matches.map((p) => ({
+      data: [...matches.map((p) => ({
         name: p.name, market: p.market, type: p.type, sf: p.sf, occupancy: fmtPct(p.occPct),
         // Audit 2026-11-12 HIGH #2: a blank workbook NOI is unknown, never "$0".
         noi: blankGovernorInputs(p).includes('noi') ? BLANK_IN_WORKBOOK : fmtUsdCompact(p.noi),
@@ -269,7 +390,7 @@ const EXECUTORS: Record<ToolName, Exec> = {
         ...(landlordCostsNotSourced(p)
           ? { noiCaveat: 'NNN, not absolute: landlord-paid roof, structure and paving costs are not sourced, so NOI and cap rate are overstated by them' }
           : {}),
-      })),
+      })), ...cutNote(matches.length, all.length)],
       refs: matches.map((p) => ({ type: 'property', id: p.id, label: p.name })),
     };
   },
@@ -283,10 +404,12 @@ const EXECUTORS: Record<ToolName, Exec> = {
     if (status) rows = rows.filter((l) => l.status === status);
     if (within !== null) rows = rows.filter((l) => l.monthsToExpiry !== null && l.monthsToExpiry >= 0 && l.monthsToExpiry <= within);
     if (company) rows = rows.filter((l) => norm(l.company ?? l.tenantName).includes(company));
+    const total = rows.length;
     rows = rows.slice(0, limit);
     return {
       data: {
-        count: rows.length,
+        count: total,
+        ...cut(rows.length, total),
         leases: rows.map((l) => ({
           tenant: l.company ?? l.tenantName, property: l.propertyKey, unit: l.unit, sf: l.sf,
           annualRent: fmtUsdCompact(l.annualRent), contractAnnualRent: fmtUsdCompact(contractAnnualRent(l)), status: l.status, leaseEnd: l.leaseEnd, monthsToExpiry: l.monthsToExpiry,
@@ -299,7 +422,9 @@ const EXECUTORS: Record<ToolName, Exec> = {
   get_loans: (s, input) => {
     const direction = input.direction ? asStr(input.direction) : null;
     const balloonOnly = input.balloon_only === true;
-    let rows = s.loans;
+    const conf = confidentialScope(s);
+    const flags = basisFlags(s, conf);
+    let rows = withCleanNames(s, conf).loans;
     if (direction) rows = rows.filter((l) => l.direction === direction);
     if (balloonOnly) rows = rows.filter((l) => l.balloon);
     const d = debtSummary(s.loans);
@@ -308,102 +433,120 @@ const EXECUTORS: Record<ToolName, Exec> = {
         externalDebt: fmtUsdCompact(d.externalDebt),
         externalDebtBasis: EXTERNAL_DEBT_BASIS,
         ...(d.affiliateDebt > 0 ? { affiliateNotesExcluded: fmtUsdCompact(d.affiliateDebt) } : {}),
-        ...(debtBasisIssues(s.dataQuality ?? []).length ? { debtBasisFlags: debtBasisIssues(s.dataQuality ?? []) } : {}),
+        ...(flags.length ? { debtBasisFlags: flags } : {}),
         weightedAvgRate: fmtPct(d.weightedAvgRate, 2),
         annualDebtService: fmtUsdCompact(d.annualDebtService),
         loans: rows.map((l) => ({
           name: l.name, direction: l.direction, counterparty: l.counterparty,
           balance: fmtUsdCompact(l.absBalance), rate: fmtPct(l.rate, 2), maturity: l.isDemand ? 'Demand' : l.maturity,
-          monthsToMaturity: l.monthsToMaturity, balloon: l.balloon, status: l.status,
+          monthsToMaturity: l.monthsToMaturity, balloon: l.balloon, status: loanStatusLabel(l.status),
         })),
       },
-      refs: rows.map((l) => ({ type: 'loan', id: l.id, label: l.name })),
+      refs: rows.filter((l) => l.name !== WITHHELD_NAME).map((l) => ({ type: 'loan', id: l.id, label: l.name })),
     };
   },
 
-  get_cash_position: (s) => ({
-    data: {
-      total: fmtUsdCompact(s.cash.totalCash),
-      largestEntity: s.cash.largestEntity,
-      concentrationTopPct: fmtPct(s.cash.concentrationTopPct),
-      entities: s.cash.entities.map((e) => ({ entity: e.entity, balance: fmtUsdCompact(e.currentBalance), pctOfPortfolio: fmtPct(e.pctOfPortfolio), trend: e.trend })),
-    },
-    refs: s.cash.entities.map((e) => ({ type: 'cashEntity', id: e.id, label: e.entity })),
-  }),
+  get_cash_position: (s) => {
+    const { cash } = withCleanNames(s, confidentialScope(s));
+    return {
+      data: {
+        total: fmtUsdCompact(cash.totalCash),
+        largestEntity: cash.largestEntity,
+        concentrationTopPct: fmtPct(cash.concentrationTopPct),
+        entities: cash.entities.map((e) => ({ entity: e.entity, balance: fmtUsdCompact(e.currentBalance), pctOfPortfolio: fmtPct(e.pctOfPortfolio), trend: e.trend })),
+      },
+      refs: cash.entities.filter((e) => e.entity !== WITHHELD_NAME).map((e) => ({ type: 'cashEntity', id: e.id, label: e.entity })),
+    };
+  },
 
   get_deals: (s) => {
-    // Residue sweep (refute finding, CRITICAL): a PUBLIC deal's own free-text `nextAction` can name
-    // a confidential deal (a pricing/comps cross-reference) — dropping rows by `confidential` alone
-    // missed this, and it is the exact scenario this tool's own test fixture already carried.
-    const conf = confidentialScope(s);
     const visible = s.deals.filter((d) => !d.confidential);
     return {
       data: visible.map((d) => ({
         name: d.name, stage: d.stage, market: d.market, sf: d.sf, estPrice: fmtUsdCompact(d.estPrice),
         capRate: fmtPct(d.capRate, 2), irr: fmtPct(d.irr),
-        nextAction: conf.mentions(d.nextAction) ? REDACTED_DETAIL : d.nextAction,
+        nextAction: d.nextAction ? NOTE_ON_FILE : null,
       })),
       refs: visible.map((d) => ({ type: 'deal', id: d.id, label: d.shortName ?? d.name })),
     };
   },
 
   get_relationships: (s, input) => {
+    if (dealListIncomplete(s)) return { data: { error: PIPELINE_DOWN }, refs: [] };
     const kind = input.kind ? asStr(input.kind) : null;
     const q = input.query ? norm(asStr(input.query)) : null;
     const conf = confidentialScope(s);
     let rows = s.counterparties.filter((c) => !isConfidentialCounterparty(c, conf));
     if (kind) rows = rows.filter((c) => c.kind === kind);
     if (q) rows = rows.filter((c) => norm(c.name).includes(q) || norm(c.firm ?? '').includes(q));
+    const total = rows.length;
     rows = rows.slice(0, 20);
     return {
-      data: rows.map((c) => ({ name: c.name, kind: c.kind, firm: c.firm, role: c.role, email: c.email, market: c.market })),
+      data: [...rows.map((c) => ({ name: c.name, kind: c.kind, firm: c.firm, role: c.role, email: c.email, market: c.market })), ...cutNote(rows.length, total)],
       refs: rows.map((c) => ({ type: 'counterparty', id: c.id, label: c.name })),
     };
   },
 
-  get_alerts: (s) => {
+  get_alerts: (s, input) => {
     // Alert day-counts and near-term exposure track the run date, not the workbook data date.
     const ref = referenceDate();
-    const raw = evaluateConditions(s, { referenceDate: ref });
+    const conf = confidentialScope(s);
+    const own = withOwnedInsurance(withCleanNames(withoutNotes(s), conf), conf);
+    const raw = evaluateConditions(own.snapshot, { referenceDate: ref });
     const r = revenueAtRisk(s.leases, ref);
     // Confidentiality pass BEFORE anything is derived. Every count, ref and row below comes off the
     // filtered list: reporting `count: 3` beside two visible alerts would itself disclose that a
     // third deal exists and is being withheld.
-    const conf = confidentialScope(s);
     const insights = !conf.any
       ? raw
       : raw
           // The deal's own alerts, by id — the only case where dropping the row is correct: the row
           // IS the confidential deal, so no redacted version of it is safe to keep.
           .filter((i) => !(i.entityType === 'deal' && i.entityId && conf.ids.has(i.entityId)))
-          // TITLE is deliberately NEVER checked here (2nd refute pass, 2026-09-10 — an earlier
-          // version of this function did, and that was itself the bug). A title is
-          // template-derived from the entity's OWN canonical name field, never free text (verified
-          // across every category in conditions.ts) — a surviving row's title can only coincide with
+          // TITLE is deliberately not checked here (2nd refute pass, 2026-09-10 — an earlier
+          // version of this function did, and that was itself the bug). A title is built from the
+          // entity's own name. An insurance title also used the typed Property and Coverage cells, which
+          // withOwnedInsurance has already replaced or dropped. A surviving row's title can only coincide with
           // a confidential deal's name/shortName by substring accident (shortName "Easton" landing
           // inside "29000 Information Lane, Easton MD"), never by actually referencing the deal.
           // Redacting that title bought NOTHING: the identical canonical name is already reachable
-          // unfiltered via get_property/get_loans/get_leases in the very same conversation, so a
+          // unfiltered via get_property/get_leases in the very same conversation (a loan or bank account that
+          // carries a deal's own name is renamed before this, as in get_loans and get_cash_position), so a
           // model that wanted it could just ask — while the redacted stand-in string was itself a
           // distinguishing "something is being withheld right here" tell, and (the actual defect
           // that pass caught) blanking `detail` alongside a title-only hit destroyed real content —
           // once a covenant-breach DSCR detail — that had already been proven clean.
           //
-          // DETAIL is the one field checked, because it is the one field that legitimately carries
-          // human free text (a nextAction cross-reference is the proven case) rather than a
-          // templated name. Redact-in-place, not drop: the row stays counted, so a real alert about
-          // an unrelated entity is never silently denied.
+          // DETAIL is checked as a second line of defence. The one typed note it could quote, a deal's next
+          // action, was already replaced above. Redact-in-place, not drop: the row stays counted, so a real
+          // alert about an unrelated entity is never silently denied.
           .map((i) => (conf.mentions(i.detail) ? { ...i, detail: REDACTED_DETAIL } : i));
+    // A renamed loan's id is made from its typed name, so it gives no ref, as in get_loans.
+    const renamed = new Set(own.snapshot.loans.filter((l) => l.name === WITHHELD_NAME).map((l) => l.id));
     const refs: EntityRefLite[] = insights
-      .filter((i) => i.entityType && i.entityId && i.entityType !== 'cashEntity')
+      .filter((i) => i.entityType && i.entityId && i.entityType !== 'cashEntity' && !(i.entityType === 'loan' && renamed.has(i.entityId)))
       .map((i) => ({ type: i.entityType as EntityRefLite['type'], id: i.entityId!, label: i.title }));
+    // Asked for one category, all of it: a list cut at 15 read as complete ("which policies lapsed?").
+    const category = ALERT_CATEGORIES.find((c) => c === input.category) ?? null;
+    const wanted = category === null ? insights : insights.filter((i) => i.category === category);
+    const shown = wanted.slice(0, category === null ? 15 : 60);
+    const byCategory: Record<string, number> = {};
+    for (const i of insights) byCategory[i.category] = (byCategory[i.category] ?? 0) + 1;
+    const unseen = insights.length > shown.length && category === null;
     return {
       data: {
         count: insights.length,
+        countByCategory: byCategory,
+        ...(category === null ? {} : { category, countInCategory: wanted.length }),
+        ...(wanted.length > shown.length
+          ? { truncated: `showing ${shown.length} of ${wanted.length}, most severe first. ${unseen ? 'For every alert of one kind, call get_alerts again with that category; do not present this list as complete.' : 'Say the list is partial.'}` }
+          : {}),
         critical: insights.filter((i) => i.severity === 'critical').length,
         warnings: insights.filter((i) => i.severity === 'warning').length,
         revenueExposedNext90d: fmtUsdCompact(r.within90dRent),
-        alerts: insights.slice(0, 15).map((i) => ({ severity: i.severity, category: i.category, title: i.title, detail: i.detail })),
+        coverage: INSURANCE_ALERT_COVERAGE,
+        noMatchedPolicyFor: own.noMatchedPolicyFor,
+        alerts: shown.map((i) => ({ severity: i.severity, category: i.category, title: i.title, detail: i.detail })),
       },
       refs,
     };
@@ -419,11 +562,12 @@ const EXECUTORS: Record<ToolName, Exec> = {
     const refs: EntityRefLite[] = [];
     for (const p of s.properties) if (norm(p.name).includes(q)) refs.push({ type: 'property', id: p.id, label: p.name });
     for (const l of s.leases) if (norm(l.company ?? l.tenantName).includes(q)) refs.push({ type: 'lease', id: l.id, label: l.company ?? l.tenantName });
-    for (const l of s.loans) if (norm(l.name).includes(q)) refs.push({ type: 'loan', id: l.id, label: l.name });
+    for (const l of withCleanNames(s, conf).loans) if (l.name !== WITHHELD_NAME && norm(l.name).includes(q)) refs.push({ type: 'loan', id: l.id, label: l.name });
     for (const d of s.deals) if (!d.confidential && norm(d.name).includes(q)) refs.push({ type: 'deal', id: d.id, label: d.name });
-    for (const c of s.counterparties) if (!isConfidentialCounterparty(c, conf) && norm(c.name).includes(q)) refs.push({ type: 'counterparty', id: c.id, label: c.name });
+    const down = dealListIncomplete(s);
+    for (const c of s.counterparties) if (!down && !isConfidentialCounterparty(c, conf) && norm(c.name).includes(q)) refs.push({ type: 'counterparty', id: c.id, label: c.name });
     const top = refs.slice(0, 20);
-    return { data: top.map((r) => ({ type: r.type, name: r.label })), refs: top };
+    return { data: [...top.map((r) => ({ type: r.type, name: r.label })), ...cutNote(top.length, refs.length), ...(down ? [{ note: 'Contacts are left out while the deal pipeline cannot be read.' }] : [])], refs: top };
   },
 
   run_scenario: (s, input) => {

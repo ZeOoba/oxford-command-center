@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { PortfolioSnapshot } from '../../src/contracts/index';
 import { runTool } from '../../server/ai/tools';
 import { respond } from '../../server/ai/respond';
+import { checkDebtBasis } from '../../server/reconcile-runtime';
 
 const prop = (o: Record<string, unknown>) => ({
   id: 'p', index: 1, name: 'P', address: 'a', city: null, state: null, market: 'Columbus OH', type: 'Flex', sf: 1000,
@@ -56,6 +57,19 @@ describe('AI tools — each debt figure carries its basis; the gap is surfaced (
     expect(d.externalDebtBasis).toBe('Σ third-party borrower loans (loan schedule); Oxford-affiliate notes excluded');
     expect(d.affiliateNotesExcluded).toBe('$333K');
     expect(d).not.toHaveProperty('debtBasisFlags'); // none on this snapshot
+  });
+});
+
+describe('debt basis flags never send the typed collateral cell', () => {
+  it.each(['Kestrel Ridge, 4410 Sample Rd', 'a "quoted" (Kestrel) note)\nKestrel line two'])('collateral %j', (collateralProperty) => {
+    const s = aiSnap({ loans: [{ ...loans[0], id: 'b-x', name: 'Bridge note', collateralProperty }] });
+    const flags = checkDebtBasis(s);
+    expect(JSON.stringify(flags)).toContain('Kestrel'); // the screen still shows it
+    for (const tool of ['get_loans', 'get_portfolio_summary']) {
+      const d = runTool(tool, { ...s, dataQuality: flags }, {}).data as { debtBasisFlags: string[] };
+      expect(d.debtBasisFlags).toContain('Bridge note: $2,456,789 on the loan schedule is not attributed to any property row');
+      expect(JSON.stringify(d), tool).not.toMatch(/Kestrel|4410/);
+    }
   });
 });
 

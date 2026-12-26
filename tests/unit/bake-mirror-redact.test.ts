@@ -227,6 +227,17 @@ describe('redactConfidential — orphaned-counterparty residue (I8)', () => {
     expect(JSON.stringify(snapshot)).not.toContain('Quiet Deal');
   });
 
+  it('scrubs text that uses a removed deal\'s everyday name, without the "City, ST" its title ends with', () => {
+    const { snapshot: out } = redactConfidential(snap(
+      [
+        deal({ id: 'deal-x', name: 'Kestrel Center — Exampleville, OH', confidential: true }),
+        deal({ id: 'deal-y', name: 'Public Deal', nextAction: 'Compare with Kestrel Center pricing' }),
+      ],
+      [],
+    ));
+    expect(out.deals[0]!.nextAction).toBeNull();
+  });
+
   it('scrubs a surviving public deal\'s nextAction/status text that mentions a removed deal by name', () => {
     const s = snap(
       [

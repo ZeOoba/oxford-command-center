@@ -32,7 +32,7 @@ Master Workbook .xlsx (OneDrive/SharePoint)
 Supplemental live sources (appended to Spine A):
   Notion deals/tenants → server/sources/notion-*.ts
   M365 tasks   → server/sources/m365-tasks.ts (Graph)
-  AI agent     → /api/ai (12 tools, server/ai/tools.ts)
+  AI agent     → /api/ai (12 snapshot tools, server/ai/tools.ts; plus 9 read-only warehouse tools on the Brain Server only, server/ai/warehouse-tools.ts)
   FRED macro   → server/macro/getMacro.ts (FRED_API_KEY required; seeded fallback)
   Doc RAG      → server/sources/documents.ts (sqlite-vec index, local embeddings)
 
@@ -71,7 +71,7 @@ server/index.ts         Hono 4 app, 127.0.0.1:8911 (BRAIN_SERVER_PORT), request 
   server/workbook/      Workbook parser + counterparty graph
   server/overlay.ts     data/overlay.json -- the one user write surface
   server/macro/         FRED API + seeded fallback macro data
-  server/ai/            Streaming Claude agent (12 tools) + deterministic responder
+  server/ai/            Streaming Claude agent (12 snapshot tools, 9 server-only warehouse tools) + deterministic responder
   server/alerts/        Alert inbox state
   server/brief/         Daily brief + critical-alert email (run from the mirror bake)
   server/briefing/      Per-property / per-manager PDF briefings, confidentiality scan

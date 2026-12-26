@@ -13,6 +13,7 @@
 //
 // This file is display data only. It feeds no scoring, governor, DSCR/LTV or capital-allocation path.
 import type { PcaOverlay, Provenance } from '@/analytics/pca-intelligence';
+import type { ExtraAssetFact } from '@/analytics/asset-clock';
 import table from '../../../config/local/pca-overlay.json';
 
 /** Derived from the live ledger counts (never a stored "n=1"): adding an observation is a data change only. */
@@ -52,22 +53,7 @@ export interface InfoLaneDetail {
   };
 }
 
-export interface ExtraAssetFact {
-  propertyKey: string;
-  propertyLabel: string;
-  component: string;
-  installYear: number | null;
-  eul: number | null;
-  rul: number | null;
-  rulAsOfYear: number | null;
-  warrantyEndYear: number | null;
-  note: string | null;
-  /** Register component text this row replaces (matched by startsWith) so the clock never lists a roof twice. */
-  supersedes: string | null;
-  /** The register's own property_key for the row being replaced (it can differ from propertyKey). */
-  supersedesPropertyKey?: string;
-  provenance: Provenance;
-}
+export type { ExtraAssetFact };
 
 export interface PcaIssue {
   no: number;

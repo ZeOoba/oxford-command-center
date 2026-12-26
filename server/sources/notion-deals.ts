@@ -794,9 +794,7 @@ export function dealsDegradationFlag(
  * but not for the shared git-tracked mirror. Without this, a server refreshing during a Notion
  * outage would write the seed placeholders straight past both CLI writers' gates.
  */
-export function hasDealsPipelineFailure(flags: readonly DataQualityFlag[]): boolean {
-  return flags.some((f) => f.severity === 'error' && f.entity === 'deals' && f.field === 'pipeline');
-}
+export { hasDealsPipelineFailure, dealListIncomplete } from '../ai/deal-name-gate'; // kept there: it also runs on the edge
 
 /** The deals source: live Notion (merged onto seed) when configured, else the seed pipeline. */
 export async function loadDeals(): Promise<DealsLoad> {
