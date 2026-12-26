@@ -640,13 +640,15 @@ function insurance(r: Run): ToolResult {
   // The engine reads a blank or negative premium as 0; say "not on file" instead of quoting $0.
   const noPremium = new Set((r.db.prepare('SELECT id FROM property_insurance_policies WHERE premium_annual IS NULL OR premium_annual < 0').all() as Array<{ id: number }>).map((x) => String(x.id)));
   // The register has no status column; the workbook's own row says a policy was cancelled. A replacement can share the
-  // line and the dates, so the policy number decides, and without one every row of that term must be cancelled.
+  // line and the dates, so the policy number decides, however it is punctuated; with no number on one side every row of that term must be cancelled.
+  const plainNo = (n: string | null | undefined): string => (n ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
   const inWorkbook = r.ctx.snapshot.insurance ?? [];
   const cancelled = new Set((r.db.prepare('SELECT id, property_id AS k, policy_number AS n, expiration_date AS e FROM property_insurance_policies').all() as Array<{ id: number; k: string; n: string | null; e: string | null }>)
     .filter((x) => {
       const term = inWorkbook.filter((p) => p.id === x.k && (p.expires ?? null) === x.e);
-      const same = term.filter((p) => x.n !== null && p.policyNo === x.n);
-      const rows = same.length > 0 ? same : term;
+      const n = plainNo(x.n);
+      const same = term.filter((p) => n !== '' && plainNo(p.policyNo) === n);
+      const rows = same.length > 0 ? same : n === '' || term.every((p) => plainNo(p.policyNo) === '') ? term : [];
       return rows.length > 0 && rows.every((p) => p.status === 'Cancelled');
     }).map((x) => String(x.id)));
   const count = (f: (p: (typeof policies)[number]) => boolean): number => policies.filter(f).length;

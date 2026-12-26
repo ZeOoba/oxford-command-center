@@ -521,8 +521,10 @@ const EXECUTORS: Record<ToolName, Exec> = {
           // action, was already replaced above. Redact-in-place, not drop: the row stays counted, so a real
           // alert about an unrelated entity is never silently denied.
           .map((i) => (conf.mentions(i.detail) ? { ...i, detail: REDACTED_DETAIL } : i));
+    // A renamed loan's id is made from its typed name, so it gives no ref, as in get_loans.
+    const renamed = new Set(own.snapshot.loans.filter((l) => l.name === WITHHELD_NAME).map((l) => l.id));
     const refs: EntityRefLite[] = insights
-      .filter((i) => i.entityType && i.entityId && i.entityType !== 'cashEntity')
+      .filter((i) => i.entityType && i.entityId && i.entityType !== 'cashEntity' && !(i.entityType === 'loan' && renamed.has(i.entityId)))
       .map((i) => ({ type: i.entityType as EntityRefLite['type'], id: i.entityId!, label: i.title }));
     // Asked for one category, all of it: a list cut at 15 read as complete ("which policies lapsed?").
     const category = ALERT_CATEGORIES.find((c) => c === input.category) ?? null;

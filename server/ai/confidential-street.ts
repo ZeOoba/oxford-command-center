@@ -176,13 +176,13 @@ function isChance(raw: string, street: string, before: string, next: string): bo
   if (/^20[23]\d$/.test(raw)) return BY_YEAR.has(street) && next !== '' && !ADDRESS_CUE.has(next) && !['at', 'on', 'is'].includes(before); // "2025 market rents"
   const n = Number(raw);
   const spelled = !/^\d/.test(raw);
-  if (!spelled && n > 99) return false;
+  if (!spelled && n > (before === 'top' ? 99 : 12)) return false; // a count that large is seldom the deal's own number
   const things = /[^s]s$/.test(next) && next !== 'is' && next !== 'was'; // "tenants", "risks"
   if (things) return spelled || COUNT_BEFORE.has(before) || (before === 'the' && n <= 12);
   return !ADDRESS_CUE.has(next) && (spelled || n <= 12) && (before === 'our' || before === 'top'); // "our 5 industrial to our 3 flex"
 }
 
-interface Line { from: number; to: number; rest: string; words: string[]; suffixed: boolean; suffix: string; dir: string }
+interface Line { from: number; to: number; rest: string; words: string[]; after: string; suffixed: boolean; suffix: string; dir: string }
 
 /** House number or range plus street name or route, run together, so an exact address is caught even with a one-digit number. */
 function lines(t: string[]): Line[] {
@@ -191,7 +191,7 @@ function lines(t: string[]): Line[] {
     if (!isNumber(number)) return [];
     const { street, to } = houseList(p, i);
     const line = (end: number): Line =>
-      ({ from: Number(number), to, rest: fold(p.slice(street, end).join('')), words: p.slice(street, end), suffixed: isSuffix(p, end), suffix: suffixAt(p, end), dir: directionsIn(t, at[i]!, at[end - 1]!).all });
+      ({ from: Number(number), to, rest: fold(p.slice(street, end).join('')), words: p.slice(street, end), after: p[end] ?? '', suffixed: isSuffix(p, end), suffix: suffixAt(p, end), dir: directionsIn(t, at[i]!, at[end - 1]!).all });
     if (p[street] === 'highway' && isNumber(p[street + 1])) return [line(street + 2)];
     let end = street;
     if (LEAD.has(p[end] ?? '') && streetName(p[end + 1])) end++;
@@ -231,6 +231,7 @@ function hasLine({ t, p, at, spots }: Scan, want: Line[], open: Line[] = [], ask
         if (asked && !isSuffix(p, end + 1)) {
           if (p[i - 1] === 'q' && from <= 4) continue; // "Q3 market rents"
           if (isYear(p[i]) && from !== l.from && from !== l.to) continue; // a year inside the deal's range
+          if (common && (p[end + 1] ?? '') !== '' && p[end + 1] === l.after) return !excused(l, from, to, directionsIn(t, at[i]!, at[end]!), ''); // "our 10 Corporate Center LOI"
           if (common && isChance(t[at[i]!]!, said, t[at[i]! - 1] ?? '', p[end + 1] ?? '')) continue;
         }
         return !excused(l, from, to, directionsIn(t, at[i]!, at[end]!), suffixAt(p, end + 1));
@@ -559,8 +560,9 @@ export const labelKey = (label: string): string => tokens(label).map((w) => SAME
 interface Street { names: string[]; full: string; suffix: string; plural: boolean; verb: boolean; cue: boolean }
 /** Common words that are part of a street's name when a suffix follows: "Kestrel Industrial Pkwy", "Kestrel Business Park Dr". */
 const NAME_PART = new Set('industrial flex warehouse business park center centre'.split(' '));
-/** After these a street type is a verb: "Does industrial drive our returns?" */
+/** With one of these before it and one of TAKES after it a street type is a verb: "Does industrial drive our returns?" */
 const HELPER = new Set('does do did can could will would should may might'.split(' '));
+const TAKES = new Set('our my the more most up down higher returns growth demand'.split(' '));
 /** Streets in one address part: the words before a suffix, with Mount and Saint folded. */
 const streetsIn = (t: string[]): Street[] => t.flatMap((last, i) => {
   if (last.length < 2 || isNumber(last) || !isSuffix(t, i + 1)) return [];
@@ -568,7 +570,7 @@ const streetsIn = (t: string[]): Street[] => t.flatMap((last, i) => {
   while (streetName(t[from - 1]) || NAME_PART.has(t[from - 1] ?? '')) from--;
   if (LEAD.has(t[from - 1] ?? '')) from--;
   const names = Array.from({ length: i - from + 1 }, (_, k) => fold(t.slice(i - k, i + 1).join('')));
-  return [{ names, full: names.at(-1)!, suffix: suffixAt(t, i + 1), plural: t[i + 1]!.endsWith('s'), verb: t.slice(Math.max(0, from - 1), i).some((w) => HELPER.has(w)), cue: ADDRESS_CUE.has(t[i + 2] ?? '') }];
+  return [{ names, full: names.at(-1)!, suffix: suffixAt(t, i + 1), plural: t[i + 1]!.endsWith('s'), verb: t.slice(Math.max(0, from - 1), i).some((w) => HELPER.has(w)) && TAKES.has(t[i + 2] ?? ''), cue: ADDRESS_CUE.has(t[i + 2] ?? '') }];
 });
 
 /** Street types that are also everyday words. "How does Easton run?" is not about Easton Rd. */
@@ -579,8 +581,10 @@ function sameStreet(asked: Street, deal: Street, question: boolean): boolean {
   const name = deal.names.filter((n) => asked.names.includes(n));
   if (name.length === 0) return false;
   if (!question || asked.cue) return true;
-  if (VERB_TYPE.has(asked.suffix) && (asked.plural || asked.verb)) return false; // "which market drives NOI"
-  return asked.suffix === deal.suffix || (!EVERYDAY_TYPE.has(asked.suffix) && !name.every((n) => COMMON_STREET.has(n)));
+  const common = name.every((n) => COMMON_STREET.has(n));
+  // "which market drives NOI", "does Easton drive our returns" (Easton Rd). Otherwise it is the street: "When will Sample Drive close?"
+  if ((common || asked.suffix !== deal.suffix) && VERB_TYPE.has(asked.suffix) && (asked.plural || asked.verb)) return false;
+  return asked.suffix === deal.suffix || (!EVERYDAY_TYPE.has(asked.suffix) && !common);
 }
 
 const COMPASS: Record<string, string> = { n: 'north', s: 'south', e: 'east', w: 'west', ne: 'northeast', nw: 'northwest', se: 'southeast', sw: 'southwest' };

@@ -330,6 +330,9 @@ describe('warehouse tools: registers and safety', () => {
     expect(pair({ ...row, policyNo: 'P0', status: 'Cancelled' }, { ...row, policyNo: 'P1', status: 'Current' })).toBe(0);
     expect(pair({ ...row, policyNo: 'P1', status: 'Cancelled' }, { ...row, policyNo: 'P2', status: 'Current' })).toBe(1);
     expect(pair({ ...row, policyNo: null, status: 'Cancelled' }, { ...row, policyNo: null, status: 'Current' })).toBe(0);
+    expect(pair({ ...row, policyNo: ' p-1 ', status: 'Cancelled' }, { ...row, policyNo: 'P2', status: 'Current' })).toBe(1); // typed differently
+    expect(pair({ ...row, policyNo: 'P0', status: 'Cancelled' }, { ...row, policyNo: 'P9', status: 'Cancelled' })).toBe(0); // other policies
+    expect(pair({ ...row, policyNo: null, status: 'Cancelled' }, { ...row, policyNo: '', status: 'Cancelled' })).toBe(1);
   });
 
   it('bills paid from lender escrow carry the warning in every tool that quotes NOI', () => {

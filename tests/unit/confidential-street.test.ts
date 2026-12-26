@@ -359,13 +359,16 @@ describe('questions and documents', () => {
     ['4410 Market St', 'Which market drives NOI?'], ['3 Main St', 'What are the three main risks?'], ['5 Main St', 'What are our 5 main tenants?'], ['10 Industrial Dr', 'Top 10 industrial tenants by rent'],
     ['2000-2050 Market St', 'how did the 2025 market do'], ['2025 Market St', 'how did the 2025 market do'], ['2000-2050 Easton Rd', '2025 Easton NOI'],
     ['4410 Industrial Dr', 'Does industrial drive our returns?'], ['5 Industrial Dr', 'Compare our 5 industrial to our 3 flex'], ['5 Industrial Dr', 'our 5 industrial and 3 flex buildings'], ['3 Market St', 'Q3 market price trend'],
-    ['5 Main St', 'What are the 5 main tenants?'], ['45 Industrial Dr', 'rent on our 45 industrial tenants'],
+    ['5 Main St', 'What are the 5 main tenants?'], ['45 Industrial Dr', 'rent on our top 45 industrial tenants'], ['4410 Easton Rd', 'Does Easton drive our returns?'], ['4410 Easton Rd', 'Easton drives most of our NOI'],
   ])('a deal at %s does not refuse "%s"', (location, q) => expect(spoken({ location: `${location}, Exampleville, OH` }, q)).toBe(false));
 
   it.each([
     ['4410 Industrial Pkwy', 'the Industrial Parkway deal'], ['4410 Industrial Pkwy', 'NOI at 4410 Industrial?'], ['4410 Industrial Pkwy', '4410 industrial tenants'], ['5 Main St', 'NOI at 5 Main?'], ['5 Main St', '5 Main St tenants'], ['45 Main St', '45 Main tenants'], ['45 Main St', '45 Main rent roll'], ['45 Main St', 'how much is 45 Main worth'], ['45 Main St', 'email the 45 Main broker'],
     ['45 Main St', 'estoppel for 45 Main tenant'], ['99 Commerce Blvd', '99 Commerce rent'], ['4410 Industrial Pkwy', "What is 4410 Industrial's NOI"], ['4410 Main St', "4410 Main's roof"], ['4410 Main St', '4410 Mainstreet'],
     ['2010 Commerce Dr', '2010 Commerce deal'], ['2010 Commerce Dr', 'price at 2010 Commerce'], ['2010 Commerce Dr', 'who owns 2010 Commerce'], ['2025 Main St', '2025 Main rent roll'], ['2025 Market St', 'who owns 2025 Market'], ['2025 Market St', "2025 Market's roof"], ['1955 Market St', 'the 1955 Market numbers'], ['4410 Industrial Pkwy', 'the Industrial Dr deal'], ['4410 Sample Rd', 'the Sample Way deal'],
+    ['4410 Sample Dr', 'When will Sample Drive close?'], ['4410 Sample Dr', 'Does Sample Dr have a Phase I?'], ['4410 Sample Dr', 'Does Sample Drive the most NOI?'], ['4410 Sample Ct', 'Did Sample Ct trade?'], ['4410 Sample Way', 'Can Sample Way be split?'],
+    ['4410 Kestrel Ridge Dr', 'Will Kestrel Ridge Drive close in March?'], ['4410 Industrial Dr', 'When will Industrial Drive close?'], ['4410 Industrial Dr', 'What does Industrial Drive cost?'], ['4410 Industrial Dr', 'Will Industrial Drive rents grow?'], ['4410 Market Pl', 'Does Market Place vacancy hurt us?'], ['4410 Sample Rd', 'When will Sample Drive close?'],
+    ['10 Corporate Center Dr', 'Status of our 10 Corporate Center LOI'], ['10 Corporate Center Dr', 'our 10 Corporate Center tenants'], ['45 Industrial Dr', 'rent on our 45 Industrial tenants'],
     ['4410 Industrial Dr', 'What are the Industrial Drive rents?'], ['5 Main St', 'the 5 Main deal'],
     ['3 Main St', 'three Main St'], ['2025 Market St', '2025 Market St NOI'], ['2025 Easton Rd', '2025 Easton NOI'], ['4410 Easton Rd', 'the Easton Rd deal'], ['4410 Easton Rd', 'the Easton Road square footage'], ['4410 Market St', 'rents on Market Street'],
     ['4410 Kestrel Industrial Pkwy', 'the Kestrel Industrial Dr deal'], ['4410 Sample Square', 'the Sample Square deal'],

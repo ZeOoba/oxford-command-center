@@ -390,12 +390,12 @@ describe('everyday names of a deal titled "Name — City, ST"', () => {
     s.deals = [{ ...s.deals.find((d) => d.confidential)!, name: 'Kestrel Ridge — Exampleville, OH', shortName: null }];
     return s;
   };
-  const go = async (snapshot: PortfolioSnapshot, question: string, more: Partial<Parameters<typeof runAgent>[0]> = {}, first = TURN_TEXT) => {
+  const go = async (snapshot: PortfolioSnapshot, question: string, more: Partial<Parameters<typeof runAgent>[0]> = {}, first = TURN_TEXT, times = 1) => {
     const bodies: string[] = [];
     const events: AgentEvent[] = [];
     vi.stubGlobal('fetch', vi.fn(async (_url: string, init: { body: string }) => {
       bodies.push(init.body);
-      return new Response(bodies.length === 1 ? first : TURN_TEXT, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+      return new Response(bodies.length <= times ? first : TURN_TEXT, { status: 200, headers: { 'content-type': 'text/event-stream' } });
     }));
     try { await runAgent({ question, snapshot, apiKey: 'test-key', emit: (e) => void events.push(e), ...more }); } finally { vi.unstubAllGlobals(); }
     return { bodies, events };
@@ -445,6 +445,25 @@ describe('everyday names of a deal titled "Name — City, ST"', () => {
     s.properties = [{ ...s.properties[0]!, name: '9 Sample Rd, Exampleville' }];
     for (const q of ['NOI at 9 Sample Rd?', 'Which Sample Rd leases expire?', 'Is 77 Birch Ln closing?', 'Any 4410 SF units?', 'Give me a sample of the leases']) expect((await go(s, q)).bodies, q).toHaveLength(1);
     expect((await go(s, 'NOI at 4410 Sample Road?')).bodies).toHaveLength(0); // the exact address still is
+  });
+
+  it('a question is read as a sentence, but the same words in a passage or a loan name are read strictly', async () => {
+    const s = kestrel();
+    s.deals = [{ ...s.deals[0]!, location: '5 Main St, Exampleville, OH' }];
+    expect((await go(s, 'Who are our 5 main tenants?')).bodies).toHaveLength(1);
+    expect((await passages(s, 'our 5 main tenants'))[1]).not.toMatch(/Deals\/X\.pdf/);
+    s.loans = [{ ...collisionLoan(), name: 'Our 5 Main tenants loan' }] as never;
+    expect(egressText(runTool('get_loans', s, {}))).toMatch(/Name withheld/);
+  });
+
+  it('a passage already sent is read strictly again when its deal turns confidential', async () => {
+    const s = kestrel();
+    s.deals = [{ ...s.deals[0]!, confidential: false, location: '5 Main St, Exampleville, OH' }];
+    let reads = 0; // the claim lands during the second search, after the first passage went out
+    const { bodies, events } = await go(s, 'purchase terms?', { dealClaimed: () => reads > 1, docSearch: async () => (reads++ === 0 ? [{ doc: 'Deals/X.pdf', snippet: 'our 5 main tenants' }] : []) }, TURN_TOOL.replace('get_alerts', 'search_documents'), 2);
+    expect(bodies).toHaveLength(2);
+    expect(bodies[1]).toMatch(/our 5 main tenants/);
+    expect(events.at(-1)).toMatchObject({ type: 'error' });
   });
 
   it('a deal that turns confidential mid-run stops the run before its name is sent again', async () => {
@@ -572,6 +591,7 @@ describe('everyday names of a deal titled "Name — City, ST"', () => {
       else expect(egressText(r), tool).toContain(name);
     }
     for (const tool of ['get_loans', 'get_portfolio_summary']) expect((runTool(tool, s, {}).data as { debtBasisFlags: string[] }).debtBasisFlags, tool).toHaveLength(1);
+    expect(runTool('get_alerts', s, {}).refs.filter((r) => r.type === 'loan').length > 0).toBe(!withheld);
     for (const tool of ['get_loans', 'get_cash_position']) expect(runTool(tool, s, {}).refs, tool).toHaveLength(withheld ? 0 : 1);
     expect(egressText(runTool('get_loans', s, {}))).toContain('$1.50M');
     expect(egressText(runTool('get_cash_position', s, {}))).toMatch(/\$1\.23M/);
