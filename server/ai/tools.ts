@@ -1,7 +1,7 @@
 import type { PortfolioSnapshot, ScenarioName } from '../../src/contracts/index';
 import { mentionsAnyTerm } from '../briefing/confidential-normalize';
 import { dealListIncomplete, textForms } from './deal-name-gate';
-import { knownTowns, labelKey, shortDealNames, streetMatcher, usesName } from './confidential-street';
+import { knownTowns, labelKey, shortDealNames, streetMatcher, titleNames, titleTowns, touchesName, usesName } from './confidential-street';
 import {
   buildAnalytics,
   portfolioKpis,
@@ -75,13 +75,15 @@ type Exec = (snapshot: PortfolioSnapshot, input: Record<string, unknown>) => Too
 export function confidentialScope(s: PortfolioSnapshot): {
   ids: Set<string>;
   any: boolean;
+  /** Hides a row or detail: the title, shortName, everyday name, or a name shortened from the title. */
   mentions: (text: string | null | undefined) => boolean;
   /** `mentions`, or its street address. For contact records. Not for engine sentences or owned names, whose
    *  own numbers and streets can match by chance. */
   noteMentions: (text: string | null | undefined) => boolean;
   /** The full title, the name people use for it, or its street address. For questions, document passages and
-   *  contact emails and markets; reads links and run-together file names. A `shortName` is not
-   *  checked (ruling 2026-10-15, deal-name-gate.ts), nor a name or address an owned property or public deal also carries. */
+   *  contact emails and markets; reads links and run-together file names. Not checked: a name shortened from the
+   *  title (Gabriel, 2026-12-24: it hides rows, never refuses a question), a `shortName` (ruling 2026-10-15,
+   *  deal-name-gate.ts), and a name or address an owned property or public deal also carries. */
   namedIn: (text: string | null | undefined) => boolean;
 } {
   const confidential = s.deals.filter((d) => d.confidential);
@@ -90,10 +92,14 @@ export function confidentialScope(s: PortfolioSnapshot): {
     .flatMap((d) => [d.name, d.shortName])
     .filter((n): n is string => !!n);
   // What people type: Notion titles end "— City, ST", and nobody writes that part in a note.
-  const towns = confidential.length > 0 ? knownTowns(s) : new Set<string>();
-  const typed = confidential.flatMap((d) => shortDealNames(d.name, towns));
+  const none = new Set<string>();
+  const forTitles = confidential.length > 0 ? titleTowns(s) : none;
+  const typed = confidential.flatMap((d) => titleNames(d.name, forTitles));
+  // Shortened further ("Kestrel" for "Kestrel Center"): hides rows and details, never refuses a question (Gabriel, 2026-12-24).
+  const towns = confidential.length > 0 ? knownTowns(s) : none;
+  const hiding = [...new Set([...typed, ...confidential.flatMap((d) => shortDealNames(d, towns))])];
   const street = streetMatcher(s);
-  const mentions = (text: string | null | undefined): boolean => mentionsAnyTerm(text, names) || usesName(text, typed);
+  const mentions = (text: string | null | undefined): boolean => mentionsAnyTerm(text, names) || touchesName(text, hiding);
   const publicNames = confidential.length > 0 ? [...(s.properties ?? []), ...s.deals.filter((d) => !d.confidential)].map((x) => x.name) : [];
   const publicAddresses = [...publicNames, ...s.deals.flatMap((d) => (!d.confidential && d.location ? [d.location] : []))];
   const unshared = typed.filter((n) => !publicNames.some((x) => usesName(x, [n])));

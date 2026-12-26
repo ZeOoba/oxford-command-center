@@ -3,14 +3,14 @@
 // server/ai/confidential-street.ts. Pairs come from the 2026-12-24 second, third and fourth reviews; all names are synthetic.
 import { describe, expect, it } from 'vitest';
 import type { PortfolioSnapshot } from '../../src/contracts/index';
-import { addressTouchesConfidential, knownTowns, proseTouchesConfidential, shortDealNames, streetMatcher, usesName } from '../../server/ai/confidential-street';
+import { addressTouchesConfidential, knownTowns, proseTouchesConfidential, shortDealNames, streetMatcher, titleNames, titleTowns, touchesName, usesName } from '../../server/ai/confidential-street';
 
 const snap = (location: string | null, over: Record<string, unknown> = {}): PortfolioSnapshot =>
   ({ deals: [{ id: 'k', name: 'Project Kestrel', shortName: null, location, confidential: true, ...over }] }) as unknown as PortfolioSnapshot;
 
 /** Owned property in the town, as the real snapshot has: that, never the confidential deal itself, confirms a town. */
 const inTown = (location: string | null, name = 'Project Kestrel'): PortfolioSnapshot =>
-  ({ ...snap(location, { name }), properties: [{ id: 'p', name: '9 Owned Way, Exampleville' }, { id: 'q', name: '7 Owned Way, Othertown' }] }) as unknown as PortfolioSnapshot;
+  ({ ...snap(location, { name }), properties: [{ id: 'p', name: '9 Owned Way, Exampleville OH' }, { id: 'q', name: '7 Owned Way, Othertown MD' }] }) as unknown as PortfolioSnapshot;
 
 describe('address fields: hidden however either side is written', () => {
   it.each([
@@ -57,10 +57,18 @@ describe('address fields: hidden however either side is written', () => {
     expect(proseTouchesConfidential('Exampleville property tax office', inTown(location, name))).toBe(false);
   });
 
-  it('a public deal titled with the town confirms it; the confidential title alone does not', () => {
+  it('an owned name with no state does not confirm its town for hiding, so rows in that town hide too', () => {
+    const s = { ...snap('4410 Sample Rd, Exampleville, OH'), properties: [{ id: 'p', name: '9 Owned Way, Exampleville' }] } as unknown as PortfolioSnapshot;
+    expect(addressTouchesConfidential('77 OTHER ST EXAMPLEVILLE', s)).toBe(true);
+    expect(addressTouchesConfidential('77 OTHER ST EXAMPLEVILLE', inTown('4410 Sample Rd, Exampleville, OH'))).toBe(false);
+  });
+
+  it('a public deal\'s address confirms a town; no title does', () => {
     const s = snap(null, { name: 'Kestrel — Exampleville, OH' });
     expect(addressTouchesConfidential('Public Flex — Exampleville, OH', s)).toBe(true); // hides when unsure
     s.deals.push({ ...s.deals[0]!, id: 'p', name: 'Public Flex — Exampleville, OH', confidential: false });
+    expect(addressTouchesConfidential('Public Flex — Exampleville, OH', s)).toBe(true);
+    s.deals[1]!.location = '5 Public Way, Exampleville, OH';
     expect(addressTouchesConfidential('Public Flex — Exampleville, OH', s)).toBe(false);
   });
 
@@ -90,45 +98,122 @@ describe('address fields: hidden however either side is written', () => {
   });
 });
 
-describe('shortDealNames', () => {
-  const towns = knownTowns({ properties: [{ name: '9 Owned Way, Exampleville' }], deals: [] } as unknown as PortfolioSnapshot);
+describe('titleNames: the names that may refuse a question', () => {
+  const towns = titleTowns({ properties: [{ name: '9 Owned Way, Exampleville' }], deals: [] } as unknown as PortfolioSnapshot);
   it.each([
     'Kestrel Center — Exampleville, OH', 'Kestrel Center, Exampleville, Ohio', 'Kestrel Center, Exampleville OH', 'Kestrel Center — Exampleville OH', 'Kestrel Center — Exampleville',
     'Kestrel Center (Exampleville, OH)', 'Kestrel Center | Exampleville, OH', 'Kestrel Center—Exampleville, OH', 'Kestrel Center – Exampleville, OH – 42,000 SF',
     'Kestrel Center - St. Example, MO 63101', 'Exampleville — Kestrel Center, OH', 'Kestrel Center, 4410 Sample Rd, Exampleville, OH', 'Kestrel Center: Exampleville, OH', 'Kestrel Center / Exampleville, OH',
     'Exampleville — Kestrel Center', 'Project Kestrel Center',
-  ])('%s is also called Kestrel Center', (name) => expect(shortDealNames(name, towns)).toEqual(['Kestrel Center']));
+  ])('%s is also called Kestrel Center', (name) => expect(titleNames(name, towns)).toEqual(['Kestrel Center']));
 
   it.each(['Industrial — Exampleville, OH', 'Flex Portfolio, Exampleville, OH', 'Portfolio, Sample, Ohio', 'Kestrel Center'])('%s adds no term', (name) => {
-    expect(shortDealNames(name, towns)).toEqual([]);
+    expect(titleNames(name, towns)).toEqual([]);
   });
   it.each([
     ['4410 Sample Rd — Kestrel', 'Kestrel'], ['4410 Sample Rd — Kestrel, OH', 'Kestrel'], ['Exampleville — Kestrel, OH', 'Kestrel'], ['Kestrel LLC — Exampleville, OH', 'Kestrel'], ['Project Kestrel', 'Kestrel'],
     ['Kestrel Township — Exampleville, OH', 'Kestrel Township'],
-  ])('%s is also called %s', (name, term) => expect(shortDealNames(name, towns)).toContain(term));
+  ])('%s is also called %s', (name, term) => expect(titleNames(name, towns)).toContain(term));
   it('a name made only of common property words is kept as a whole phrase, unless it only says what kind of property it is', () => {
     for (const n of ['Southwest Business Park', 'Park Center', 'Industrial Way Flex']) {
-      expect(shortDealNames(`${n} — Exampleville, OH`, towns)).toEqual([n]);
+      expect(titleNames(`${n} — Exampleville, OH`, towns)).toEqual([n]);
       expect(usesName(`Price of ${n}?`, [n])).toBe(true);
       expect(usesName('The business park on the southwest side has a center', [n])).toBe(false);
     }
-    for (const n of ['Distribution Center', 'Industrial Portfolio', 'Business Park', 'Industrial Flex Building']) expect(shortDealNames(`${n} — Exampleville, OH`, towns)).toEqual([]);
+    for (const n of ['Distribution Center', 'Industrial Portfolio', 'Business Park', 'Industrial Flex Building']) expect(titleNames(`${n} — Exampleville, OH`, towns)).toEqual([]);
   });
   it('initials and number names match exactly, in capitals when they are two characters', () => {
-    expect(shortDealNames('GE — Exampleville, OH', towns)).toEqual(['GE']);
+    expect(titleNames('GE — Exampleville, OH', towns)).toEqual(['GE']);
     for (const t of ['the GE deal', 'GE: hold']) expect(usesName(t, ['GE'])).toBe(true);
     for (const t of ['ge neva', 'MERGE', 'GEN set']) expect(usesName(t, ['GE'])).toBe(false);
-    for (const n of ['OH — Exampleville', '410 — Exampleville, OH', 'A — Exampleville, OH']) expect(shortDealNames(n, towns)).toEqual([]);
+    for (const n of ['OH — Exampleville', '410 — Exampleville, OH', 'A — Exampleville, OH']) expect(titleNames(n, towns)).toEqual([]);
   });
   it('short names match as whole words', () => {
     for (const t of ['Waiting on Kestrel LOI', "Kestrel's roof", 'kestrel_LOI.pdf']) expect(usesName(t, ['Kestrel'])).toBe(true);
     expect(usesName('KestrelCenter LOI', ['Kestrel Center'])).toBe(true);
     for (const t of ['petty cash', 'Current lease']) expect(usesName(t, ['Ash', 'Rent'])).toBe(false);
   });
-  it('keeps a former name', () => expect(shortDealNames('Zephyr — Exampleville, OH (fka Kestrel)', towns)).toEqual(['Zephyr', 'Kestrel']));
+  it('keeps a former name', () => expect(titleNames('Zephyr — Exampleville, OH (fka Kestrel)', towns)).toEqual(['Zephyr', 'Kestrel']));
+});
+
+describe('shortDealNames: names that only hide', () => {
+  const deal = (name: string, location: string | null = null) => snap(location, { name }).deals[0]!;
+  const towns = knownTowns({ properties: [{ name: '9 Owned Way, Exampleville OH' }], deals: [] } as unknown as PortfolioSnapshot);
+  it.each([
+    'Kestrel Center — Exampleville, OH', 'Kestrel Center, Exampleville, Ohio', 'Kestrel Center, Exampleville OH', 'Kestrel Center — Exampleville OH', 'Kestrel Center — Exampleville',
+    'Kestrel Center (Exampleville, OH)', 'Kestrel Center | Exampleville, OH', 'Kestrel Center—Exampleville, OH', 'Kestrel Center – Exampleville, OH – 42,000 SF',
+    'Exampleville — Kestrel Center, OH', 'Kestrel Center, 4410 Sample Rd, Exampleville, OH', 'Kestrel Center: Exampleville, OH', 'Kestrel Center / Exampleville, OH',
+    'Exampleville — Kestrel Center',
+    'Kestrel Center [Exampleville, OH]', 'Kestrel Center; Exampleville', 'Kestrel Center @ Exampleville', 'Kestrel Center • Exampleville', 'Kestrel Center -- Exampleville',
+  ])('%s is also called Kestrel Center', (name) => expect(shortDealNames(deal(name, '5 Sample Rd, Exampleville, OH'), towns)).toEqual(['Kestrel Center', 'Kestrel']));
+
+  it.each(['Industrial — Exampleville, OH', 'Flex Portfolio, Exampleville, OH', 'Industrial — Newtown, OH' /* town only in its own address */])('%s adds no term', (name) => {
+    expect(shortDealNames(deal(name, '5 Sample Rd, Newtown, OH'), towns)).toEqual([]);
+  });
+  it.each([
+    ['4410 Sample Rd — Kestrel', 'Kestrel'], ['4410 Sample Rd — Kestrel, OH', 'Kestrel'], ['Exampleville — Kestrel, OH', 'Kestrel'], ['Kestrel LLC — Exampleville, OH', 'Kestrel'], ['Project Kestrel', 'Kestrel'],
+    ['Kestrel Township — Exampleville, OH', 'Kestrel Township'], ['Cambridge, Newtown, OH', 'Cambridge'], ['Cambridge — Newtown, OH', 'Cambridge'], ['77 Birch Ln — Cambridge', 'Cambridge'],
+    ['Smith Yard — Kestrel', 'Kestrel'], ['Bldg 3, Kestrel, OH', 'Kestrel'], ['Bldg 3, Kestrel Portfolio, OH', 'Kestrel Portfolio'], ['Kestrel II — Exampleville, OH', 'Kestrel'], ['Kestrel, Hilliard', 'Kestrel'], ['Kestrel Park, Hilliard', 'Kestrel Park'],
+  ])('%s is also called %s', (name, term) => expect(shortDealNames(deal(name), towns)).toContain(term));
+  it.each([
+    ['Kestrel, Exampleville', '4410 Sample Rd'], ['Kestrel, Exampleville', null], ['Kestrel, Newtown', '4410 Sample Rd, Newtown, OH'], ['Kestrel — Exampleville', '4410 Sample Rd'],
+    ['Kestrel — Newtown', '4410 Sample Rd, Newtown, OH'], ['Kestrel — Exampleville, OH', '4410 Sample Rd'], ['Kestrel (Vacant)', null], ['Kestrel — Package 1', null], ['Kestrel — Ohio', null],
+  ])('%s at %s adds only Kestrel', (name, location) => expect(shortDealNames(deal(name, location), towns)).toEqual(['Kestrel']));
+  it('a comma inside a name adds no half of it', () => expect(shortDealNames(deal('Smith, Jones Portfolio'), towns)).not.toContain('Smith'));
+  it.each(['Kestrel Portfolio — Exampleville, OH', 'Kestrel Commerce Center — Exampleville, OH', 'Kestrel Phase II', 'The Kestrel', 'Project Kestrel Park', 'Kestrel Business Park, Bldg 3', 'Kestrel Flex, Exampleville',
+    'Kestrel 70 Logistics Center — Exampleville, OH', 'Kestrel 317 Commerce Center', 'Kestrel Trade Center', 'Kestrel Light Industrial Portfolio', 'Kestrel Commerce Center North', 'Kestrel Building A',
+    'Kestrel Cold Storage', 'Kestrel Small Bay Portfolio', '4410 Kestrel Commerce Center', 'Kestrel Portfolio Exampleville OH', 'Kestrel Exampleville OH', 'Exampleville, Kestrel Park'])(
+    '%s is also called just Kestrel', (name) => expect(shortDealNames(deal(name), towns)).toContain('Kestrel'));
+  it.each(['Exampleville Portfolio', 'Exampleville Business Park — Exampleville, OH'])('%s in Exampleville does not withhold the town', (name) =>
+    expect(shortDealNames(deal(name, '5 Sample Rd, Exampleville, OH'), towns).map((t) => t.toLowerCase())).not.toContain('exampleville'));
+  it.each(['Two Building Portfolio', 'Kestrel (Two Buildings)', 'Kestrel — Main Building', 'Kestrel — Truck Yard', 'Commerce Park', 'Ohio Industrial Portfolio', 'I-70 Logistics Center', 'Kestrel — Corporate Campus'])(
+    '%s leaves no ordinary word as a term', (name) => {
+      for (const t of ['Two bids in', 'the main contractor', 'truck court', 'Commerce', 'Corporate guaranty', 'Ohio', 'Route 70 frontage']) expect(touchesName(t, shortDealNames(deal(name), towns))).toBe(false);
+    });
+  it('a name made of qualifier words stays a term', () => {
+    expect(shortDealNames(deal('Solar Center — Exampleville, OH'), towns)).toEqual(['Solar Center']);
+    expect(shortDealNames(deal('Exampleville / Solar Business Park'), towns)).toContain('Solar Business Park');
+    expect(shortDealNames(deal('4410 Sample Rd Portfolio'), towns)).toEqual(['4410 Sample Rd Portfolio', '4410 Sample Rd']);
+  });
+  it('a numbered deal named for its market does not withhold the market', () => {
+    const d = { ...deal('Columbus 2'), market: 'Columbus OH' as const };
+    expect(shortDealNames(d, knownTowns({ deals: [d] } as unknown as PortfolioSnapshot))).toEqual(['Columbus 2']);
+    const c = { ...deal('Kestrel — Cleveland, OH', '4410 Sample Rd'), market: 'Cleveland MSA' as const };
+    expect(shortDealNames(c, knownTowns({ deals: [c] } as unknown as PortfolioSnapshot))).toEqual(['Kestrel']);
+  });
+  it('short names match as whole words', () => {
+    for (const t of ['Waiting on Kestrel LOI', "Kestrel's roof", 'kestrel_LOI.pdf', 'KestrelLOI.pdf', 'LOIKestrel', 'KESTRELLOI', 'OM%2FKestrel', 'kestrelflex.com', 'the\u200bKestrel\u200bLOI']) expect(touchesName(t, ['Kestrel'])).toBe(true);
+    expect(touchesName('KestrelCenter LOI', ['Kestrel Center'])).toBe(true);
+    for (const t of ['petty cash', 'Current lease', 'parENTal']) expect(touchesName(t, ['Ash', 'Rent'])).toBe(false);
+  });
+  it('keeps a former name', () => expect(shortDealNames(deal('Zephyr — Exampleville, OH (fka Kestrel)'), towns)).toEqual(['Zephyr', 'Kestrel']));
 });
 
 describe('several deals at once', () => {
+  it.each([
+    ['4410 Sample Rd — Kestrel Park', '4410 Sample Rd, Newtown, OH', 'Kestrel Park, Oldtown, OH'], ['Phase 1 — Kestrel, OH', null, 'Phase 2 — Kestrel, OH'],
+    ['Public Flex', '4410 Sample Rd (Kestrel)', 'Kestrel'], ['Public Flex', '9 Elm Rd, Kestrel Park', 'Kestrel Park — Oldtown, OH'],
+  ])('a public %s at %s does not un-hide the confidential %s', (pub, location, name) => {
+    const s = snap(null, { name });
+    s.deals.push({ ...s.deals[0]!, id: 'p', name: pub, location, confidential: false });
+    expect(addressTouchesConfidential('10 KESTREL DR', s)).toBe(true);
+    expect(proseTouchesConfidential('the Kestrel building', s)).toBe(true);
+    expect(touchesName('Waiting on Kestrel Park LOI', shortDealNames(s.deals[0]!, knownTowns(s)))).toBe(true);
+  });
+
+  it.each(['Cambridge, Newtown, OH', 'Cambridge / Newtown, OH', 'Cambridge — Newtown, OH', '77 Birch Ln — Cambridge', 'Cambridge'])('%s stays hidden though another property is in Cambridge', (name) => {
+    const s = { ...snap('77 Birch Ln, Newtown, OH', { name }), properties: [{ id: 'c', name: '401 Owned Hwy, Cambridge MD' }] } as unknown as PortfolioSnapshot;
+    expect(addressTouchesConfidential('10 CAMBRIDGE DR', s)).toBe(true);
+    expect(touchesName('Waiting on Cambridge LOI', [name, ...shortDealNames(s.deals[0]!, knownTowns(s))])).toBe(true);
+  });
+
+  it('a title made of the market and a suburb does not hide the whole market', () => {
+    const s = { ...inTown('4410 Sample Rd, Othertown, OH', 'Columbus — Othertown, OH') };
+    s.deals[0] = { ...s.deals[0]!, market: 'Columbus OH' };
+    expect(addressTouchesConfidential('77 OTHER ST COLUMBUS', s)).toBe(false);
+    expect(shortDealNames(s.deals[0]!, knownTowns(s))).toEqual([]);
+  });
+
   it.each([
     ['4410 Sample Rd — Kestrel', '77 Birch Ln — Kestrel'], ['Phase 1 — Kestrel, OH', 'Phase 2 — Kestrel, OH'], ['Exampleville — Kestrel, OH', 'Othertown — Kestrel, MD'],
   ])('confidential titles %s and %s do not make the shared name a town', (a, b) => {
@@ -251,7 +336,7 @@ describe('questions and documents', () => {
   });
 
   it('a spelled-out number leaves the everyday name of a deal alone', () => {
-    expect(shortDealNames('One Kestrel Center — Exampleville, OH', new Set())).toEqual(['One Kestrel Center']);
+    expect(titleNames('One Kestrel Center — Exampleville, OH', new Set())).toEqual(['One Kestrel Center']);
   });
 
   it('a one-letter street is a street, not a unit, and a route number starts no list', () => {

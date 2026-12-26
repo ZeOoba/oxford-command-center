@@ -565,6 +565,36 @@ describe('everyday names of a deal titled "Name — City, ST"', () => {
     expect((runTool('get_relationships', s, {}).data as Array<{ name: string }>).map((x) => x.name)).toEqual(['A', 'B']);
   });
 
+  // Gabriel, 2026-12-24: a name shortened from the title hides rows and details, and never refuses anything.
+  it.each([
+    ['Kestrel Commerce Center', 'Kestrel'], ['Kestrel Ridge Center — Exampleville, OH', 'Kestrel Ridge'], ['Kestrel Ridge Portfolio', 'Kestrel Ridge'], ['Kestrel Phase II', 'Kestrel'],
+  ])('a deal titled %s: "%s" hides rows but refuses no question, history or passage', async (name, short) => {
+    const s = kestrel();
+    s.deals = [{ ...s.deals[0]!, name }];
+    const conf = confidentialScope(s);
+    for (const t of [`Waiting on the ${short} LOI`, `${short.replace(' ', '')}LOI.pdf`]) {
+      expect(conf.mentions(t), t).toBe(true);
+      expect(conf.noteMentions(t), t).toBe(true);
+      expect(conf.namedIn(t), t).toBe(false);
+    }
+    expect((await go(s, `How is ${short} doing?`)).bodies).toHaveLength(1);
+    expect((await go(s, 'And the price?', { history: [{ role: 'user', text: `Tell me about ${short}` }] })).bodies).toHaveLength(1);
+    expect((await passages(s, `${short} closes`))[1]).toMatch(/Deals\/X\.pdf/);
+    s.counterparties = [{ ...s.counterparties[0]!, name: 'Firm A', notes: `Broker on ${short}`, links: { ...s.counterparties[0]!.links, deals: [] } }];
+    expect(JSON.stringify(runTool('get_relationships', s, {}).data)).not.toContain('Firm A');
+    expect((await go(s, `How is ${name} doing?`)).bodies).toHaveLength(0); // the whole title still is refused
+  });
+
+  it.each([['Kestrel Center, Cleveland MSA', 'Kestrel Center'], ['Cleveland MSA — Kestrel', 'Kestrel'], ['Kestrel Center — Cleveland MSA', 'Kestrel Center']])(
+    'a title with its market in it, %s: a question naming %s is refused, one about the market is not', async (name, said) => {
+      const s = kestrel();
+      s.deals = [{ ...s.deals[0]!, name, market: 'Cleveland MSA' }];
+      expect((await go(s, `What is the price of ${said}?`)).bodies).toHaveLength(0);
+      expect((await go(s, 'How is the Cleveland MSA market?')).bodies).toHaveLength(1);
+      expect(confidentialScope(s).mentions('Cleveland MSA vacancy')).toBe(false);
+      expect(confidentialScope(s).mentions(`Waiting on ${said}`)).toBe(true);
+    });
+
   it('a town, or a name an owned property already carries, is not refused', async () => {
     expect((await go(kestrel(), 'What do we own in Exampleville?')).bodies).toHaveLength(1);
     const s = kestrel();
