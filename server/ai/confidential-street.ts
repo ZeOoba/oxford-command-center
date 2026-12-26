@@ -51,9 +51,11 @@ function tokens(text: string): string[] {
   });
 }
 
+const FOOT = new Set('foot feet ft footage'.split(' '));
 /** "Rd", "Rds", "Highway". A route word followed by a number ("US Highway 9") is a route, not a suffix. */
 const isSuffix = (t: string[], i: number): boolean => {
   const w = t[i] ?? '';
+  if ((w === 'square' || w === 'sq') && FOOT.has(t[i + 1] ?? '')) return false; // "industrial square footage"
   return SUFFIX.has(w) || (w.endsWith('s') && SUFFIX.has(w.slice(0, -1))) || ((w === 'highway' || w === 'hwy') && !/^\d/.test(t[i + 1] ?? ''));
 };
 const telling = (w: string | undefined): boolean => w !== undefined && w.length >= 3 && !/^\d/.test(w) && !GENERIC.has(w);
@@ -91,6 +93,16 @@ const COUNTING = new Set('which there each every just only no other another than
 /** Only with the suffix written: "which One Sample deal" still names 1 Sample. */
 const countsAt = (t: string[], i: number): boolean => COUNTING.has(t[i - 1] ?? '') && [2, 3, 4].some((k) => isSuffix(t, i + k));
 
+/** States that can open a route number ("OH-37", "Ohio 37"). Not the ones that are also words: "4410 or 442". */
+const ROUTE_STATE = new Set([...ST.toLowerCase().split('|').filter((x) => !['in', 'or', 'me', 'hi', 'ok'].includes(x)), ...STATE.split(' ')]);
+/** Another way to write a route word: the "U S" of "U.S. 50", "St" in "St Rt 37", "OH" in "OH 37" and "OH Route 37". */
+const routeWord = (t: string[], i: number): boolean => {
+  const next = t[i + 1] ?? '';
+  if (t[i] === 'u') return next === 's' && (/^\d{1,3}$/.test(t[i + 2] ?? '') || ROUTE.has(t[i + 2] ?? ''));
+  if (t[i] === 'st') return ['rt', 'rte', 'route'].includes(next);
+  return ROUTE_STATE.has(t[i]!) && (/^\d{1,3}$/.test(next) || (ROUTE.has(next) && [2, 3].some((k) => /^\d{1,3}$/.test(t[i + k] ?? ''))));
+};
+
 /** Direction-free, with every road-class wording alike: "8 N Hwy 35" and "8 US Route 35" both read 8, highway, 35.
  *  `at` is each word's place in the original tokens. */
 function plain(t: string[]): { p: string[]; at: number[] } {
@@ -99,7 +111,7 @@ function plain(t: string[]): { p: string[]; at: number[] } {
   t.forEach((w, i) => {
     if (DIRECTION.has(w)) return;
     const n = NUMBER_WORDS.indexOf(w);
-    const c = ROUTE.has(w) ? 'highway' : n > 0 && !countsAt(t, i) ? String(n) : w;
+    const c = ROUTE.has(w) || routeWord(t, i) ? 'highway' : n > 0 && !countsAt(t, i) ? String(n) : w;
     if (p.at(-1) === 'highway' && (c === 'highway' || c === 'road' || c === 'rd')) return;
     p.push(c);
     at.push(i);
@@ -144,7 +156,33 @@ function directionsIn(t: string[], from: number, end: number): { all: string; be
   return { all: read([...inside, t[isSuffix(t, end + 1) ? end + 2 : end + 1] ?? '']), before: read(inside) };
 }
 
-interface Line { from: number; to: number; rest: string; words: string[]; suffixed: boolean; dir: string }
+/** The street type at this place, spelled one way: "rd" and "road" are "road"; '' when there is none. */
+const suffixAt = (t: string[], i: number): string => (isSuffix(t, i) ? SAME[t[i]!] ?? SAME[t[i]!.replace(/s$/, '')] ?? t[i]!.replace(/s$/, '') : '');
+
+/** Street names that are also ordinary words here. On these a question needs more than the bare words: "5 main
+ *  tenants" is not 5 Main St, and "does industrial drive returns" is not Industrial Pkwy. */
+const COMMON_STREET = new Set(('industrial market main park center centre commerce commercial warehouse business corporate enterprise technology tech state central office retail ' +
+  'logistics distribution flex').split(' '));
+/** Words that make what they follow a property: "the 2010 Commerce deal", "the Industrial Dr offer". */
+const ADDRESS_CUE = new Set('deal offer loi psa om property building site acquisition purchase seller closing address loan llc'.split(' '));
+/** Before a number, these make it a count: "our 5 main tenants", "top 10 industrial tenants". */
+const COUNT_BEFORE = new Set('our my top bottom next last first all these those have has had own are were be other'.split(' '));
+const isYear = (w: string | undefined): boolean => /^(?:19|20)\d\d$/.test(w ?? '');
+/** What people describe by calendar year. "2025 Main" is only ever an address. */
+const BY_YEAR = new Set('market industrial warehouse commercial office retail flex logistics'.split(' '));
+/** On a street that is an ordinary word, is this bare number and word something else: a count, or a calendar year?
+ *  Only what clearly is; anything unclear is the address. `next` is the word after, `raw` the number as typed. */
+function isChance(raw: string, street: string, before: string, next: string): boolean {
+  if (/^20[23]\d$/.test(raw)) return BY_YEAR.has(street) && next !== '' && !ADDRESS_CUE.has(next) && !['at', 'on', 'is'].includes(before); // "2025 market rents"
+  const n = Number(raw);
+  const spelled = !/^\d/.test(raw);
+  if (!spelled && n > 99) return false;
+  const things = /[^s]s$/.test(next) && next !== 'is' && next !== 'was'; // "tenants", "risks"
+  if (things) return spelled || COUNT_BEFORE.has(before) || (before === 'the' && n <= 12);
+  return !ADDRESS_CUE.has(next) && (spelled || n <= 12) && (before === 'our' || before === 'top'); // "our 5 industrial to our 3 flex"
+}
+
+interface Line { from: number; to: number; rest: string; words: string[]; suffixed: boolean; suffix: string; dir: string }
 
 /** House number or range plus street name or route, run together, so an exact address is caught even with a one-digit number. */
 function lines(t: string[]): Line[] {
@@ -153,7 +191,7 @@ function lines(t: string[]): Line[] {
     if (!isNumber(number)) return [];
     const { street, to } = houseList(p, i);
     const line = (end: number): Line =>
-      ({ from: Number(number), to, rest: fold(p.slice(street, end).join('')), words: p.slice(street, end), suffixed: isSuffix(p, end), dir: directionsIn(t, at[i]!, at[end - 1]!).all });
+      ({ from: Number(number), to, rest: fold(p.slice(street, end).join('')), words: p.slice(street, end), suffixed: isSuffix(p, end), suffix: suffixAt(p, end), dir: directionsIn(t, at[i]!, at[end - 1]!).all });
     if (p[street] === 'highway' && isNumber(p[street + 1])) return [line(street + 2)];
     let end = street;
     if (LEAD.has(p[end] ?? '') && streetName(p[end + 1])) end++;
@@ -173,30 +211,38 @@ function scan(t: string[]): Scan {
 
 const AREA = new Set('sf sqft rsf psf square sq feet ft acre acres'.split(' '));
 /** Does the text give one of these numbers with its street? An address in `open` (owned or public) is excused only
- *  as itself: the same ends, and the direction it is written with, or the one the deal has too. */
-function hasLine({ t, p, at, spots }: Scan, want: Line[], open: Line[] = []): boolean {
+ *  as itself: the same ends, a street type that is not the deal's instead, and the direction it is written with, or the one the deal has too. */
+function hasLine({ t, p, at, spots }: Scan, want: Line[], open: Line[] = [], asked = false): boolean {
   // A direction after the address can belong to the sentence ("4410 S Sample St, east side"), unless it is the deal's.
-  const excused = (l: Line, from: number, to: number, dir: { all: string; before: string }): boolean =>
-    open.some((o) => o.rest === l.rest && [from, to].every((x) => x === o.from || x === o.to)
+  // An owned "4410 Sample Ct" excuses "4410 Sample Rd" only for a deal that is not itself on Sample Rd.
+  const excused = (l: Line, from: number, to: number, dir: { all: string; before: string }, suffix: string): boolean =>
+    open.some((o) => o.rest === l.rest && (o.suffix === '' || l.suffix === '' || o.suffix === l.suffix || o.suffix === suffix) && [from, to].every((x) => x === o.from || x === o.to)
       && (o.dir === dir.all || o.dir === l.dir || (o.dir === dir.before && (dir.before !== '' || dir.all !== l.dir))));
   return spots.some(({ i, from, to, street }) => {
     return want.some((l) => {
       if (from > l.to || to < l.from) return false;
+      const common = l.words.length > 0 && l.words.every((w) => COMMON_STREET.has(w));
       // Each start is tried, because a letter can be a unit or the street itself ("4410B St Sample", "4410 B St").
       for (let s = i + 1; s <= (/^[a-z]$/.test(p[street] ?? '') ? street + 1 : street); s++) {
         let end = s;
         let said = fold(p[s] ?? '');
         while (said.length < l.rest.length && end + 1 < p.length && end < s + 8) said = fold(said + p[++end]!);
         if (/\d$/.test(l.rest) ? said !== l.rest : !said.startsWith(l.rest)) continue;
-        return !excused(l, from, to, directionsIn(t, at[i]!, at[end]!));
+        if (asked && !isSuffix(p, end + 1)) {
+          if (p[i - 1] === 'q' && from <= 4) continue; // "Q3 market rents"
+          if (isYear(p[i]) && from !== l.from && from !== l.to) continue; // a year inside the deal's range
+          if (common && isChance(t[at[i]!]!, said, t[at[i]! - 1] ?? '', p[end + 1] ?? '')) continue;
+        }
+        return !excused(l, from, to, directionsIn(t, at[i]!, at[end]!), suffixAt(p, end + 1));
       }
       // The number after the street: "IC_Sample4410", "Sample Rd 4410". Not "9 Sample Rd, 4410 SF", an area, or a
       // year that only falls inside the deal's range.
-      if (/\d$/.test(l.rest) || AREA.has(p[i + 1] ?? '') || (/^(?:19|20)\d\d$/.test(p[i]!) && from !== l.from && from !== l.to)) return false;
+      if (/\d$/.test(l.rest) || AREA.has(p[i + 1] ?? '') || (isYear(p[i]) && from !== l.from && from !== l.to)) return false;
+      if (asked && common && !isSuffix(p, i - 1) && (from < 100 || isYear(p[i]))) return false; // "our main 5", "market 2025"
       let start = isSuffix(p, i - 1) ? i - 2 : i - 1;
       let before = fold(p[start] ?? '');
       while (before.length < l.rest.length && start > 0) before = fold(p[--start]! + before);
-      return before === l.rest && !isNumber(p[start - 1]) && !excused(l, from, to, directionsIn(t, Math.max(-1, at[start]! - 2), at[i]!));
+      return before === l.rest && !isNumber(p[start - 1]) && !excused(l, from, to, directionsIn(t, Math.max(-1, at[start]! - 2), at[i]!), suffixAt(p, i - 1));
     });
   });
 }
@@ -323,18 +369,43 @@ function bareName(name: string, isTown: (x: string) => boolean, state: boolean):
 
 const ALIAS = /^(?:f\/?k\/?a|a\/?k\/?a|d\/?b\/?a|formerly)\.?\s+/i;
 
+/** What people put between the parts of a title: "A — B", "A- B", "A @ B", "A [B]", "A • B". */
+const TITLE_SPLIT = /\s[-–—/]+\s|\s-+|-+\s|[–—―−|()[\]\n:;•@~]/;
+const PICTURE = /(?![©®™])\p{Extended_Pictographic}\p{M}*/gu;
+/** A title part made only of these says where a deal stands or who sent it: "LOI - Kestrel Ridge", "CBRE - Kestrel Ridge". */
+const NOTE = new Set(('note loi psa om ic im dd uw nda dead active closed closing passed pass pursuing won lost hot new priority urgent draft confidential prospect pipeline under contract ' +
+  'review offer bid bids tour off market on listed listing marketed hold watch sale lease leased leaseback package auction update revised vacant ' +
+  'tract parcel lot phase building bldg').split(' '));
+const isNote = (part: string): boolean => tokens(part).every((w) => NOTE.has(w) || /^\d/.test(w) || w.length === 1);
+/** The whole part, because "Newmark Building" and "Wakefield" are names. */
+const isBroker = (part: string): boolean => /^(?:cbre|jll|colliers|newmark|nai|cushman(?: (?:and )?wakefield)?|avison young|marcus (?:and )?millichap|lee (?:and )?associates)$/.test(phrase(part));
+/** Ordinary words that also open a place: "Downtown Newtown", "Big Box Newtown". */
+const ORDINARY = new Set('big box shop shops downtown uptown midtown historic airport brewery hub suburban urban rural river lake last mile grove'.split(' '));
+/** "Grove City", "Eastern Shore": more likely a place than a deal's name. */
+const PLACE_END = /\b(?:city|town|village|heights|springs|falls|beach|shore|county|township|hills|valley)$/i;
+/** A size is not part of a name: "120,000 SF", "4.5 acres". */
+const isSize = (part: string): boolean => /^[\d.]+\s*k?\s*(?:sf|sq\.? ?ft\.?|rsf|acres?|ac)\b/i.test(part);
+
 /**
  * The deal's own name without its place: "Kestrel Center" for "Kestrel Center — Exampleville, OH", "Kestrel" for
  * "Project Kestrel". These may refuse a question (tools.ts namedIn), so nothing is shortened further here: "Kestrel"
  * for "Kestrel Center" is in shortDealNames. A part that is only common words ("Industrial") or only a confirmed
- * town is left out. `towns` is titleTowns.
+ * town is left out. `towns` is titleTowns. `location` is the deal's own address: the town before its state is a town
+ * for this deal only, because a new deal is often the first one in its town.
  */
-export function titleNames(name: string, towns: ReadonlySet<string>): string[] {
+export function titleNames(name: string, towns: ReadonlySet<string>, location: string | null = null): string[] {
+  const here = new Set(townsAt(location ?? ''));
   const distinct = (x: string): boolean => tokens(x).some((w) => telling(w) && !COMMON_NAME.has(w));
-  const known = (x: string | undefined): boolean => x !== undefined && towns.has(phrase(x));
+  const known = (x: string | undefined): boolean => x !== undefined && (towns.has(phrase(x)) || here.has(phrase(x)));
+  /** Has a word that is more than a description: "Kestrel Ridge", not "Corporate Campus". */
+  const own = (x: string): boolean => tokens(x).some((w) => telling(w) && !DESCRIPTOR.has(w) && !PLAIN.has(w) && !NOTE.has(w));
+  /** Two such words: enough to stand as a name when no separator or confirmed town marks it off. */
+  const several = (x: string): boolean => !PLACE_END.test(x) && tokens(x).filter((w) => own(w) && !ORDINARY.has(w)).length > 1;
+  /** Only says whose or where: "Acme HQ", "Newtown Portfolio". The name is then in the next part. */
+  const isLabel = (x: string): boolean => /\b(?:hq|headquarters)$/i.test(x) || known(tokens(x).filter((w) => !DESCRIPTOR.has(w)).join(' '));
   // Commas join a name ("Smith, Jones Portfolio") as often as they end one, so they split only before a town or street.
-  const groups = name.split(/\s[-–—/]\s|[–—|()\n:]/).filter((g) => g.trim()).map((g, i) => {
-    let raw = g.split(',').map((x) => x.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  const groups = name.replace(/(\d),(?=\d{3}(?!\d))/g, '$1').replace(/^\s*\*([^*]*)\*/, (_, x: string) => (isNote(x) ? '' : x)).replace(/\*/g, ' ').replace(PICTURE, ' | ').split(TITLE_SPLIT).filter((g) => g.trim()).map((g, i) => {
+    let raw = g.split(',').map((x) => x.replace(/\s+/g, ' ').trim()).filter((x, j) => x !== '' && !(j > 0 && isSize(x)));
     const street = raw.findIndex((x, j) => j > 0 && numberedStreet(x));
     const had = raw.length;
     if (street > 0) raw = raw.slice(0, street);
@@ -343,20 +414,32 @@ export function titleNames(name: string, towns: ReadonlySet<string>): string[] {
     const end = raw.at(-1);
     if (end && STATE_END.test(end) && !/\d/.test(end)) { raw[raw.length - 1] = end.replace(STATE_END, ''); tail = true; }
     const town = raw.at(-1);
-    if (raw.length > 1 && (known(town) || (tail && town && townLike(town)))) raw.pop();
+    // "Kestrel Ridge, Hilliard" where nothing confirms Hilliard: two words before it are a name on their own.
+    if (raw.length > 1 && town && (known(town) || (townLike(town) && (tail || several(raw.slice(0, -1).join(', ')))))) { raw.pop(); tail = false; }
+    // "Kestrel Ridge Exampleville OH", "Kestrel Ridge in Exampleville": the same place with no separator.
+    const words = raw.join(', ').split(' ');
+    for (const n of [3, 2, 1]) {
+      const rest = words.slice(0, -n).join(' ').replace(/,?\s+(?:in|at|near)$/i, '').replace(/,$/, '');
+      const place = words.slice(-n).join(' ');
+      if (words.length > n && known(place) && several(rest) && (tail || here.has(phrase(place)))) { raw = [rest]; tail = false; break; }
+    }
     const text = raw.join(', ');
     // A lone part before a state may be the town or, when the title opens with the town, the name.
     return { text: text.replace(ALIAS, ''), town: raw.length === 1 && known(text), maybe: raw.length === 1 && tail && townLike(text), alias: ALIAS.test(text) };
   });
-  const usable = groups.filter((g) => distinct(g.text));
+  const all = groups.filter((g) => distinct(g.text));
+  const said = all.some((g) => !isNote(g.text)) ? all.filter((g) => !isNote(g.text)) : all;
+  const usable = said.some((g) => !isBroker(g.text) && !g.town) ? said.filter((g) => !isBroker(g.text)) : said;
   const others = usable.filter((g) => !g.town);
   const sure = others.filter((g) => !g.maybe);
   const isNamed = (x: string): boolean => tokens(x).some((w) => PLACE_NOUN.has(w) || PROPERTY_NOUN.has(w));
-  let pick = sure.filter((g, i) => i === 0 || g.alias || isNamed(g.text) || numberedStreet(sure[i - 1]!.text));
+  let pick = sure.filter((g, i) => i === 0 || g.alias || isNamed(g.text) || (several(g.text) && isLabel(sure[i - 1]!.text)) || numberedStreet(sure[i - 1]!.text));
   // Nothing certain but a street or a town: the uncertain part is then the only name there is.
   if (pick.every((g) => numberedStreet(g.text)) && (pick.length > 0 || groups[0]?.town || groups[0]?.maybe)) pick = [...pick, ...others.filter((g) => g.maybe)];
   if (pick.length === 0 && groups[0]?.town && groups.slice(1).some((g) => g.town)) pick = usable.slice(0, 1);
-  const terms = pick.flatMap((g) => [g.text, g.text.replace(/^project\s+/i, '').replace(/,?\s+(?:llc|lp|inc|corp|co)\.?$/i, '')]);
+  // "Kestrel Ridge & Falcon Point" is asked about by either name, and "&" is also typed "and".
+  const pair = (x: string): string[] => (/[&+]/.test(x) ? [x.replace(/\s*[&+]\s*/g, ' and '), ...(x.split(/\s*[&+]\s*/).every(several) ? x.split(/\s*[&+]\s*/) : [])] : []);
+  const terms = pick.flatMap((g) => [g.text, ...pair(g.text), g.text.replace(/^project\s+/i, '').replace(/,?\s+(?:llc|lp|inc|corp|co)\.?$/i, '')]);
   const out = [...new Set(terms)].filter((x) => x !== name && distinct(x));
   if (out.length > 0) return out;
   // No distinct word ("Route 50 Flex", "GE Building", "Southwest Business Park"): the whole phrase, exactly.
@@ -380,7 +463,7 @@ export function shortDealNames(d: Deal, confirmed: ReadonlySet<string>): string[
   const towns = townsOf(d, confirmed);
   const here = new Set([...towns, ...townsAt(d.location ?? '')]);
   // Commas join a name ("Smith, Jones Portfolio") as often as they end one, so they split only before a town or street.
-  const groups = d.name.split(/\s[-–—/]+\s|[–—|()[\]\n:;•@]/).filter((g) => g.trim()).flatMap((g, i) => {
+  const groups = d.name.replace(PICTURE, ' | ').split(TITLE_SPLIT).filter((g) => g.trim()).flatMap((g, i) => {
     let raw = g.split(',').map((x) => x.replace(/\s+/g, ' ').trim()).filter(Boolean);
     const street = raw.findIndex((x, j) => j > 0 && numberedStreet(x));
     const had = raw.length;
@@ -461,8 +544,9 @@ export interface StreetMatcher {
   prose: (text: string | null) => boolean;
   /** For a QUESTION or a document: the exact number (or one in the deal's range) and street, or the street with a
    *  suffix ("the Sample Rd deal"). An address or street that `shared` texts (owned properties, public deals) also
-   *  have does not count; a town or building name of theirs is not a street. */
-  spoken: (text: string, shared: readonly string[]) => boolean;
+   *  have does not count; a town or building name of theirs is not a street. `question` (the default) also lets
+   *  ordinary wording through ("our 5 main tenants" is not 5 Main St); documents and typed names are read strictly. */
+  spoken: (text: string, shared: readonly string[], question?: boolean) => boolean;
 }
 
 const SAME: Record<string, string> = Object.fromEntries(('road rd,street st,avenue ave av,drive dr,boulevard blvd,parkway pkwy,lane ln,court ct,place pl,circle cir,terrace ter,trail trl,square sq,' +
@@ -472,9 +556,11 @@ const SAME: Record<string, string> = Object.fromEntries(('road rd,street st,aven
 export const labelKey = (label: string): string => tokens(label).map((w) => SAME[w] ?? w).join(' ');
 
 /** `names` is what can be read as the street's name, run together: "branch" and "redbranch" for "9050 Red Branch Rd". */
-interface Street { names: string[]; full: string }
+interface Street { names: string[]; full: string; suffix: string; plural: boolean; verb: boolean; cue: boolean }
 /** Common words that are part of a street's name when a suffix follows: "Kestrel Industrial Pkwy", "Kestrel Business Park Dr". */
 const NAME_PART = new Set('industrial flex warehouse business park center centre'.split(' '));
+/** After these a street type is a verb: "Does industrial drive our returns?" */
+const HELPER = new Set('does do did can could will would should may might'.split(' '));
 /** Streets in one address part: the words before a suffix, with Mount and Saint folded. */
 const streetsIn = (t: string[]): Street[] => t.flatMap((last, i) => {
   if (last.length < 2 || isNumber(last) || !isSuffix(t, i + 1)) return [];
@@ -482,8 +568,20 @@ const streetsIn = (t: string[]): Street[] => t.flatMap((last, i) => {
   while (streetName(t[from - 1]) || NAME_PART.has(t[from - 1] ?? '')) from--;
   if (LEAD.has(t[from - 1] ?? '')) from--;
   const names = Array.from({ length: i - from + 1 }, (_, k) => fold(t.slice(i - k, i + 1).join('')));
-  return [{ names, full: names.at(-1)! }];
+  return [{ names, full: names.at(-1)!, suffix: suffixAt(t, i + 1), plural: t[i + 1]!.endsWith('s'), verb: t.slice(Math.max(0, from - 1), i).some((w) => HELPER.has(w)), cue: ADDRESS_CUE.has(t[i + 2] ?? '') }];
 });
+
+/** Street types that are also everyday words. "How does Easton run?" is not about Easton Rd. */
+const EVERYDAY_TYPE = new Set('run way place row path loop square'.split(' '));
+const VERB_TYPE = new Set('drive run way place row loop path court circle square'.split(' '));
+/** Can a street in this text be this street of a deal? In a question, not when the words are more likely ordinary ones. */
+function sameStreet(asked: Street, deal: Street, question: boolean): boolean {
+  const name = deal.names.filter((n) => asked.names.includes(n));
+  if (name.length === 0) return false;
+  if (!question || asked.cue) return true;
+  if (VERB_TYPE.has(asked.suffix) && (asked.plural || asked.verb)) return false; // "which market drives NOI"
+  return asked.suffix === deal.suffix || (!EVERYDAY_TYPE.has(asked.suffix) && !name.every((n) => COMMON_STREET.has(n)));
+}
 
 const COMPASS: Record<string, string> = { n: 'north', s: 'south', e: 'east', w: 'west', ne: 'northeast', nw: 'northwest', se: 'southeast', sw: 'southwest' };
 /** "W Sample Rd" as "Westsample Rd", because some street names open with a direction and are typed either way. */
@@ -516,7 +614,7 @@ export function streetMatcher(snapshot: PortfolioSnapshot): StreetMatcher {
     return { words: new Set(each.flatMap((k) => [...k.words])), numbers: new Set(each.flatMap((k) => [...k.numbers])), places: parts.map((p) => ({ lines: read(p, lines), streets: read(p, streetsIn) })) };
   });
   type Known = (typeof deals)[number];
-  const givesLine = (text: Reading<Scan>, d: Known, open: Line[] = []): boolean => d.places.some((p) => either(text, p.lines, (a, b) => hasLine(a, b, open)));
+  const givesLine = (text: Reading<Scan>, d: Known, open: Line[] = [], asked = false): boolean => d.places.some((p) => either(text, p.lines, (a, b) => hasLine(a, b, open, asked)));
   const touches = (t: string[]): boolean => {
     const mine = keys(t);
     const text = read(t, scan);
@@ -531,22 +629,26 @@ export function streetMatcher(snapshot: PortfolioSnapshot): StreetMatcher {
       const rest = t.filter((w) => !mine.has(w));
       return touches(rest) || (rest.some((w) => DIRECTION.has(w) || SUFFIX.has(w)) && deals.some((d) => givesLine(read(t, scan), d)));
     },
-    spoken: (text, sharedTexts) => {
+    spoken: (text, sharedTexts, question = true) => {
       if (deals.length === 0) return false;
       const t = tokens(text);
       const open = sharedTexts.flatMap((x) => partsOf(x).map(tokens));
       const openBoth = open.flatMap((x) => [x, joined(x)]);
       const openLines = openBoth.flatMap(lines);
       // "9 Sample, Exampleville" has no suffix, but its numbered street is a street all the same.
-      const openStreets = [...openBoth.flatMap(streetsIn).map((x) => x.full), ...openLines.filter((l) => !l.suffixed).map((l) => fold(l.words.filter((w) => !openTowns.has(w)).join('')))].filter(Boolean);
+      const openStreets = [
+        ...openBoth.flatMap(streetsIn),
+        ...openLines.filter((l) => !l.suffixed).map((l) => ({ full: fold(l.words.filter((w) => !openTowns.has(w)).join('')), suffix: '' })),
+      ].filter((o) => o.full !== '');
       const said = read(t, streetsIn);
       const spots = read(t, scan);
-      // Excused when it ends with a shared street, unless the deal's own longer street says more ("Old Sample Rd").
+      // Excused when it ends with a shared street, unless the deal's own longer street says more ("Old Sample Rd"), or
+      // the type of street written is the deal's and not the shared one's (Sample Rd against an owned Sample Ct).
       const excused = (x: Street, deal: Street[]): boolean =>
-        openStreets.some((o) => x.full.endsWith(o) && !deal.some((y) => y.full.length > o.length && x.full.endsWith(y.full)));
-      const onStreet = (mine: Street[], deal: Street[]): boolean =>
-        mine.some((x) => deal.some((y) => y.names.some((n) => x.names.includes(n))) && !excused(x, deal));
-      return deals.some((d) => givesLine(spots, d, openLines) || d.places.some((p) => either(said, p.streets, onStreet)));
+        openStreets.some((o) => x.full.endsWith(o.full) && !deal.some((y) => y.full.length > o.full.length && x.full.endsWith(y.full))
+          && (o.suffix === '' || o.suffix === x.suffix || !deal.some((y) => y.suffix === x.suffix && sameStreet(x, y, question))));
+      const onStreet = (mine: Street[], deal: Street[]): boolean => mine.some((x) => deal.some((y) => sameStreet(x, y, question)) && !excused(x, deal));
+      return deals.some((d) => givesLine(spots, d, openLines, question) || d.places.some((p) => either(said, p.streets, onStreet)));
     },
     prose: (text) => {
       if (!text || deals.length === 0) return false;

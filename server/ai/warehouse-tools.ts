@@ -639,15 +639,25 @@ function insurance(r: Run): ToolResult {
   }
   // The engine reads a blank or negative premium as 0; say "not on file" instead of quoting $0.
   const noPremium = new Set((r.db.prepare('SELECT id FROM property_insurance_policies WHERE premium_annual IS NULL OR premium_annual < 0').all() as Array<{ id: number }>).map((x) => String(x.id)));
+  // The register has no status column; the workbook's own row says a policy was cancelled. A replacement can share the
+  // line and the dates, so the policy number decides, and without one every row of that term must be cancelled.
+  const inWorkbook = r.ctx.snapshot.insurance ?? [];
+  const cancelled = new Set((r.db.prepare('SELECT id, property_id AS k, policy_number AS n, expiration_date AS e FROM property_insurance_policies').all() as Array<{ id: number; k: string; n: string | null; e: string | null }>)
+    .filter((x) => {
+      const term = inWorkbook.filter((p) => p.id === x.k && (p.expires ?? null) === x.e);
+      const same = term.filter((p) => x.n !== null && p.policyNo === x.n);
+      const rows = same.length > 0 ? same : term;
+      return rows.length > 0 && rows.every((p) => p.status === 'Cancelled');
+    }).map((x) => String(x.id)));
   const count = (f: (p: (typeof policies)[number]) => boolean): number => policies.filter(f).length;
   const shown = cap(policies, 40);
   return {
     data: {
-      basis: 'Policy register, latest term on file for each policy, which may have expired. Premiums and insured values are the amounts on the policy, not scaled to Oxford-share. The benchmark is the own-book median, not a market rate; premiumVsMedianUsd is positive above it and negative below, and is dispersion, not promised savings.',
+      basis: 'Policy register, latest term on file for each policy, which may have expired. A policy the current workbook marks cancelled says renewal "cancelled", whatever its expiry date. Premiums and insured values are the amounts on the policy, not scaled to Oxford-share. The benchmark is the own-book median, not a market rate; premiumVsMedianUsd is positive above it and negative below, and is dispersion, not promised savings.',
       asOf: rep.asOf,
       totalPremiumUsd: usd(policies.reduce((sum, p) => sum + p.premium, 0)),
-      totalCovers: { policies: policies.length, expired: count((p) => p.renewalBucket === 'expired'), expiryUnknown: count((p) => p.renewalBucket === 'unknown'), premiumNotOnFile: count((p) => noPremium.has(p.policyId)), insuredValueNotOnFile: count((p) => p.tiv === null) },
-      totalNote: 'The total counts any expired terms, and any premium not on file as zero; see totalCovers.',
+      totalCovers: { policies: policies.length, cancelled: count((p) => cancelled.has(p.policyId)), expired: count((p) => p.renewalBucket === 'expired'), expiryUnknown: count((p) => p.renewalBucket === 'unknown'), premiumNotOnFile: count((p) => noPremium.has(p.policyId)), insuredValueNotOnFile: count((p) => p.tiv === null) },
+      totalNote: 'The total counts any cancelled policies and expired terms, and any premium not on file as zero; see totalCovers.',
       coverage: INSURANCE_COVERAGE,
       ...without(r, raw === '' ? null : ids, new Set(policies.map((p) => p.propertyId ?? '')), 'noMatchedPolicyFor'),
       medianCovers: 'Unexpired property and package policies only; do not hold another policy type against it.',
@@ -656,7 +666,7 @@ function insurance(r: Run): ToolResult {
         const blank = noPremium.has(p.policyId);
         return {
           property: nameFor(p), type: clean(p.policyType), carrier: clean(p.carrier), premiumUsd: blank ? 'not on file' : usd(p.premium), insuredValueUsd: usd(p.tiv),
-          ratePer100: blank ? null : psf(p.ratePer100Tiv), daysToExpiry: p.daysToExpiry, renewal: p.renewalBucket, premiumVsMedianUsd: blank || !median ? null : usd(p.excessPremiumVsMedian),
+          ratePer100: blank ? null : psf(p.ratePer100Tiv), daysToExpiry: p.daysToExpiry, renewal: cancelled.has(p.policyId) ? 'cancelled' : p.renewalBucket, premiumVsMedianUsd: blank || !median ? null : usd(p.excessPremiumVsMedian),
         };
       }),
       ...(shown.truncated ? { truncated: shown.truncated } : {}),

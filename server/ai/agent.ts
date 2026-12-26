@@ -409,8 +409,9 @@ export async function runAgent(opts: AgentOptions): Promise<void> {
         return;
       }
       // "Kestrel Ridge" for "Kestrel Ridge — Exampleville, OH". From the snapshot's own flags, so it covers the mirror.
-      const named = confidentialScope(tightenForToolCall(snapshot, opts.dealClaimed)).namedIn;
-      if (freeText.some((t) => named(t))) {
+      // Passages in freeText were already read strictly (namedIn) when they came in.
+      const asked = confidentialScope(tightenForToolCall(snapshot, opts.dealClaimed)).askedAbout;
+      if (freeText.some((t) => asked(t))) {
         await emit({ type: 'error', message: 'Refusing to send: the question or conversation names a confidential deal or its address. The request was stopped before reaching the API.' });
         return;
       }

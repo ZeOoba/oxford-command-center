@@ -34,6 +34,8 @@ const STATUS_LABELS: Array<[RegExp, string]> = [
   [/\b(?:int(?:erest)? only|io)\b/, 'interest only'], [/\bamortizing\b/, 'amortizing'], [/\bballoon\b/, 'balloon'], [/\bclosed end\b/, 'closed end'],
   [/\bconstruction\b/, 'construction'], [/\bbridge\b/, 'bridge'], [/\bdemand\b/, 'demand'],
 ];
+/** Words around a loan type that change nothing about it. Anything else in the cell is pointed to, never dropped. */
+const PLAIN_WORDS = /\b(?:active|loan|note|mortgage|payment|payments|only|fixed|rate|term|current)\b|[^a-z0-9]+/g;
 const STARTS_KNOWN = /^(?:int(?:erest)? only|io|amortizing|balloon|closed end|construction|bridge|demand|active)\b/;
 
 /** The status in words from this list only. The workbook cell is typed text and can carry a note, so an outside
@@ -47,8 +49,11 @@ export function loanStatusLabel(status: string | null): string | null {
   if (KNOWN_TERMINAL_PATTERN.test(text)) return 'unclear, may have ended; the Debt screen shows it as typed';
   const types = STATUS_LABELS.filter(([re]) => re.test(text)).map(([, label]) => label);
   // After "Active" a type can be negated or over ("Active - no balloon"), so it is not taken as the loan's type.
-  if (text.startsWith('active')) return types.length > 0 ? 'active; more is typed on the Debt screen' : 'active';
-  return types.length > 1 ? 'more than one term typed; the Debt screen shows it as typed' : types[0]!;
+  if (text.startsWith('active')) return text.replace(PLAIN_WORDS, '') !== '' ? 'active; more is typed on the Debt screen' : 'active';
+  if (types.length > 1) return 'more than one term typed; the Debt screen shows it as typed';
+  // "Amortizing - in default" is not just "amortizing".
+  const rest = STATUS_LABELS.reduce((t, [re]) => t.replace(new RegExp(re.source, 'g'), ' '), text).replace(PLAIN_WORDS, '');
+  return rest === '' ? types[0]! : `${types[0]!}; more is typed on the Debt screen`;
 }
 
 /** The loan obligation has ended, so it is not debt. */

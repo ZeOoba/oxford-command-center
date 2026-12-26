@@ -315,6 +315,23 @@ describe('warehouse tools: registers and safety', () => {
     );
   });
 
+  it('a policy the workbook marks cancelled is never shown as in force, and only that term is', () => {
+    const at = (status: string, expires: string) => ({ snapshot: { ...snapshot(), insurance: [{ id: 'alpha', status, expires }] } as unknown as PortfolioSnapshot });
+    type D = { totalPremiumUsd: number; totalCovers: { cancelled: number }; byExpiry: Array<{ renewal: string }> };
+    const read = (...x: Parameters<typeof at>) => run('get_insurance', { property: 'alpha' }, at(...x)).data as D;
+    expect(read('Cancelled', '2027-01-01')).toMatchObject({ totalPremiumUsd: 5000, totalCovers: { cancelled: 1 }, byExpiry: [{ renewal: 'cancelled' }] });
+    for (const d of [read('Current', '2027-01-01'), read('Cancelled', '2026-01-01')]) {
+      expect(d.totalCovers.cancelled).toBe(0);
+      expect(d.byExpiry[0]!.renewal).not.toBe('cancelled');
+    }
+    // A replacement under the same line and dates: the number says which one was cancelled.
+    const row = { id: 'alpha', expires: '2027-01-01' };
+    const pair = (a: unknown, b: unknown) => (run('get_insurance', { property: 'alpha' }, { snapshot: { ...snapshot(), insurance: [a, b] } as unknown as PortfolioSnapshot }).data as D).totalCovers.cancelled;
+    expect(pair({ ...row, policyNo: 'P0', status: 'Cancelled' }, { ...row, policyNo: 'P1', status: 'Current' })).toBe(0);
+    expect(pair({ ...row, policyNo: 'P1', status: 'Cancelled' }, { ...row, policyNo: 'P2', status: 'Current' })).toBe(1);
+    expect(pair({ ...row, policyNo: null, status: 'Cancelled' }, { ...row, policyNo: null, status: 'Current' })).toBe(0);
+  });
+
   it('bills paid from lender escrow carry the warning in every tool that quotes NOI', () => {
     const batch = (db.prepare(`SELECT id FROM import_batches WHERE property_id = 'alpha' AND period_start = '2025-01-01'`).get() as { id: number }).id;
     withRows(

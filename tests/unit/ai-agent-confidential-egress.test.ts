@@ -547,21 +547,76 @@ describe('everyday names of a deal titled "Name — City, ST"', () => {
     const ACTIVE_MORE = 'active; more is typed on the Debt screen';
     const SEVERAL = 'more than one term typed; the Debt screen shows it as typed';
     const statuses: Array<[string | null, string | null]> = [
-      ['Interest Only; payoff when Kestrel Ridge closes', 'interest only'], ['Balloon - see Sample deal', 'balloon'], ['Amortizing', 'amortizing'], ['IO', 'interest only'], ['Int Only', 'interest only'],
+      ['Interest Only; payoff when Kestrel Ridge closes', 'interest only; more is typed on the Debt screen'], ['Balloon - see Sample deal', 'balloon; more is typed on the Debt screen'],
+      ['Amortizing - in default', 'amortizing; more is typed on the Debt screen'], ['Active - in default', ACTIVE_MORE], ['Interest Only Loan', 'interest only'], ['Interest Only (IO)', 'interest only'], ['Active Loan', 'active'], ['Amortizing (current)', 'amortizing'], ['Amortizing', 'amortizing'], ['IO', 'interest only'], ['Int Only', 'interest only'],
       ['Refinanced with Sample proceeds', 'ended (paid off, refinanced or similar)'], ['Waiting on Sample', 'other; the Debt screen shows it as typed'], ['Closed-End', 'closed end'], [null, null],
       ['Int Only - Paid Off 2025', 'ended (paid off, refinanced or similar)'], ['Balloon paid off', UNCLEAR], ['Bridge (repaid)', UNCLEAR], ['Active - refinanced 2025', UNCLEAR],
-      ['IO expired 2025; amortizing', SEVERAL], ['Amortizing, balloon 2027', SEVERAL], ['Active, interest only', ACTIVE_MORE], ['Active - no balloon', ACTIVE_MORE], ['Active - IO period expired', ACTIVE_MORE], ['Balloon Due Feb-27', 'balloon'], ['Active', 'active'], [' ', null],
+      ['IO expired 2025; amortizing', SEVERAL], ['Amortizing, balloon 2027', SEVERAL], ['Active, interest only', ACTIVE_MORE], ['Active - no balloon', ACTIVE_MORE], ['Active - IO period expired', ACTIVE_MORE], ['Balloon Due Feb-27', 'balloon; more is typed on the Debt screen'], ['Active', 'active'], [' ', null],
     ];
     s.loans = statuses.map(([status], i) => ({ ...collisionLoan(), id: `l${i}`, name: `Loan ${i}`, status })) as never;
     const d = runTool('get_loans', s, {}).data as { loans: Array<{ status: string | null }> };
     expect(d.loans.map((l) => l.status)).toEqual(statuses.map(([, want]) => want));
   });
 
+  it.each([
+    ['Kestrel Ridge acquisition loan', true], ['4410 Sample Rd bridge', true], ['4410 Sample LLC', true], ['Loan on 29000 Information Lane, Easton MD', false], ['Kestrel Point Distribution Loan', false],
+  ])('a loan and a bank account named "%s": withheld is %s, and the amounts stay', (name, withheld) => {
+    const s = kestrel();
+    s.deals = [{ ...s.deals[0]!, name: 'Kestrel Ridge — Exampleville, OH', shortName: 'Kestrel', location: '4410 Sample Rd, Exampleville, OH' }];
+    s.loans = [{ ...collisionLoan(), name, counterparty: name }] as never;
+    s.cash = { ...s.cash, largestEntity: name, entities: [{ id: 'e1', entity: name, currentBalance: 1_234_567, pctOfPortfolio: 0.9, trend: null }] } as never;
+    s.dataQuality = [{ severity: 'warning', entity: 'debt', field: 'debt.basis.loan.l1', issue: `${name}: $1 on the loan schedule is counted` }] as never;
+    for (const tool of ['get_loans', 'get_cash_position', 'get_alerts', 'get_portfolio_summary', 'search_entities']) {
+      const r = runTool(tool, s, { query: name.toLowerCase() });
+      if (withheld) expect(egressText(r), tool).not.toContain(name);
+      else expect(egressText(r), tool).toContain(name);
+    }
+    for (const tool of ['get_loans', 'get_portfolio_summary']) expect((runTool(tool, s, {}).data as { debtBasisFlags: string[] }).debtBasisFlags, tool).toHaveLength(1);
+    for (const tool of ['get_loans', 'get_cash_position']) expect(runTool(tool, s, {}).refs, tool).toHaveLength(withheld ? 0 : 1);
+    expect(egressText(runTool('get_loans', s, {}))).toContain('$1.50M');
+    expect(egressText(runTool('get_cash_position', s, {}))).toMatch(/\$1\.23M/);
+  });
+
+  it('get_alerts says when its list is cut, counts every kind, and lists one kind in full', () => {
+    const s = makeSnap();
+    s.properties = [{ ...s.properties[0]!, id: '29000-information-lane-easton-md' }];
+    s.loans = Array.from({ length: 16 }, (_, i) => ({ ...collisionLoan(), id: `l${i}`, name: `Loan ${i}` })) as never;
+    s.insurance = Array.from({ length: 18 }, (_, i) => ({ id: `ins-29000info-p${i}`, property: 'x', coverage: `Line ${i}`, carrier: null, premium: 1, expires: null, daysToExpiry: null, status: 'Expired', flags: [] })) as never;
+    type A = { count: number; countByCategory: Record<string, number>; truncated?: string; alerts: Array<{ category: string }> };
+    const all = runTool('get_alerts', s, {}).data as A;
+    expect(all.alerts).toHaveLength(15);
+    expect(all.truncated).toMatch(new RegExp(`^showing 15 of ${all.count}`));
+    expect(all.countByCategory.insurance).toBe(18);
+    expect(Object.values(all.countByCategory).reduce((a, b) => a + b, 0)).toBe(all.count);
+    const ins = runTool('get_alerts', s, { category: 'insurance' }).data as A;
+    expect(ins.alerts).toHaveLength(18);
+    expect(ins.alerts.every((a) => a.category === 'insurance')).toBe(true);
+    expect(ins.truncated).toBeUndefined();
+    expect(runTool('get_alerts', s, { category: 'nonsense' }).data).toEqual(all);
+  });
+
+  it('property, contact and search lists say when they are cut', () => {
+    const s = makeSnap();
+    s.properties = Array.from({ length: 25 }, (_, i) => ({ ...s.properties[0]!, id: `p${i}`, name: `${i} Owned Way` }));
+    s.counterparties = Array.from({ length: 25 }, (_, i) => ({ ...s.counterparties[2]!, id: `c${i}`, name: `Contact ${i}` }));
+    for (const [tool, input, note] of [['get_property', { query: 'owned' }, 'showing 8 of 25'], ['get_relationships', {}, 'showing 20 of 25'], ['search_entities', { query: 'owned' }, 'showing 20 of 25']] as const) {
+      expect(JSON.stringify((runTool(tool, s, input).data as unknown[]).at(-1)), tool).toContain(note);
+    }
+    expect(JSON.stringify(runTool('get_property', s, { query: '24 owned' }).data)).not.toContain('showing');
+  });
+
+  it('get_leases gives the whole count when its list is cut', () => {
+    const s = makeSnap();
+    s.leases = Array.from({ length: 30 }, (_, i) => ({ id: `t${i}`, tenantName: `Tenant ${i}`, company: null, propertyKey: 'p1', unit: '1', sf: 1, annualRent: 1, monthlyRent: 1, status: 'Active', leaseEnd: null, monthsToExpiry: null, flags: [] })) as never;
+    expect(runTool('get_leases', s, {}).data).toMatchObject({ count: 30, truncated: 'showing 25 of 30' });
+    expect(runTool('get_leases', s, { limit: 30 }).data).not.toHaveProperty('truncated');
+  });
+
   it('a town as short name does not hide the contacts in that town', () => {
     const s = kestrel();
     s.deals = [{ ...s.deals[0]!, name: 'Kestrel Ash — Easton, MD', shortName: 'Easton' }];
     const c = { ...s.counterparties[0]!, links: { properties: ['p1'], loans: [], deals: [], insurance: [] } };
-    s.counterparties = [{ ...c, id: 'a', name: 'A', market: 'Easton, MD' }, { ...c, id: 'b', name: 'B', email: 'x@eastonbank.test' }, { ...c, id: 'c', name: 'C', market: 'Kestrel Ash' }, { ...c, id: 'd', name: 'D', role: 'Counsel on Easton' }];
+    s.counterparties = [{ ...c, id: 'a', name: 'A', market: 'Easton, MD' }, { ...c, id: 'b', name: 'B', email: 'x@eastonbank.test' }, { ...c, id: 'c', name: 'C', market: 'Kestrel Ash' }, { ...c, id: 'e', name: 'E', email: 'leasing@kestrelash.test' }, { ...c, id: 'd', name: 'D', role: 'Counsel on Easton' }];
     expect((runTool('get_relationships', s, {}).data as Array<{ name: string }>).map((x) => x.name)).toEqual(['A', 'B']);
   });
 

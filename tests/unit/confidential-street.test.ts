@@ -133,6 +133,30 @@ describe('titleNames: the names that may refuse a question', () => {
     expect(usesName('KestrelCenter LOI', ['Kestrel Center'])).toBe(true);
     for (const t of ['petty cash', 'Current lease']) expect(usesName(t, ['Ash', 'Rent'])).toBe(false);
   });
+  const AT = '4410 Sample Rd, Newtown, OH 43215';
+  it.each([
+    'Kestrel Ridge, Newtown', 'Kestrel Ridge @ Newtown, OH', 'Kestrel Ridge -- Newtown, OH', 'Kestrel Ridge • Newtown, OH', 'Kestrel Ridge [Newtown, OH]', 'Kestrel Ridge; Newtown, OH', 'Kestrel Ridge- Newtown, OH',
+    'Kestrel Ridge ~ Newtown, OH', 'Kestrel Ridge−Newtown, OH', 'Kestrel Ridge ― Newtown, OH', 'Kestrel Ridge in Newtown, OH', 'Kestrel Ridge Newtown OH', 'Kestrel Ridge Newtown', '*Kestrel Ridge* — Newtown, OH', 'Cushman & Wakefield - Kestrel Ridge', 'Newtown — Kestrel Ridge', 'Newtown: Kestrel Ridge',
+    'LOI - Kestrel Ridge', 'PSA — Kestrel Ridge', 'Dead - Kestrel Ridge', 'Off-Market - Kestrel Ridge, Newtown OH', 'CBRE - Kestrel Ridge - Newtown, OH', 'Tract 1 - Kestrel Ridge', '*NEW* Kestrel Ridge — Newtown, OH',
+    'Kestrel Ridge, 120,000 SF, Newtown, OH', 'Kestrel Ridge \u{1F4CD} Newtown, OH', 'Kestrel Ridge, Hilliard',
+  ])('%s is also called Kestrel Ridge, and nothing else', (name) => expect(titleNames(name, new Set(), AT)).toEqual(['Kestrel Ridge']));
+  it.each([['Acme HQ | Kestrel Ridge | Newtown, OH', 'Kestrel Ridge'], ['Newtown Portfolio — Kestrel Ridge', 'Kestrel Ridge'], ['Kestrel Ridge & Falcon Point — Newtown, OH', 'Falcon Point'], ['Kestrel & Ridge — Newtown, OH', 'Kestrel and Ridge']])(
+    '%s is also called %s', (name, term) => expect(titleNames(name, new Set(), AT)).toContain(term));
+  it('a title that is only the town of the deal adds no name', () => {
+    for (const n of ['Newtown', 'Newtown, OH', 'Newtown OH', 'Newtown — LOI']) expect(titleNames(n, new Set(), AT), n).toEqual([]);
+  });
+  it.each(['Below Market Rents', 'Triple Net', 'Fully Leased', 'Rent Roll', 'Due Diligence', 'Credit Tenant', 'Last Mile', 'Seller Financing', 'Grove City', 'Northern Kentucky', 'Eastern Shore', 'Owner User'])(
+    'a second part "%s" is no name of the deal', (x) => expect(titleNames(`Kestrel Ridge — ${x}`, new Set(), '4410 Sample Rd')).toEqual(['Kestrel Ridge']));
+  it.each(['Downtown Newtown', 'Historic Newtown', 'Airport Newtown OH', 'Big Box Newtown', 'Brewery Newtown OH', 'Logistics Hub Newtown, OH', 'The Shops in Newtown, OH', 'Grove City, Columbus'])(
+    '%s leaves no ordinary word as a name', (n) => {
+      for (const t of ['How is downtown vacancy?', 'historic rents', 'airport tenants', 'big box demand', 'brewery tenants', 'a logistics hub', 'the shops', 'What do we own in Grove City?']) expect(usesName(t, titleNames(n, new Set(), AT)), t).toBe(false);
+    });
+  it.each([['Wakefield — Newtown, OH', 'Wakefield'], ['Newmark — Newtown, OH', 'Newmark'], ['Newmark Building — Kestrel Ridge', 'Newmark Building'], ['Newmark Building — 4410 Sample Rd', 'Newmark Building']])(
+    '%s keeps %s, though a broker has that name', (n, term) => expect(titleNames(n, new Set(), AT)).toContain(term));
+  it('a comma inside a name adds no half of it, and a description is no name', () => {
+    expect(titleNames('Smith, Jones', new Set())).toEqual([]);
+    expect(titleNames('Kestrel — Corporate Campus', new Set())).not.toContain('Corporate Campus');
+  });
   it('keeps a former name', () => expect(titleNames('Zephyr — Exampleville, OH (fka Kestrel)', towns)).toEqual(['Zephyr', 'Kestrel']));
 });
 
@@ -327,6 +351,50 @@ describe('questions and documents', () => {
     for (const q of ['IC memo Sample Rd 2010', 'Budget Sample 2010']) expect(spoken({ location: '2010 Sample Rd, Exampleville, OH' }, q, ['9 Sample Rd']), q).toBe(true);
     expect(spoken({ location: '4410 N Sample St, Exampleville, OH' }, 'NOI at 4410 Sample St N?', ['4410 Sample St, Exampleville'])).toBe(true);
     expect(spoken({ location: '1 Sample Rd, Exampleville, OH' }, 'What is the price on One Sample?', ['9 Sample Rd'])).toBe(true);
+  });
+
+  it.each([
+    ['4410 Industrial Pkwy', 'What is our total industrial square footage?'], ['4410 Industrial Pkwy', 'average rent per industrial square foot'], ['4410 Industrial Pkwy', 'Does industrial drive our returns?'],
+    ['4410 Columbus Pike', 'Columbus square footage'], ['4410 Easton Rd', 'What is the Easton square footage?'], ['4410 Easton Rd', 'How does Easton run?'], ['4410 Warehouse Rd', 'What is the warehouse square footage by market?'],
+    ['4410 Market St', 'Which market drives NOI?'], ['3 Main St', 'What are the three main risks?'], ['5 Main St', 'What are our 5 main tenants?'], ['10 Industrial Dr', 'Top 10 industrial tenants by rent'],
+    ['2000-2050 Market St', 'how did the 2025 market do'], ['2025 Market St', 'how did the 2025 market do'], ['2000-2050 Easton Rd', '2025 Easton NOI'],
+    ['4410 Industrial Dr', 'Does industrial drive our returns?'], ['5 Industrial Dr', 'Compare our 5 industrial to our 3 flex'], ['5 Industrial Dr', 'our 5 industrial and 3 flex buildings'], ['3 Market St', 'Q3 market price trend'],
+    ['5 Main St', 'What are the 5 main tenants?'], ['45 Industrial Dr', 'rent on our 45 industrial tenants'],
+  ])('a deal at %s does not refuse "%s"', (location, q) => expect(spoken({ location: `${location}, Exampleville, OH` }, q)).toBe(false));
+
+  it.each([
+    ['4410 Industrial Pkwy', 'the Industrial Parkway deal'], ['4410 Industrial Pkwy', 'NOI at 4410 Industrial?'], ['4410 Industrial Pkwy', '4410 industrial tenants'], ['5 Main St', 'NOI at 5 Main?'], ['5 Main St', '5 Main St tenants'], ['45 Main St', '45 Main tenants'], ['45 Main St', '45 Main rent roll'], ['45 Main St', 'how much is 45 Main worth'], ['45 Main St', 'email the 45 Main broker'],
+    ['45 Main St', 'estoppel for 45 Main tenant'], ['99 Commerce Blvd', '99 Commerce rent'], ['4410 Industrial Pkwy', "What is 4410 Industrial's NOI"], ['4410 Main St', "4410 Main's roof"], ['4410 Main St', '4410 Mainstreet'],
+    ['2010 Commerce Dr', '2010 Commerce deal'], ['2010 Commerce Dr', 'price at 2010 Commerce'], ['2010 Commerce Dr', 'who owns 2010 Commerce'], ['2025 Main St', '2025 Main rent roll'], ['2025 Market St', 'who owns 2025 Market'], ['2025 Market St', "2025 Market's roof"], ['1955 Market St', 'the 1955 Market numbers'], ['4410 Industrial Pkwy', 'the Industrial Dr deal'], ['4410 Sample Rd', 'the Sample Way deal'],
+    ['4410 Industrial Dr', 'What are the Industrial Drive rents?'], ['5 Main St', 'the 5 Main deal'],
+    ['3 Main St', 'three Main St'], ['2025 Market St', '2025 Market St NOI'], ['2025 Easton Rd', '2025 Easton NOI'], ['4410 Easton Rd', 'the Easton Rd deal'], ['4410 Easton Rd', 'the Easton Road square footage'], ['4410 Market St', 'rents on Market Street'],
+    ['4410 Kestrel Industrial Pkwy', 'the Kestrel Industrial Dr deal'], ['4410 Sample Square', 'the Sample Square deal'],
+  ])('a deal at %s still refuses "%s"', (location, q) => expect(spoken({ location: `${location}, Exampleville, OH` }, q)).toBe(true));
+
+  it.each(['8900 US-50', '8900 US Route 50', '8900 US Highway 50'])('a deal at %s is caught in every spelling of the route', (location) => {
+    for (const q of ['8900 U.S. 50', '8900 U.S. Route 50', '8900 US 50', '8900 Rt 50', '8900 Hwy 50']) expect(spoken({ location: `${location}, Exampleville, OH` }, q), q).toBe(true);
+    for (const q of ['8900 U.S. 40', '89 US 50', '8900 units in the U.S.']) expect(spoken({ location: `${location}, Exampleville, OH` }, q), q).toBe(false);
+  });
+  it.each(['8900 State Route 37', '8900 OH-37', '8900 Ohio 37', '8900 St Rt 37', '8900 OH Route 37'])('a deal at %s is caught in every spelling of the state route', (location) => {
+    for (const q of ['8900 OH-37', '8900 Ohio 37', '8900 St Rt 37', '8900 St. Rte. 37', '8900 OH Route 37', '8900 SR 37', '8900 State Rte 37', '8900 Ohio State Route 37']) expect(spoken({ location: `${location}, Exampleville, OH` }, q), q).toBe(true);
+    for (const q of ['8900 OH 38', '8900 or 37 tenants']) expect(spoken({ location: `${location}, Exampleville, OH` }, q), q).toBe(false);
+  });
+
+  it('an owned address on another type of street does not excuse the street of the deal', () => {
+    const deal = { location: '4410 Sample Rd, Exampleville, OH' };
+    for (const owned of ['9 Sample Ct, Exampleville', '4410 Sample Ct, Exampleville']) {
+      for (const q of ['the Sample Rd deal', '4410 Sample Rd', '4410 Sample Road NOI']) expect(spoken(deal, q, [owned]), `${owned} ${q}`).toBe(true);
+      for (const q of ['Leases on Sample Ct?', 'NOI at 9 Sample Ct?', 'the Sample Court building']) expect(spoken(deal, q, [owned]), `${owned} ${q}`).toBe(false);
+    }
+    expect(spoken(deal, 'NOI at 4410 Sample Ct?', ['4410 Sample Ct, Exampleville'])).toBe(false);
+    expect(spoken(deal, 'Compare Sample Ct and Sample Rd', ['9 Sample Ct, Exampleville'])).toBe(true);
+  });
+
+  it('a document or a typed name is read strictly, not as a sentence', () => {
+    for (const [location, text] of [['2025 Market St', '2025 market rents'], ['5 Main St', 'our 5 main tenants'], ['4410 Industrial Pkwy', 'Industrial Drive rents']] as const) {
+      const m = streetMatcher(snap(`${location}, Exampleville, OH`, { name: 'Project Kestrel' }));
+      expect([m.spoken(text, [], false), m.spoken(text, [])], text).toEqual([true, false]);
+    }
   });
 
   it('a long pasted run of numbers still finds the address at its end', () => {
