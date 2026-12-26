@@ -27,6 +27,8 @@
  *               · exact / high-≥2-token / cache-confirmed  → write
  *               · everything else                          → review queue (never written)
  *     → write overlay (canonical) + patch snapshot (immediate 4c visibility)
+ *     → a report dated in the future, whatever its format, stops the import before anything is written or
+ *       moved: it is named, and every file stays in the inbox until its date is fixed
  *     → append review queue · update mapping cache · archive the source file (pdf or xlsx alike)
  *
  * SAFETY: mirrors the interactive script's `autoAccept` rule exactly — a below-high-confidence or
@@ -70,8 +72,9 @@
  * Usage:  npx tsx scripts/ar-import-headless.ts
  * Env:    AR_INBOX (default data/ar/inbox), ORA_PYTHON, AR_MAPPING_CACHE, SNAPSHOT_PATH
  * Exit:   0 on a completed sweep (per-file parse/format failures are logged + quarantined, not
- *         fatal); 1 if the canonical overlay write fails — the scheduled-task health monitor must
- *         see that as a real failure, not a silent no-op.
+ *         fatal); 1 if the canonical overlay write fails, or a report is dated in the future and nothing
+ *         was imported — the scheduled-task health monitor must see that as a real failure, not a
+ *         silent no-op.
  */
 
 import { existsSync, readFileSync, writeFileSync, mkdirSync, readdirSync, statSync } from 'node:fs';
@@ -79,10 +82,11 @@ import { createHash } from 'node:crypto';
 import { join, basename, dirname } from 'node:path';
 import ExcelJS from 'exceljs';
 import { extractPdfText } from '../server/ar/pdf-extract';
-import { parseArAging, isGarbageExtraction, extractAsOfDateFromFilename, type ArAgingRow } from '../server/ar/ar-aging';
-import { detectRentManagerDelinquencyDetail, parseRentManagerWorksheet, type RentManagerParseResult, type RentManagerRow, type ReportAudience, type SubtotalMismatch } from '../server/ar/rent-manager-delinquency';
+import { parseArAging, isGarbageExtraction, extractAsOfDateFromFilename, fileNameDateProblem, type ArAgingRow } from '../server/ar/ar-aging';
+import { detectRentManagerDelinquencyDetail, futureAsOfDay, parseRentManagerWorksheet, type RentManagerParseResult, type RentManagerRow, type ReportAudience, type SubtotalMismatch } from '../server/ar/rent-manager-delinquency';
 import { readXlsWorkbook } from '../server/ar/xls-read';
 import { coversOnlyPartOfSeries, nameMismatch, planRentManagerReports, provenanceLabel, splitBySeries, type RmReport } from '../server/ar/rm-report-series';
+import { futureDay } from '../src/lib/as-of-date';
 import { hasReportDate, withPastAccountTag } from '../server/ar/report-label';
 import { loadMemory, saveMemory } from '../server/ar/import-memory';
 import { applyReports, reviewsSuperseded, type ParsedReport } from '../server/ar/apply-reports';
@@ -239,6 +243,7 @@ export function loadRosterFromSnapshot(): RosterLease[] {
 
 type RmScanEntry =
   | { kind: 'report'; parsed: RentManagerParseResult; label: string; audience: ReportAudience; partial: boolean; fileCurrentTenants: readonly string[] }
+  | { kind: 'future'; reason: string }
   | { kind: 'redundant'; reason: string }
   | { kind: 'unusable'; reason: string };
 
@@ -246,7 +251,7 @@ type RmScanEntry =
  *  that duplicate exports can be dropped as a set. A file absent from the result is not
  *  one of these reports (a PDF, or an .xlsx in another format) and takes the caller's other branches. An
  *  export spanning several series yields one entry per series (splitBySeries). */
-export async function scanRentManagerReports(files: readonly string[]): Promise<Map<string, RmScanEntry[]>> {
+export async function scanRentManagerReports(files: readonly string[], now: number = Date.now()): Promise<Map<string, RmScanEntry[]>> {
   const entries = new Map<string, RmScanEntry[]>();
   const place = new Map<string, { file: string; index: number }>(); // report id → its entry
   const reports: RmReport[] = [];
@@ -264,6 +269,11 @@ export async function scanRentManagerReports(files: readonly string[]): Promise<
         continue;
       }
       const parsed = parseRentManagerWorksheet(ws);
+      const ahead = futureAsOfDay(ws, now) ?? futureDay(parsed.asOfDate, now);
+      if (ahead !== null) {
+        entries.set(file, [{ kind: 'future', reason: `its as-of date, ${ahead}, is in the future` }]);
+        continue;
+      }
       if (parsed.unsupportedReason || parsed.asOfDate === null || parsed.audience === null) {
         entries.set(file, [{ kind: 'unusable', reason: `rent-manager-delinquency: ${parsed.unsupportedReason ?? 'no as-of line with a real date in 2000-2099'}` }]);
         continue;
@@ -593,12 +603,45 @@ function quarantine(pdf: string, reason: string): void {
 const dollars = (r: Parameters<typeof rowTotal>[0]): string => `$${rowTotal(r).toFixed(2)}`;
 const listRows = (rows: readonly SkippedRow[]): string => [...new Set(rows.map((r) => `${r.tenant} at ${dollars(r)}`))].join(', ');
 
+/** Name every saved balance dated in the future, whatever is in the inbox: no report can replace or clear one. An
+ *  overlay that cannot be read is reported where the import needs it. */
+function warnOfFutureBalances(now: number): void {
+  const check = evaluateOverlayPrecondition(overlayPath());
+  if (check.refuse) return;
+  const ahead = Object.entries(check.overlay.tenantArrears).flatMap(([id, a]) => {
+    const day = futureDay(a.asOfDate, now);
+    return day === null ? [] : [`${id} (${day})`];
+  });
+  if (ahead.length > 0) {
+    console.error(`  ✗ ${ahead.length} SAVED balance(s) dated in the future, so no report can replace or clear them until their as-of date is corrected: ${ahead.join(', ')}`);
+  }
+}
+
+/** Stop before anything is written or moved if a report is dated in the future. Imported, it would outrank every
+ *  genuine report until then. Left out, it may still list someone who owes, whom another report would clear; and
+ *  importing the rest without the clears left balances that later imports got wrong (refute wf_aaa7e36d-802). */
+function refuseFutureReports(files: readonly string[], rmScan: ReadonlyMap<string, RmScanEntry[]>, now: number): void {
+  let count = 0;
+  for (const file of files) {
+    const rm = rmScan.get(file)?.[0];
+    const inside = rm?.kind === 'future';
+    const problem = inside ? rm.reason : rm === undefined || rm.kind === 'unusable' ? fileNameDateProblem(file, now) : null;
+    if (problem === null) continue;
+    count += 1;
+    const fix = inside ? 'Export it again with the right date and delete this file' : "Rename it with the report's own as-of date";
+    console.error(`  ✗ ${basename(file)} LEFT IN THE INBOX: ${problem}. ${fix}, and do the same in the folder it was copied from, or the next copy brings it back.`);
+  }
+  if (count > 0) throw new Error(`Nothing was imported: ${count} report(s) dated in the future. Every file stays in the inbox, and the next run imports them all once that is fixed.`);
+}
+
 async function main(): Promise<void> {
   // Writes manifest files (real firm data) in place: never on synthetic stand-ins outside CI / tests, or
   // it would mix real records into a seeded file (refute 2026-11-11, F13).
   refuseIfSynthetic('ar-import-headless');
-  const nowIso = new Date().toISOString();
+  const now = Date.now(); // read once, so every file in the sweep is judged by one clock
+  const nowIso = new Date(now).toISOString();
   console.log(`→ Headless AR import · inbox=${INBOX} · ${nowIso}`);
+  warnOfFutureBalances(now);
 
   if (!existsSync(INBOX)) {
     mkdirSync(INBOX, { recursive: true });
@@ -656,7 +699,8 @@ async function main(): Promise<void> {
   const cache = loadCache();
   const unitLeases = loadUnitLeasesFromSnapshot();
   const roster = loadRosterFromSnapshot();
-  const rmScan = await scanRentManagerReports(files);
+  const rmScan = await scanRentManagerReports(files, now);
+  refuseFutureReports(files, rmScan, now);
   console.log(`  ${files.length} file(s) · ${leases.length} lease(s) loaded`);
 
   // Accumulate across ALL files, then resolve once: AR aging is a point-in-time balance, so a lease
@@ -679,6 +723,7 @@ async function main(): Promise<void> {
     .flatMap((file) => (rmScan.get(file) ?? [undefined]).map((rm) => ({ file, rm, at: reportDate(file, rm) })))
     .sort((a, b) => (a.at === b.at ? 0 : a.at - b.at));
   for (const { file, rm } of work) {
+    if (rm?.kind === 'future') continue; // never reached: refuseFutureReports has stopped the import
     if (rm?.kind === 'unusable') {
       quarantine(file, rm.reason);
       continue;

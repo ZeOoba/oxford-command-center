@@ -23,10 +23,17 @@ import { dirname } from 'node:path';
 import { z } from 'zod';
 import { renameSyncWithRetry } from '../lib/rename-retry';
 import type { TenantArrears } from '../../src/contracts/index';
+import { isReportDate } from '../../src/lib/as-of-date';
 import { asOfMs } from './resolve-latest';
 
-const Doubt = z.object({ leaseId: z.string(), asOfDate: z.string().datetime(), sourceFile: z.string() });
-const Hold = z.object({ sourceFile: z.string(), asOfDate: z.string().datetime(), hadUnresolvedRow: z.boolean(), skippedLeaseIds: z.array(z.string()) });
+/** An as-of date in a saved file. One that no report can have would outrank every genuine report. */
+export const savedReportDate = z
+  .string()
+  .datetime()
+  .refine((v) => isReportDate(v), 'not a date a report can have: outside 2000-2099, or in the future');
+
+const Doubt = z.object({ leaseId: z.string(), asOfDate: savedReportDate, sourceFile: z.string() });
+const Hold = z.object({ sourceFile: z.string(), asOfDate: savedReportDate, hadUnresolvedRow: z.boolean(), skippedLeaseIds: z.array(z.string()) });
 // Older files of this branch lack a list: a missing list only loses holds, so it loads as empty.
 const MemorySchema = z.object({ doubts: z.array(Doubt), listings: z.array(Doubt).default([]), holds: z.array(Hold).default([]) });
 

@@ -18,7 +18,7 @@ import { spawnSync } from 'node:child_process';
 import { basename } from 'node:path';
 import * as readline from 'node:readline/promises';
 import { stdin as input, stdout as output } from 'node:process';
-import { parseArAging, isGarbageExtraction, extractAsOfDateFromFilename } from '../server/ar/ar-aging';
+import { parseArAging, isGarbageExtraction, extractAsOfDateFromFilename, fileNameDateProblem } from '../server/ar/ar-aging';
 import { matchTenantToLease, normalizeTokens } from '../server/ar/match-tenant';
 import { loadCache, saveCache, cacheKey } from '../server/ar/mapping-cache';
 import { loadArOnlyLeases } from '../server/ar/ar-only-leases';
@@ -119,6 +119,11 @@ async function main(): Promise<void> {
   }
 
   const sourceFile = basename(pdfPath);
+  const dateProblem = fileNameDateProblem(pdfPath);
+  if (dateProblem) {
+    console.error(`✗ ${sourceFile} was not imported: ${dateProblem}. Rename it with the report's own as-of date.`);
+    process.exit(1);
+  }
   const asOfDate = extractAsOfDateFromFilename(pdfPath);
   if (asOfDate) {
     console.log(`  As-of date: ${asOfDate.toISOString().slice(0, 10)} (from filename)`);

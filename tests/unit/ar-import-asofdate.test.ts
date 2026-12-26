@@ -1,5 +1,31 @@
 import { describe, it, expect } from 'vitest';
-import { extractAsOfDateFromFilename } from '../../server/ar/ar-aging';
+import { extractAsOfDateFromFilename, fileNameDateProblem } from '../../server/ar/ar-aging';
+
+describe('fileNameDateProblem', () => {
+  const now = Date.parse('2026-12-25T17:00:00Z');
+  it('accepts a past or current date, and a name with no date', () => {
+    for (const f of ['AR_Aging_2026-12-25.csv', 'X Delinquency 7.15.2026.xlsx', 'AR_Aging.csv', 'Delinquency_202610131852502490.xlsx']) expect(fileNameDateProblem(f, now)).toBeNull();
+  });
+  it('names a date in the future', () => {
+    for (const f of ['X 2062-07-15.pdf', 'X Delinquency 1.25.2027.xlsx', 'X 7.15.2206.pdf', 'X 2206-07-15.pdf']) expect(fileNameDateProblem(f, now)).toMatch(/in the future/);
+    // A real date anywhere in the name wins, and part of a longer number is no date.
+    for (const f of ['Suite 2206-01-02 Delinquency 7.15.2026.xlsx', 'Unit 5.1.2100 Rarig 7.15.2026.xlsx']) {
+      expect(extractAsOfDateFromFilename(f)).toEqual(new Date('2026-07-15'));
+      expect(fileNameDateProblem(f, now)).toBeNull();
+    }
+    for (const f of ['Acct 123456-10-12 Aging.pdf', 'Acct 4412-10-051 aging.pdf', 'X 1.2.34567.pdf']) expect(fileNameDateProblem(f, now)).toBeNull();
+  });
+});
+
+describe('a file name whose date is not a real day', () => {
+  // Setting the file aside lost the hold its unmatched rows place on the series (refute wf_4f3b7b5c-a26).
+  it('is imported as undated, not refused', () => {
+    for (const f of ['X 9.31.2026.pdf', 'X 9.31.2206.pdf', 'X 7.15.1926.pdf', 'Acct 0012-34-56 aging.pdf']) {
+      expect(extractAsOfDateFromFilename(f)).toBeNull();
+      expect(fileNameDateProblem(f)).toBeNull();
+    }
+  });
+});
 
 describe('extractAsOfDateFromFilename', () => {
   it('extracts asOfDate from AR_Aging_YYYY-MM-DD.csv pattern', () => {

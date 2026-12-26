@@ -18,6 +18,7 @@ import { dirname } from 'node:path';
 import { z } from 'zod';
 import { renameSyncWithRetry } from '../lib/rename-retry';
 import { reportSeriesKey } from './clear-dropped-leases';
+import { savedReportDate } from './import-memory';
 
 const RowSchema = z.object({
   tenant: z.string(),
@@ -34,7 +35,7 @@ const RowSchema = z.object({
 const EvidenceSchema = z.object({
   /** The report's provenance label, which carries its series. */
   sourceFile: z.string(),
-  asOfDate: z.string().datetime(),
+  asOfDate: savedReportDate,
   /** False when the export covers part of its series or misses its printed totals: it does not replace
    *  older evidence. */
   full: z.boolean(),

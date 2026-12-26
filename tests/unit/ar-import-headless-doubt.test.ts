@@ -49,11 +49,14 @@ const setup = (s: Setup): void => {
   writeFileSync(at('overlay.json'), JSON.stringify({ tenantArrears: s.arrears ?? {} }));
   writeFileSync(at('cache.json'), JSON.stringify({ entries: s.cache ?? {}, savedAt: '' }));
 };
-async function run(files: File[], overlay = at('overlay.json')) {
+async function place(files: File[]): Promise<void> {
   for (const [name, rows] of files) {
     const bytes = await sheetsToWorkbook([{ name: 'Sheet1', rows }]).xlsx.writeBuffer();
     writeFileSync(at('ar', 'inbox', name), Buffer.from(bytes));
   }
+}
+async function run(files: File[], overlay = at('overlay.json')) {
+  await place(files);
   const r = spawnSync(process.execPath, [join(REPO, 'node_modules', 'tsx', 'dist', 'cli.mjs'), 'scripts/ar-import-headless.ts'], {
     cwd: REPO,
     encoding: 'utf8',
@@ -63,6 +66,7 @@ async function run(files: File[], overlay = at('overlay.json')) {
   const queue = at('ar', 'review-queue.json');
   return {
     out: r.stdout + r.stderr,
+    status: r.status,
     arrears,
     owes: (id: string): string | undefined => {
       const a = arrears[id];
@@ -121,20 +125,177 @@ describe('a saved balance that is damaged', LONG, () => {
 });
 
 describe('a report with a mistyped year', LONG, () => {
-  it('is set aside alone: the other report imports, and it leaves no evidence that lets a later sweep clear a debt', async () => {
+  it('stops the import, and leaves no evidence that lets a later sweep clear a debt', async () => {
     const evidence = (): string => (existsSync(at('ar', 'all-tenants-evidence.json')) ? readFileSync(at('ar', 'all-tenants-evidence.json'), 'utf8') : '');
     reset();
     setup({ arrears: { gone: owed(700) } });
     const bad: File = [portal('10/13'), allTenantsGrid('10/13/2206', full({ 0: [t(MOVERS, '2006', 700, true)] }))];
-    const r = await run([bad, cur('10/13', full({ 1: [t(BETA, '2004', 300)] }))]);
-    expect(r.files('failed'), r.out).toEqual([bad[0]]);
-    expect(r.owes('beta'), r.out).toBe('300 @10-13');
-    expect(evidence()).not.toContain('2206');
+    const good = cur('10/13', full({ 1: [t(BETA, '2004', 300)] }));
+    const r = await run([bad, good]);
+    expect([r.files('inbox').sort(), r.files('failed')], r.out).toEqual([[bad[0], good[0]].sort(), []]);
+    expect(r.owes('beta'), r.out).toBeUndefined();
+    expect(evidence()).toBe('');
+    rmSync(at('ar', 'inbox', bad[0]));
 
     // The past tenant on a genuine all-tenants report has no ruling yet, so his balance is held, not cleared.
     await run([all('10/14', full({ 0: [t(MOVERS, '2006', 700, true)], 1: [t(BETA, '2004', 300)] }))]);
     const after = await run([cur('10/20', full({ 1: [t(BETA, '2004', 300)] }))]);
     expect(after.owes('gone'), after.out).toMatch(/^700 /);
+  });
+});
+
+/** Yardi "DB Caption" and two-bucket sheets; merged banners echo across the row. */
+const echo = (s: string): XlsCell[] => Array.from({ length: 14 }, () => s);
+const yardi = (...rows: Array<[tenant: string, owed: number]>): XlsCell[][] => [
+  echo('Aging Detail'),
+  echo('DB Caption: LIVE'),
+  ['Property', 'Customer', 'Lease', 'Status', 'Tran#', 'Charge', 'Date', 'Month', 'Current'],
+  [null, null, null, null, null, 'Code', null, null, 'Owed'],
+  ...rows.flatMap(([tenant, n]): XlsCell[][] => [
+    ['park1', null, tenant, 'Current', 'R-1', 'rent', new Date('2026-10-01T00:00:00Z'), '10/2026', n],
+    [null, null, tenant, null, null, null, null, null, n],
+  ]),
+];
+const buckets = (...rows: Array<[unit: string, owed: number]>): XlsCell[][] => [
+  ['Delinquency'],
+  ['Exported On: 10/20/2026'],
+  ['Unit', 'Amount Receivable'],
+  echo('nbc-a - 2207 Nothwood Drive Bldg A Salisbury, MD 21801'),
+  ...rows.map(([unit, n]): XlsCell[] => [unit, n, null, null, null, null, null, null, n, 0]),
+];
+
+describe('a report dated in the future', LONG, () => {
+  const ALPHA = t('Alpha Widgets LLC', '2002', 50);
+  const STRANGER = 'Zzyzx Unknown Co';
+  const dated = (mmddyy: string, grid: typeof currentTenantsGrid, p: SynPage[]): File => [portal('10/27'), grid(mmddyy, p)];
+  const good = cur('10/20', full({ 0: [ALPHA] }));
+  const info = (d: string, ...rows: Array<[string, number]>): File => [`Info Aging ${d}.xlsx`, yardi(...rows)];
+  const INFO = owed(700, 'Info Aging 8.21.2026.xlsx');
+  const NORTH = owed(700, 'Northwood Delinquency 8.21.2026.xlsx');
+  const infoGood = info('10.20.2026', ['Alpha Widgets LLC', 50]);
+  const SKIP = { 'beta gadgets inc': 'SKIP' };
+  /** Every file the import can write, and what is in each folder. */
+  const state = (): string =>
+    JSON.stringify([
+      ...['overlay.json', 'portfolio.json', 'cache.json'].map((f) => readFileSync(at(f), 'utf8')),
+      ...(readdirSync(at('ar'), { recursive: true }) as string[]).sort().map((f) => [f, /\.json$/.test(f) ? readFileSync(at('ar', f), 'utf8') : '']),
+    ]);
+  /** Runs the import over `files` and expects it to have stopped with everything as it was. */
+  async function stops(files: File[]) {
+    await place(files);
+    const before = state();
+    const r = await run([]);
+    expect(r.status, r.out).toBe(1);
+    expect(state(), r.out).toBe(before);
+    expect(r.out).toContain('Nothing was imported');
+    return r;
+  }
+
+  // [what it is, setup, the future-dated file, a genuine report of its series without the tenant, the lease]
+  const cases: Array<[string, Setup, File, File, string]> = [
+    ['a SKIP row', { arrears: { beta: owed(700) }, cache: SKIP }, dated('10/27/62', currentTenantsGrid, full({ 1: [t(BETA, '2004', 700)] })), good, 'beta'],
+    ['a row that misses its subtotal', { arrears: { beta: owed(700) } }, dated('10/27/62', currentTenantsGrid, full({ 1: [misread(BETA, '2004', 300, 400)] })), good, 'beta'],
+    ['an unmatched row', { arrears: { beta: owed(700) } }, dated('10/27/62', currentTenantsGrid, full({ 1: [t(STRANGER, '9999', 700)] })), good, 'beta'],
+    ['an ordinary row', { arrears: { beta: owed(700) } }, dated('10/27/62', currentTenantsGrid, full({ 1: [t(BETA, '2004', 900)] })), good, 'beta'],
+    ['a past tenant without a ruling', { arrears: { gone: owed(700) } }, dated('10/27/62', allTenantsGrid, full({ 1: [t(MOVERS, '2006', 700, true)] })), all('10/20', full({ 0: [ALPHA] })), 'gone'],
+    ['a Yardi file with an unmatched row', { arrears: { beta: INFO } }, info('10.27.2062', [STRANGER, 700]), infoGood, 'beta'],
+    ['a Yardi file with a SKIP row', { arrears: { beta: INFO }, cache: SKIP }, info('10.27.2062', [BETA, 700]), infoGood, 'beta'],
+    ['a two-bucket file', { arrears: { beta: NORTH } }, ['Northwood Delinquency 10.27.2062.xlsx', buckets(['9Z', 700])], ['Northwood Delinquency 10.20.2026.xlsx', buckets()], 'beta'],
+    ['a PDF that cannot be read', { arrears: { beta: INFO } }, ['Info Aging 10.27.2062.pdf', []], infoGood, 'beta'],
+  ];
+
+  // Importing the rest and holding only the clears was tried: later imports still ended some balances too low
+  // (refute wf_aaa7e36d-802).
+  it.each(cases)('%s: nothing is imported until it is fixed, then everything is', async (_label, s, bad, genuine, id) => {
+    const control = await sweeps(s, [[genuine]]);
+    expect(control.owes(id)).toBe('0 @10-20');
+    reset();
+    setup(s);
+    const r = await stops([bad, genuine]);
+    expect(r.out).toMatch(/LEFT IN THE INBOX.*2062-10-27, is in the future/);
+    await stops([]); // the next scheduled run, with nothing fixed
+    rmSync(at('ar', 'inbox', bad[0]));
+    const fixed = await run([]);
+    expect(fixed.arrears, fixed.out).toEqual(control.arrears);
+    expect([fixed.status, fixed.files('inbox')]).toEqual([0, []]);
+  });
+
+  it('names every such file, and says to fix the copy it came from', async () => {
+    reset();
+    setup({ arrears: { beta: owed(700) } });
+    const r = await stops([cases[3]![2], good, ['Info Aging 10.28.2062.pdf', []]]);
+    expect(r.out).toMatch(/2062-10-27, is in the future.*Export it again with the right date.*copied from/);
+    expect(r.out).toMatch(/Info Aging 10\.28\.2062\.pdf LEFT IN THE INBOX.*Rename it with the report's own as-of date.*copied from/);
+    expect(r.out).toContain('2 report(s)');
+  });
+
+  type SynGrid = ReturnType<typeof currentTenantsGrid>;
+  const over = currentTenantsGrid;
+  const BAD = full({ 1: [t(BETA, '2004', 900)] });
+  const reword = (g: SynGrid, from: string, to: string): SynGrid => g.map((row) => row.map((c) => (typeof c === 'string' ? c.replace(from, to) : c)));
+  it.each([
+    ['its as-of line names no audience', [portal('10/27'), reword(over('10/27/62', BAD), 'Current tenants', 'Tenants')], '2062'],
+    ['a column header is missing', [portal('10/27'), reword(over('10/27/62', BAD), 'Charge', 'Chg Code')], '2062'],
+    ['only its second page is dated ahead', [portal('10/27'), [...over('10/27/26', [BAD[0]!]), ...over('10/27/62', BAD.slice(1))]], '2062'],
+    ['its year is past 2099', [portal('10/27'), over('10/27/2206', BAD)], '2206'],
+    ['the year in its file name is past 2099', info('10.27.2206', [BETA, 900]), '2206'],
+    ['the year of a PDF is past 2099', ['Info Aging 10.27.2206.pdf', []], '2206'],
+    ['its property is in no known series', cur('10/27', [page('99 Unknown Rd', t(STRANGER, '9999', 700))], 'Unknown Raod Delinquency 10.20.2026.xlsx'), null],
+  ] as Array<[string, File, string | null]>)('stops it too when %s', async (_label, file, year) => {
+    const bad: File = year === null ? [file[0], over('10/27/62', [page('99 Unknown Rd', t(STRANGER, '9999', 700))])] : file;
+    reset();
+    setup({ arrears: { beta: owed(700) } });
+    const r = await stops([bad, good]);
+    expect(r.out).toContain(`${year ?? '2062'}-10-27, is in the future`);
+  });
+
+  it.each(['Info Aging 10.27.2062.xlsx', 'Delinquency 10.27.2062.xls'])('a damaged workbook stops it by its file name (%s)', async (name) => {
+    reset();
+    setup({ arrears: { beta: INFO } });
+    writeFileSync(at('ar', 'inbox', name), 'not a workbook');
+    expect((await stops([infoGood])).out).toContain(`${name} LEFT IN THE INBOX`);
+  });
+
+  // The parser reads the as-of date from a page's heading only (refute wf_d7631d20-68b).
+  it.each([
+    ['a tenant name', full({ 0: [t('Alpha Widgets LLC (renewed as of 01/31/62)', '2002', 900)] })],
+    ['a property header', [...full({ 0: [t('Alpha Widgets LLC', '2002', 900)] }), page('99 Unknown Rd as of 01/31/62')]],
+  ] as Array<[string, SynPage[]]>)('a future date in %s is not the date of the report', async (_label, pages) => {
+    const r = await sweeps({ arrears: { gamma: INFO } }, [[cur('10/20', pages), info('10.20.2026')]]);
+    expect(r.files('inbox'), r.out).toEqual([]);
+    expect(r.out).not.toContain('in the future');
+    expect([r.owes('alpha'), r.owes('gamma')], r.out).toEqual(['900 @10-20', '0 @10-20']);
+  });
+
+  it.each([['an empty inbox', []], ['only a future-dated file', [['Info Aging 10.27.2062.pdf', []]]]] as Array<[string, File[]]>)('a saved balance dated in the future is named with %s too', async (_label, files) => {
+    const r = await sweeps({ arrears: { beta: { ...INFO, asOfDate: '2062-10-27T00:00:00.000Z' } } }, [files]);
+    expect(r.out).toMatch(/1 SAVED balance\(s\) dated in the future.*: beta \(2062-10-27\)/);
+  });
+
+  it('a saved balance dated in the future is named, not silently kept', async () => {
+    const r = await sweeps({ arrears: { beta: { ...INFO, asOfDate: '2062-10-27T00:00:00.000Z' }, gamma: INFO } }, [[infoGood]]);
+    expect(r.out).toMatch(/1 SAVED balance\(s\) dated in the future.*: beta \(2062-10-27\)/);
+    expect(r.owes('gamma'), 'the rest imports').toBe('0 @10-20');
+  });
+});
+
+describe.each([
+  ['all-tenants-evidence.json', (asOfDate: string) => [{ sourceFile: 'Old Delinquency.xlsx', asOfDate, full: true, unresolvedPast: [], currentNamesakes: [] }]],
+  ['import-memory.json', (asOfDate: string) => ({ doubts: [{ leaseId: 'beta', asOfDate, sourceFile: 'Old Delinquency.xlsx' }], listings: [], holds: [] })],
+  ['import-memory.json', (asOfDate: string) => ({ doubts: [], listings: [], holds: [{ sourceFile: 'Old Delinquency.xlsx', asOfDate, hadUnresolvedRow: true, skippedLeaseIds: [] }] })],
+])('a saved %s holding a date no report can have', LONG, (name, content) => {
+  it.each(['2206-10-13T00:00:00.000Z', '2062-10-13T00:00:00.000Z'])('stops the import, names the file and changes nothing (%s)', async (date) => {
+    reset();
+    setup({ arrears: { beta: owed(700) } });
+    const before = JSON.stringify(content(date));
+    mkdirSync(at('ar'), { recursive: true });
+    writeFileSync(at('ar', name), before);
+    const file = cur('10/20', full({ 1: [t(BETA, '2004', 300)] }));
+    const r = await run([file]);
+    expect(r.out).toMatch(new RegExp(`${name.replace('.', '\\.')} cannot be read[^]*not a date a report can have`));
+    expect(r.owes('beta')).toBe('700 @08-21');
+    expect(r.files('inbox')).toEqual([file[0]]);
+    expect(readFileSync(at('ar', name), 'utf8')).toBe(before);
   });
 });
 
