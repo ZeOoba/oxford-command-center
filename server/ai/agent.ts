@@ -368,7 +368,6 @@ export async function runAgent(opts: AgentOptions): Promise<void> {
   // Text checked for a deal's everyday name and address before EVERY request (a claim can land mid-run): the
   // question, the history and each document passage sent. Not tool results: a hit in public data must not stop a run.
   const freeText = [question, ...history.map((h) => h.text)];
-  const passageText: string[] = [];
 
   // Pre-send guard on the USER-SUPPLIED half of the payload (cc-audit-army 2026-09-28,
   // ai-question-history-unscanned): the tool-result guard below only covers what tools return, but
@@ -410,9 +409,8 @@ export async function runAgent(opts: AgentOptions): Promise<void> {
         return;
       }
       // "Kestrel Ridge" for "Kestrel Ridge — Exampleville, OH". From the snapshot's own flags, so it covers the mirror.
-      // Passages are read strictly again, because a deal can turn confidential after one came in.
-      const { askedAbout, namedIn } = confidentialScope(tightenForToolCall(snapshot, opts.dealClaimed));
-      if (freeText.some((t) => askedAbout(t)) || passageText.some((t) => namedIn(t))) {
+      const named = confidentialScope(tightenForToolCall(snapshot, opts.dealClaimed)).namedIn;
+      if (freeText.some((t) => named(t))) {
         await emit({ type: 'error', message: 'Refusing to send: the question or conversation names a confidential deal or its address. The request was stopped before reaching the API.' });
         return;
       }
@@ -501,7 +499,7 @@ export async function runAgent(opts: AgentOptions): Promise<void> {
         for (const [b, all] of found) {
           if (dealListIncomplete(live)) { awaited.set(b, { data: { error: PIPELINE_DOWN }, refs: [] }); continue; }
           const passages = all.filter((x) => gated(x) || ![x.doc, x.snippet, ...(x.alsoIn ?? [])].some((t) => named(t)));
-          passageText.push(...passages.flatMap((x) => [x.doc, x.snippet, ...(x.alsoIn ?? [])]));
+          freeText.push(...passages.flatMap((x) => [x.doc, x.snippet, ...(x.alsoIn ?? [])]));
           awaited.set(b, { data: { count: passages.length, passages }, refs: [] });
         }
       }

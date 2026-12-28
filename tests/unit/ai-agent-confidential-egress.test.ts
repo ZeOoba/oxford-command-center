@@ -439,6 +439,73 @@ describe('everyday names of a deal titled "Name — City, ST"', () => {
     expect(sent[1]).not.toMatch(/Deals\/X\.pdf/);
   });
 
+  // Refute wf_7fcea018-53e: a looser reading for questions took "Drive's" and "Does ... Drive" for the verb and sent these.
+  it.each(['Drive', 'Court', 'Way', 'Place', 'Circle', 'Loop', 'Run', 'Row', 'Path', 'Square', 'Road', 'Highway', 'Hwy'])('a deal on Sample %s: no way of asking about the street sends a request', async (type) => {
+    const s = kestrel();
+    s.deals = [{ ...s.deals[0]!, name: 'Project Kestrel', location: `4410 Sample ${type}, Exampleville, OH` }];
+    const st = `Sample ${type}`;
+    for (const q of [`What is ${st}'s cap rate at a $6.2M price?`, `What is ${st}\u2019s cap rate?`, `What would ${st} do to our LTV?`, `Does ${st} have a tenant?`, `Did ${st} close?`, `Should ${st} close in Q1?`, `Can ${st} be financed?`, `the ${st} deal`]) {
+      expect((await go(s, q)).bodies, q).toHaveLength(0);
+      expect((await go(s, 'And the DSCR?', { history: [{ role: 'user', text: q }, { role: 'assistant', text: `${st}'s price is $6.2M.` }] })).bodies, q).toHaveLength(0);
+    }
+    s.properties = [{ ...s.properties[0]!, name: `9 Dunlin ${type}, Exampleville` }];
+    for (const q of [`Does Dunlin ${type} have a tenant?`, `What is Dunlin ${type}'s NOI?`]) expect((await go(s, q)).bodies, q).toHaveLength(1);
+  });
+
+  // Refute wf_be269120-803: "Delaware 100" was read only as a route, and a route only with its house number.
+  it.each([['75 Delaware Ave', '75 Delaware'], ['4410 Michigan Ave', '4410 Michigan'], ['4410 Washington St', '4410 Washington']])('a deal at %s is refused whatever number follows the street', async (location, at) => {
+    const s = kestrel();
+    s.deals = [{ ...s.deals[0]!, name: 'Project Kestrel', location: `${location}, Exampleville, OH` }];
+    for (const q of [`Is ${at} 100% leased?`, `${at} 12-month NOI`, `What is the ${at} 5-year hold IRR?`, `${at} 7.5% cap price`, `What is ${at} NOI?`]) {
+      expect((await go(s, q)).bodies, q).toHaveLength(0);
+      expect((await passages(s, q))[1], q).not.toMatch(/Deals\/X\.pdf/);
+    }
+  });
+
+  it.each(['4410 US Highway 50', '4410 State Route 50', '4410 OH-50', '4410 County Road 50', 'US 50'])('a deal at %s is refused by its road alone', async (location) => {
+    const s = kestrel();
+    s.deals = [{ ...s.deals[0]!, name: 'Project Kestrel', location: `${location}, Exampleville, OH` }];
+    for (const r of ['State Route 50', 'SR 50', 'SR-50', 'Rt. 50', 'Route 50', 'US-50', 'U.S. 50', 'Hwy 50', 'the Highway 50', 'OH-50']) {
+      for (const q of [`the ${r} deal`, `What is ${r}'s cap rate at $6.2M?`, `Does ${r} have a tenant?`]) expect((await go(s, q)).bodies, q).toHaveLength(0);
+    }
+    expect((await passages(s, 'The Route 50 property closes in May'))[1]).not.toMatch(/Deals\/X\.pdf/);
+    for (const q of ['the Route 5 deal', 'the Route 500 deal', 'Who are our 50 largest tenants?', 'route planning for 50 trucks']) expect((await go(s, q)).bodies, q).toHaveLength(1);
+    s.properties = [{ ...s.properties[0]!, name: '9 US Highway 50, Exampleville' }]; // an owned property on the same road
+    for (const q of ['the Route 50 building', 'NOI at 9 US 50?']) expect((await go(s, q)).bodies, q).toHaveLength(1);
+    if (/^\d/.test(location)) expect((await go(s, 'NOI at 4410 Route 50?')).bodies).toHaveLength(0);
+  });
+
+  it('the house number alone stops the question, the history and a passage, and a price in an earlier answer does not', async () => {
+    const s = kestrel();
+    s.deals = [{ ...s.deals[0]!, name: 'Project Kestrel', location: '4410 M-37, Exampleville, MI' }];
+    expect((await go(s, 'NOI at 4410 M-37?')).bodies).toHaveLength(0);
+    expect((await go(s, 'And the price?', { history: [{ role: 'user', text: 'What about the 4410 deal?' }] })).bodies).toHaveLength(0);
+    expect((await passages(s, 'Purchase of 4410 S.R. 99'))[1]).not.toMatch(/Deals\/X\.pdf/);
+    for (const q of ['Summarize OM_M-37_v2.pdf', 'the SR\u201337 deal']) expect((await go(s, q)).bodies, q).toHaveLength(0);
+    expect((await go(s, 'And last year?', { history: [{ role: 'assistant', text: 'Rent was $4,410 on 4,410 SF; 4410 SF is leased.' }] })).bodies).toHaveLength(1);
+    s.counterparties = [{ ...s.counterparties[0]!, name: 'Pat Doe', role: 'Broker, M-37 deal', links: { ...s.counterparties[0]!.links, deals: [] } }];
+    expect(JSON.stringify(runTool('get_relationships', s, {}).data)).not.toContain('Pat Doe');
+  });
+
+  it('a house number on a street named with an ordinary word is the address, however it is asked', async () => {
+    const s = kestrel();
+    for (const [location, qs] of [
+      ['75 Commerce Dr', ['What are 75 Commerce taxes?', 'Are 75 Commerce leases NNN?', 'Have 75 Commerce tenants renewed?']], ['12 Main St', ['our 12 Main bid', 'our 12 Main underwriting', 'those 12 Main numbers']],
+      ['2025 Market St', ['2025 Market NOI at a 7 cap']],
+    ] as const) {
+      s.deals = [{ ...s.deals[0]!, name: 'Project Kestrel', location: `${location}, Exampleville, OH` }];
+      for (const q of qs) expect((await go(s, q)).bodies, q).toHaveLength(0);
+    }
+  });
+
+  it('a question and a document are read the same way', async () => {
+    const s = kestrel();
+    for (const [location, text] of [['4410 Sample Dr', "Sample Drive's asking price"], ['5 Main St', 'our 5 main tenants'], ['4410 Industrial Pkwy', 'Industrial Drive rents'], ['4410 Industrial Pkwy', 'industrial square footage']] as const) {
+      s.deals = [{ ...s.deals[0]!, name: 'Project Kestrel', location: `${location}, Exampleville, OH` }];
+      expect((await go(s, text)).bodies.length === 0, text).toBe(!(await passages(s, text))[1]!.includes('Deals/X.pdf'));
+    }
+  });
+
   it('an address or street that an owned property or public deal shares is not refused, nor are bare numbers and words', async () => {
     const s = kestrel();
     s.deals = [{ ...s.deals[0]!, name: '4410 Sample Rd — Exampleville, OH' }, { ...s.deals[0]!, id: 'd-p', confidential: false, name: '77 Birch Ln — Exampleville, OH' }];
@@ -447,10 +514,10 @@ describe('everyday names of a deal titled "Name — City, ST"', () => {
     expect((await go(s, 'NOI at 4410 Sample Road?')).bodies).toHaveLength(0); // the exact address still is
   });
 
-  it('a question is read as a sentence, but the same words in a passage or a loan name are read strictly', async () => {
+  it('a question, a passage and a loan name are all read strictly', async () => {
     const s = kestrel();
     s.deals = [{ ...s.deals[0]!, location: '5 Main St, Exampleville, OH' }];
-    expect((await go(s, 'Who are our 5 main tenants?')).bodies).toHaveLength(1);
+    expect((await go(s, 'Who are our 5 main tenants?')).bodies).toHaveLength(0);
     expect((await passages(s, 'our 5 main tenants'))[1]).not.toMatch(/Deals\/X\.pdf/);
     s.loans = [{ ...collisionLoan(), name: 'Our 5 Main tenants loan' }] as never;
     expect(egressText(runTool('get_loans', s, {}))).toMatch(/Name withheld/);
