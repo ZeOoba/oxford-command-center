@@ -20,7 +20,7 @@
 // Negative bucket values (clearing credits / prepayments, e.g. an AppFolio "-100.00") are clamped to
 // 0 — a credit is not a past-due balance — matching the overlay's per-bucket salvage (overlay.ts).
 
-import { parseAsOfDate } from '../../src/lib/as-of-date';
+import { futureDay, parseAsOfDate } from '../../src/lib/as-of-date';
 
 /** A single tenant's parsed arrears, with the source context needed for the later Lease.id mapping. */
 export interface ArAgingRow {
@@ -185,32 +185,43 @@ function parseAppfolioAging(text: string): ArAgingRow[] {
 
 /**
  * Extract the AR as-of date from a QB AR export filename.
- * Matches the first YYYY-MM-DD pattern found anywhere in the basename.
+ * Takes the first YYYY-MM-DD, or else M.D.YYYY, anywhere in the basename that is a real date.
  * Returns null when no date is present (manual or renamed files), or it is not one parseAsOfDate accepts.
  */
 export function extractAsOfDateFromFilename(filePath: string): Date | null {
-  const base = filePath.replace(/.*[\\/]/, '');
-
-  const isoMatch = base.match(/(\d{4}-\d{2}-\d{2})/);
-  if (isoMatch) {
-    const d = parseAsOfDate(isoMatch[1]);
+  for (const { day } of fileNameDays(filePath)) {
+    const d = parseAsOfDate(day);
     if (d) return d;
   }
+  return null;
+}
 
+/** Why a report must not be imported under the date in its file name (it is in the future), or null. A name whose
+ *  date is not a real day stays undated: its unmatched rows then stop clears of its series, as they must. */
+export function fileNameDateProblem(filePath: string, now?: number): string | null {
+  const read = extractAsOfDateFromFilename(filePath);
+  const ahead =
+    read !== null
+      ? futureDay(read, now)
+      : fileNameDays(filePath)
+          .map(({ day, whole }) => (whole ? futureDay(day, now) : null)) // part of an account number is no date
+          .find((day) => day !== null);
+  return ahead ? `the date in its file name, ${ahead}, is in the future` : null;
+}
+
+/** Everything a file name writes in the form of a date (as YYYY-MM-DD), in the order it is tried, and whether it
+ *  stands alone or is part of a longer number. */
+function fileNameDays(filePath: string): Array<{ day: string; whole: boolean }> {
+  const base = filePath.replace(/.*[\\/]/, '');
+  const whole = (m: RegExpMatchArray): boolean => !/\d/.test((base[m.index! - 1] ?? '') + (base[m.index! + m[0].length] ?? ''));
+  const iso = [...base.matchAll(/\d{4}-\d{2}-\d{2}/g)].map((m) => ({ day: m[0], whole: whole(m) }));
   // Dot-separated M.D.YYYY — the real PM delinquency-export convention (verified against every file
   // in Business/A.R. Reports/, 2026-08-16: "... Delinquency 7.15.2026.xlsx"), distinct from the ISO
   // convention above the existing tests were written against (QuickBooks CSV exports). 1- or 2-digit
   // month/day, always a 4-digit year, always month-day-year order (matching every other date in these
   // same exports). Tried only after ISO fails, so an ISO date anywhere in the filename still wins.
-  const dotMatch = base.match(/(\d{1,2})\.(\d{1,2})\.(\d{4})/);
-  if (dotMatch) {
-    const [, monthStr, dayStr, yearStr] = dotMatch;
-    const iso = `${yearStr}-${monthStr!.padStart(2, '0')}-${dayStr!.padStart(2, '0')}`;
-    const d = parseAsOfDate(iso);
-    if (d) return d;
-  }
-
-  return null;
+  const dot = [...base.matchAll(/(\d{1,2})\.(\d{1,2})\.(\d{4})/g)].map((m) => ({ day: `${m[3]}-${m[1]!.padStart(2, '0')}-${m[2]!.padStart(2, '0')}`, whole: whole(m) }));
+  return [...iso, ...dot];
 }
 
 /**

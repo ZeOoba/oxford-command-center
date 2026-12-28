@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { parseAsOfDate } from '../lib/as-of-date';
+import { isFutureDay, parseAsOfDate } from '../lib/as-of-date';
 
 export const QbMonthly = z.object({
   month: z.string(), // YYYY-MM
@@ -60,8 +60,8 @@ export const TenantArrearsInput = z.object({
       .unknown()
       .transform((v, ctx) => {
         const d = parseAsOfDate(v);
-        if (d) return d;
-        ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'not a real calendar day (YYYY-MM-DD)' });
+        if (d && !isFutureDay(d)) return d;
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'not a real calendar day (YYYY-MM-DD), or in the future' });
         return z.NEVER;
       })
       .nullable()

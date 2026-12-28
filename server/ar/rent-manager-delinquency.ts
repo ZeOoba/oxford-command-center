@@ -42,7 +42,7 @@
 import type ExcelJS from 'exceljs';
 import type { ArAgingRow } from './ar-aging';
 import { netCredits } from './net-credits';
-import { parseAsOfDate } from '../../src/lib/as-of-date';
+import { futureDay, parseAsOfDate } from '../../src/lib/as-of-date';
 
 /** One physical row's relevant columns, extracted from the worksheet — decoupled from ExcelJS so the
  *  actual parsing/bucketing logic below is pure and unit-testable with plain array fixtures. */
@@ -144,10 +144,27 @@ function bucketForAge(ageDays: number): BucketKey {
  *  (never throws) when the phrase is absent, malformed, or not a date parseAsOfDate accepts (13/45/26, or
  *  a mistyped year such as 2206, which would outrank every genuine report after it). */
 export function parseAsOfDateFromText(text: string | null | undefined): Date | null {
-  if (!text) return null;
-  const m = text.match(/as of\s+(\d{1,2})\/(\d{1,2})\/(\d{2,4})/i);
-  if (!m) return null;
-  return parseAsOfDate(`${m[1]}/${m[2]}/${m[3]!.length === 2 ? `20${m[3]}` : m[3]}`);
+  return parseAsOfDate(asOfDay(text));
+}
+
+/** The M/D/YYYY an as-of line states, whether or not a report can have that date. */
+function asOfDay(text: string | null | undefined): string | null {
+  const m = text?.match(/as of\s+(\d{1,2})\/(\d{1,2})\/(\d{2,4})/i);
+  return m ? `${m[1]}/${m[2]}/${m[3]!.length === 2 ? `20${m[3]}` : m[3]}` : null;
+}
+
+/** The first future day (YYYY-MM-DD) a "... tenants as of" line states on any page, or null. Read apart from the
+ *  parse, so a file that cannot be used for another reason as well is still known to be dated ahead. Only the line
+ *  itself counts: a tenant or property name can hold a future date too (refute wf_d7631d20-68b). */
+export function futureAsOfDay(ws: ExcelJS.Worksheet, now?: number): string | null {
+  for (let r = 1; r <= (ws.rowCount || 0); r++) {
+    for (let c = 1; c <= 5; c++) {
+      const text = cellString(ws.getCell(r, c).value);
+      const day = /^\s*(?:\S+\s+)?tenants\s+as of\b/i.test(text ?? '') ? futureDay(asOfDay(text), now) : null;
+      if (day !== null) return day;
+    }
+  }
+  return null;
 }
 
 /** The audience named on the as-of line, or null when it is neither "All tenants" nor "Current tenants". */
