@@ -88,8 +88,6 @@ export function confidentialScope(s: PortfolioSnapshot): {
    *  title (Gabriel, 2026-12-24: it hides rows, never refuses a question), a `shortName` (ruling 2026-10-15,
    *  deal-name-gate.ts), and a name or address an owned property or public deal also carries. */
   namedIn: (text: string | null | undefined) => boolean;
-  /** namedIn for a question or the history, which are ordinary sentences: "our 5 main tenants" is not 5 Main St. */
-  askedAbout: (text: string | null | undefined) => boolean;
 } {
   const confidential = s.deals.filter((d) => d.confidential);
   const ids = new Set(confidential.map((d) => d.id));
@@ -110,16 +108,14 @@ export function confidentialScope(s: PortfolioSnapshot): {
   const publicAddresses = [...publicNames, ...s.deals.flatMap((d) => (!d.confidential && d.location ? [d.location] : []))];
   const unshared = typed.filter((n) => !publicNames.some((x) => usesName(x, [n])));
   const titles = confidential.map((d) => d.name).filter((n) => n !== '');
-  const named = (text: string | null | undefined, question: boolean): boolean => confidential.length > 0 && !!text &&
-    textForms(text).some((x) => mentionsAnyTerm(x, titles) || usesName(x, unshared) || street.spoken(x, publicAddresses, question));
   return {
     ids,
     any: confidential.length > 0,
     mentions,
     shortNamed: (text) => touchesName(text, short),
     noteMentions: (text) => mentions(text) || street.prose(text ?? null),
-    namedIn: (text) => named(text, false),
-    askedAbout: (text) => named(text, true),
+    namedIn: (text) => confidential.length > 0 && !!text &&
+      textForms(text).some((x) => mentionsAnyTerm(x, titles) || usesName(x, unshared) || street.spoken(x, publicAddresses)),
   };
 }
 
