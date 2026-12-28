@@ -28,6 +28,7 @@ import { loadInboxState, runAlertAction } from './alerts/store';
 import { readBriefHealth } from './brief/health-file';
 import { AlertActionInput } from '../src/contracts/alerts';
 import { openWarehouse } from './warehouse/db';
+import { warehouseToolset } from './ai/warehouse-tools';
 import type { WarehouseDb } from './warehouse/db';
 import { warehouseRoutes } from './warehouse/api';
 import { jsonErrorHandler, jsonNotFound, withRequestId } from './warehouse/json-errors';
@@ -675,6 +676,7 @@ app.post('/api/ai', (c) =>
       signal: ac.signal,
       docSearch: searchDocuments,
       macroProvider: getMacro,
+      warehouse: warehouseToolset(warehouseDbPath), // read-only connection, opened per tool call
       // OI-225 layer 2 + the live-roster verdict (dealClaimed: per-tool-call tighten and pre-request
       // egress gate). Server-only — they read the roster off disk, so they are injected into the
       // runtime-agnostic agent module rather than imported by it. Built in server/ai/egress-guards.ts

@@ -71,17 +71,18 @@ describe('the reviewer triggers survive name redaction but not the roster scrub'
   // drop test baked it). They now use variants main's normaliser genuinely MISSES and only the
   // roster-core matcher (via the egress roster scrub) catches: a private-use character inside the
   // word (main's invisible table has no \p{Co}) and a PDF line-end hyphen (main does not rejoin
-  // 'Kes-<LF>trel'). The task keeps its hyphen variant, which main's name sweep also misses.
+  // 'Kes-<LF>trel'). The task's hyphen
+  // variant ('Kestrel-Ridge') is now caught by the name sweep too (tools.ts mentions reads names word by word).
   const PUA_VARIANT = `Kest${cp(0xe000)}rel Ridge expansion`;
   const LINE_END_HYPHEN_VARIANT = `Kes-${cp(10)}trel Ridge expansion`;
   it('precondition: name-based redaction alone lets the variants through', () => {
     const s = snap({
       tenantNotes: { 'acme-tooling': PUA_VARIANT, beta: LINE_END_HYPHEN_VARIANT },
-      tasks: [{ id: 't1', label: 'Send PSA redline — Kestrel-Ridge', notes: null }],
+      tasks: [{ id: 't1', label: `Send PSA redline — ${PUA_VARIANT}`, notes: null }, { id: 't2', label: 'Send PSA redline — Kestrel-Ridge', notes: null }],
     });
     const r = redactConfidential(s).snapshot;
     expect(Object.keys(r.tenantNotes)).toHaveLength(2);
-    expect(r.tasks).toHaveLength(1);
+    expect(r.tasks.map((t) => t.id)).toEqual(['t1']);
   });
   it('the NBSP variant is now removed by the normalised name sweep itself (main c04bf53b)', () => {
     const r = redactConfidential(snap({ tenantNotes: { 'acme-tooling': `Kestrel${cp(0xa0)}Ridge expansion`, other: 'fine' } })).snapshot;
@@ -95,8 +96,8 @@ describe('the reviewer triggers survive name redaction but not the roster scrub'
     expect(out.snapshot.tenantNotes).toEqual({ other: 'fine' });
     expect(out.dropped).toBeGreaterThan(0);
   });
-  it('hyphen variant in a task is dropped', () => {
-    const out = bake(snap({ tasks: [{ id: 't1', label: 'Send PSA redline — Kestrel-Ridge', notes: null }, { id: 't2', label: 'Renew insurance', notes: null }] }));
+  it.each([['hyphen', 'Kestrel-Ridge'], ['private-use character', PUA_VARIANT]])('%s variant in a task is dropped', (_n, name) => {
+    const out = bake(snap({ tasks: [{ id: 't1', label: `Send PSA redline — ${name}`, notes: null }, { id: 't2', label: 'Renew insurance', notes: null }] }));
     expect(out.snapshot.tasks.map((t) => t.id)).toEqual(['t2']);
   });
   it.each<[string, Record<string, unknown>, (s: PortfolioSnapshot) => unknown]>([

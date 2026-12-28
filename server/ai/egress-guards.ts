@@ -11,7 +11,7 @@
 import type { DataQualityFlag, Deal } from '../../src/contracts/index';
 import type { OmExtractOptions } from '../warehouse/om-extract';
 import { rosterClaimsDeal, dealConfidentialForEgress, egressScan } from '../sources/deal-declassification';
-import { hasDealsPipelineFailure } from '../sources/notion-deals';
+import { dealListIncomplete } from '../sources/notion-deals';
 import { CONFIDENTIALITY_GUARD_UNAVAILABLE_MESSAGE, type AgentOptions } from './agent';
 import { mentionsClaimedDeal } from './deal-name-gate';
 
@@ -38,7 +38,7 @@ export function agentEgressGuards(): Pick<AgentOptions, 'dealClaimed' | 'confide
 
 /** What the OM guards read from the served snapshot: its deals, and its dataQuality flags (to tell a
  *  complete deal list from a seed-only one served during a Notion outage). */
-export type OmExtractSnapshot = { deals: readonly Deal[]; dataQuality?: readonly DataQualityFlag[] };
+export type OmExtractSnapshot = { deals: readonly Deal[]; dataQuality?: readonly DataQualityFlag[]; meta?: { fallback?: boolean } };
 
 /** POST /api/actions/om-extract, end to end: resolves the client's raw `dealId` form value against the
  *  served snapshot and builds the guards from that resolution. The route calls only this, so tests
@@ -79,8 +79,8 @@ export function omExtractEgressGuards(
     // #478 (the live server always carries the token).
     mentionsConfidentialDeal: (text) => {
       if (!snapshot) throw new Error('brain snapshot unavailable — deal names cannot be checked');
-      if (hasDealsPipelineFailure(snapshot.dataQuality ?? [])) {
-        throw new Error('Notion deals pipeline unavailable — the served deal list is incomplete, deal names cannot be checked');
+      if (dealListIncomplete(snapshot)) {
+        throw new Error('Notion deals pipeline or workbook unavailable — the served deal list is incomplete, deal names cannot be checked');
       }
       return mentionsClaimedDeal(text, snapshot.deals, rosterClaimsDeal);
     },

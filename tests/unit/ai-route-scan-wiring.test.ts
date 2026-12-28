@@ -6,7 +6,8 @@
 // catches a synthetic roster term (via the real normalised egress matcher against a synthetic
 // roster) and clears clean text. runAgent is mocked so no model is called.
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import type { WarehouseToolset } from '../../server/ai/tools';
+import { existsSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -101,5 +102,14 @@ describe('POST /api/ai wires the roster scan into runAgent', () => {
     const scan = await postAndCaptureScan();
     expect(scan({ rows: [{ note: `Kestrel${String.fromCodePoint(0xa0)}Ridge` }] })).not.toBeNull();
     expect(scan({ rows: [{ note: 'Public Flex Center' }] })).toBeNull();
+  });
+
+  it('the handler passes the read-only warehouse toolset, which reports a missing warehouse and creates nothing', async () => {
+    await postAndCaptureScan();
+    const wh = h.agentOpts.at(-1)!.warehouse as WarehouseToolset;
+    expect(wh.defs.map((d) => d.name)).toContain('get_property_financials');
+    const r = wh.run('get_property_financials', {}, { snapshot: { properties: [], deals: [] } as never });
+    expect(JSON.stringify(r)).toMatch(/not available/);
+    expect(existsSync(process.env.WAREHOUSE_DB!)).toBe(false);
   });
 });

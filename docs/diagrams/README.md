@@ -105,7 +105,8 @@ assumptions write to the overlay without a re-merge.
 ## Server requests
 
 Sources: `server/index.ts`, `server/host-guard.ts`, `server/cors-policy.ts`, `server/access-authz.ts`,
-`server/rate-limit.ts`, `server/ai/agent.ts`, `server/ai/egress-guards.ts`, `functions/api/ai.ts`.
+`server/rate-limit.ts`, `server/ai/agent.ts`, `server/ai/warehouse-tools.ts`,
+`server/ai/egress-guards.ts`, `functions/api/ai.ts`.
 
 ### Request boundary
 
@@ -174,7 +175,8 @@ sequenceDiagram
 
 Any scan hit, or a roster that cannot be read, stops the run before the next request leaves the
 machine. With no API key the agent answers from a deterministic responder instead and makes no model
-call. The tools read the snapshot, plus document search and macro data on the server.
+call. The tools read the snapshot. On the server they also read document search, macro data and the
+finance warehouse (`server/ai/warehouse-tools.ts`, one read-only connection per call).
 
 The mirror runs the same agent at the edge over the baked snapshot. It builds its scan from the
 snapshot's own confidential flags, and refuses model calls when it has none to scan with.

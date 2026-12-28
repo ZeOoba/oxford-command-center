@@ -165,7 +165,8 @@ export function rateLimitKeyForIp(raw: string | null | undefined): string {
 }
 
 /** Roster-free confidential scan built from the snapshot's own flagged deals (see header): the
- *  deal's name AND its shortName (scripts/bake-mirror.ts residue-sweep parity). undefined when the
+ *  deal's name AND its shortName. The everyday name of a deal titled "Name — City, ST" is checked by
+ *  runAgent instead, on the question and history only (tools.ts namedIn). undefined when the
  *  snapshot flags no deal: the caller must then refuse anything that would egress (F2).
  *
  *  Union of BOTH scanners (reconciliation with origin/main c04bf53b): main's normalised edge scan
