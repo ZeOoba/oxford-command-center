@@ -28,6 +28,8 @@ vi.mock('../../src/modules/calibration/CalibrationModule', () => ({ CalibrationM
 vi.mock('../../src/modules/documents/DocumentsModule', () => ({ DocumentsModule: () => <div>documents-panel</div> }));
 vi.mock('../../src/modules/property-financials/DataHealthPanel', () => ({ PfDataHealthPanel: () => <div>pf-health-panel</div> }));
 
+vi.mock('../../src/modules/data/EditHistoryView', () => ({ EditHistoryView: () => <div>edit-history-panel</div> }));
+
 import { DataModule } from '../../src/modules/data/DataModule';
 import { tabIsSelected } from './tab-test-utils';
 
@@ -67,6 +69,13 @@ describe('Data destination', () => {
   ])('?tab=%s renders its warehouse panel', (id, panel) => {
     renderData(`/data?tab=${id}`);
     expect(screen.getByText(panel)).toBeTruthy();
+  });
+
+  it('?tab=quality&view=edits shows the edit history even when the other warehouse reads fail', () => {
+    q.imports.error = 'unavailable';
+    renderData('/data?tab=quality&view=edits');
+    expect(screen.getByText('edit-history-panel')).toBeTruthy();
+    expect(screen.queryByText('quality-panel')).toBeNull();
   });
 
   it.each([

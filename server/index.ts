@@ -27,7 +27,7 @@ import { serverPort } from './config';
 import { loadInboxState, runAlertAction } from './alerts/store';
 import { readBriefHealth } from './brief/health-file';
 import { AlertActionInput } from '../src/contracts/alerts';
-import { openWarehouse } from './warehouse/db';
+import { openWarehouse, openWarehouseNoMigrate } from './warehouse/db';
 import { warehouseToolset } from './ai/warehouse-tools';
 import type { WarehouseDb } from './warehouse/db';
 import { warehouseRoutes } from './warehouse/api';
@@ -47,6 +47,7 @@ import { captureInsurance, snapshotPoliciesToWarehouse } from './warehouse/insur
 import { extractOmFields } from './warehouse/om-extract';
 import { listLeaseTermPropertyIds } from './warehouse/lease-terms';
 import { overlayHealthAt, setLeaseRunAssumptions } from './overlay';
+import { editActor, setEditRecorder } from './edit-audit';
 import { assistantModel, omExtractModel } from './ai/models';
 import { LeaseRunAssumptionsInput } from '../src/contracts/lease-run';
 import { isAllowedOrigin } from './cors-policy';
@@ -107,6 +108,8 @@ app.use('/api/*', cors({ origin: isAllowedOrigin }));
 const accessGate = accessAuthz(accessAuthzOptionsFromEnv(process.env));
 app.use('/api/*', accessGate);
 app.use('/sse', accessGate);
+// Edit history (approved by Gabriel 2026-12-28): after the gate, because it reads the identity the gate verified.
+app.use('/api/*', editActor);
 
 // Consumption bounds (OI-090, OWASP LLM10 — see rate-limit.ts). The three routes below already cap
 // each request; these cap how OFTEN they may be started and, for the SSE agent loop, how many may be
@@ -147,6 +150,7 @@ function getWarehouse(): WarehouseDb {
   return _warehouse;
 }
 app.route('/api/warehouse', warehouseRoutes(getWarehouse));
+setEditRecorder(() => openWarehouseNoMigrate(warehouseDbPath()));
 // Design-parity engines (P2/P4/P5/P6) + brain/insights: sub-routers per the debt-api pattern.
 // Mount list lives in warehouse/sub-routers.ts — shared with bake-warehouse.ts's
 // inProcessResolver so the two never drift apart on what's mounted where (2026-08-21 fix).

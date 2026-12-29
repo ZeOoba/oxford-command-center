@@ -22,6 +22,7 @@ import { taxApi } from './tax-api';
 import { propertyConditionApi } from './property-condition-api';
 import { brainApi } from './brain-api';
 import { insightsApi } from './insights-api';
+import { editHistoryApi } from './edit-history-api';
 import { edgeApi } from '../edge/edge-api';
 import { propertyFinancialsApi } from '../property-financials/property-financials-api';
 
@@ -65,6 +66,7 @@ const RAW_SUB_ROUTERS: WarehouseSubRouter[] = [
   { prefix: '/property-condition', factory: propertyConditionApi },
   { prefix: '/brain', factory: brainApi },
   { prefix: '/insights', factory: insightsApi },
+  { prefix: '/edit-history', factory: editHistoryApi },
   { prefix: '/edge', factory: edgeApi },
   { prefix: '/property-financials', factory: propertyFinancialsApi },
 ];
