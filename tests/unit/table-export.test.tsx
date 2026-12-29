@@ -223,6 +223,7 @@ describe('the workbook opens and holds what was read', () => {
 
   it('files are named for the table and the local day', () => {
     expect(exportFilename('Budget vs. Actual NOI', new Date(2026, 0, 5))).toBe('ORA_BudgetVsActualNOI_2026-01-05.xlsx');
+    expect(exportFilename(`${'Long deal name '.repeat(9)}sale comps (Confidential)`, new Date(2026, 0, 5))).toMatch(/^ORA_Long\w{56}_CONFIDENTIAL_2026-01-05\.xlsx$/);
     expect(exportFilename('—', new Date(2026, 0, 5))).toBe('ORA_Table_2026-01-05.xlsx');
   });
 });

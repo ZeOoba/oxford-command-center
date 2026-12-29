@@ -26,11 +26,13 @@ interface Props<T> {
   minWidth?: number;
   /** Excel button above the table (default on; hidden when there are no rows). */
   exportable?: boolean;
+  /** Names the table for screen readers and its Excel file; otherwise the heading above it does. */
+  label?: string;
 }
 
 const VIRTUALIZE_THRESHOLD = 80;
 
-export function DataTable<T>({ columns, rows, getRowId, onRowClick, initialSort, maxHeight, minWidth = 640, exportable = true }: Props<T>) {
+export function DataTable<T>({ columns, rows, getRowId, onRowClick, initialSort, maxHeight, minWidth = 640, exportable = true, label }: Props<T>) {
   const [sort, setSort] = useState<{ key: string; dir: 'asc' | 'desc' } | null>(initialSort ?? null);
   const scrollRef = useRef<HTMLDivElement>(null);
 
@@ -117,7 +119,7 @@ export function DataTable<T>({ columns, rows, getRowId, onRowClick, initialSort,
     <div className="relative">
       {exportable && rows.length > 0 && <TableExport onExport={exportRows} />}
       <div ref={scrollRef} className="overflow-auto" style={{ maxHeight }}>
-        <table className="ora-table w-full border-collapse" style={{ minWidth }}>
+        <table aria-label={label} className="ora-table w-full border-collapse" style={{ minWidth }}>
           <thead className="sticky top-0 z-10" style={{ background: 'var(--surface-raised)' }}>
             <tr>
               {columns.map((c) => (

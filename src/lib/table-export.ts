@@ -109,10 +109,11 @@ const tidy = (s: string) => s.replace(/\s+/g, ' ').trim();
 
 /** The lock beside a deal is the only sign on screen that it is confidential, so it travels with the name. */
 const LOCK = 'svg.lucide-lock';
+const CONFIDENTIAL = '(Confidential)';
 
 function cellText(td: Element): string {
   const text = plainText(td);
-  return text !== '' && td.querySelector(LOCK) ? `${text} (Confidential)` : text;
+  return text !== '' && td.querySelector(LOCK) ? `${text} ${CONFIDENTIAL}` : text;
 }
 
 function plainText(td: Element): string {
@@ -232,7 +233,7 @@ export function tableName(table: HTMLTableElement): string {
   if (own) return tidy(own);
   for (let el = table.parentElement; el; el = el.parentElement) {
     const above = [...el.querySelectorAll('h1, h2, h3, h4')].filter((h) => h.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING);
-    const name = above.length ? tidy(visibleText(above[above.length - 1]!, 'button')) : '';
+    const name = above.length ? cellText(above[above.length - 1]!) : '';
     if (name) return name;
   }
   return 'Table';
@@ -241,8 +242,10 @@ export function tableName(table: HTMLTableElement): string {
 const localDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
 export function exportFilename(name: string, now: Date): string {
-  const slug = name.normalize('NFKD').replace(/[^A-Za-z0-9]+/g, ' ').trim().split(' ').map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join('').slice(0, 60);
-  return `ORA_${slug || 'Table'}_${localDay(now)}.xlsx`;
+  // Kept out of the length limit, so a long deal name can never push the marking off the file.
+  const marked = name.includes(CONFIDENTIAL);
+  const slug = name.replace(CONFIDENTIAL, '').normalize('NFKD').replace(/[^A-Za-z0-9]+/g, ' ').trim().split(' ').map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join('').slice(0, 60);
+  return `ORA_${slug || 'Table'}${marked ? '_CONFIDENTIAL' : ''}_${localDay(now)}.xlsx`;
 }
 
 export function tableWorkbook(name: string, data: TableData, page: string, now: Date): Uint8Array<ArrayBuffer> {
