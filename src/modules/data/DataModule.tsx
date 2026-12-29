@@ -10,6 +10,7 @@
 // tab strips). On the static mirror the /api/warehouse routes are absent, so the three warehouse
 // tabs degrade to one informational card each — Calibration/Documents keep their own fallbacks.
 // Quality carries a `?view=` SegmentedControl (plan T8, property financials): Warehouse (default) ·
+// Edit history (every in-app edit: who, when, before and after; its own query and error state) ·
 // Property Financials — the PF data-health panel, which reads its own local route (not the warehouse),
 // so neither the warehouse offline gate nor the data-ops KPI band applies to it. It is a view, not a
 // sixth tab: the strip is at MAX_TABS_PER_DESTINATION.
@@ -37,6 +38,7 @@ import { DataQualityView } from '../intel/DataQualityView';
 import { MappingsView } from '../intel/MappingsView';
 import { DataOpsKpiRow } from './DataOpsKpiRow';
 import { countAcqRescoreBacklog } from './acq-rescore-backlog';
+import { EditHistoryView } from './EditHistoryView';
 import { DataFeedStrip } from './DataFeedStrip';
 import { latestPeriod, ledgerCoverage } from './latestPeriod';
 import {
@@ -73,6 +75,7 @@ export function DataModule() {
   const [tab, setTab] = useTabParam<DataTab>(DATA_TAB_KEYS, 'imports', 'tab', CLEAR_VIEW);
   const [qualityView, setQualityView] = useTabParam<DataQualityViewKey>(DATA_QUALITY_VIEW_KEYS, 'warehouse', 'view');
   const pfHealth = tab === 'quality' && qualityView === 'property-financials';
+  const editHistory = tab === 'quality' && qualityView === 'edits';
   // R4: badges declared on DATA_TABS reach the strip (useTabSpecs is the one mapping).
   const tabSpecs = useTabSpecs(DATA_TABS);
   const imports = useWarehouseImports();
@@ -103,7 +106,7 @@ export function DataModule() {
           }
         />
         <DataFeedStrip />
-        {DATA_OPS_TABS.has(tab) && !pfHealth && !unavailable && (
+        {DATA_OPS_TABS.has(tab) && !pfHealth && !editHistory && !unavailable && (
           <div className="px-4 py-3">
             <DataOpsKpiRow
               committed={(imports.data ?? []).filter((i) => i.status === 'committed').length}
@@ -130,6 +133,8 @@ export function DataModule() {
               <Suspense fallback={<ModuleLoading />}>
                 <PfDataHealthPanel />
               </Suspense>
+            ) : editHistory ? (
+              <EditHistoryView />
             ) : (
               warehousePanel('Data quality', () => <DataQualityView issues={issues.data ?? []} imports={imports.data ?? []} />)
             )}

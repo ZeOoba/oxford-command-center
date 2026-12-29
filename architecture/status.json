@@ -1,4 +1,13 @@
 {
+  "edit-history": {
+    "agent_role": "Lead Architect-approved cloud session, Gabriel-directed 2026-12-28 (\"Edit history\")",
+    "phase": "Every in-app overlay edit is recorded in audit_log with who, when, before and after; read at Data > Quality > Edit history. Branch claude/zealous-tesla-24wruk.",
+    "status": "review_needed",
+    "blocked_by": null,
+    "review_needed": true,
+    "detail": "Touches server/index.ts (architect-owned): two imports, the editActor mount after accessGate, and setEditRecorder. Approved by Gabriel in-turn 2026-12-28 for this feature only. No migration, contract, engine or governor change. Not recorded: balances loaded by scripts/ar-import-headless.ts, alert read/snooze marks, and edits on the warehouse screens.",
+    "last_updated": "2026-12-28T23:45:00Z"
+  },
   "ask-over-warehouse": {
     "agent_role": "Intelligence Agent (Claude Code cloud session), Gabriel-directed 2026-12-24 (\"Build Ask over warehouse\")",
     "phase": "Ask panel reads the warehouse: nine read-only tools (server/ai/warehouse-tools.ts) injected into runAgent on the Brain Server only. No engine math, migration, contract, governor or deploy change. Branch claude/zealous-tesla-24wruk.",

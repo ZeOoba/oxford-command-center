@@ -10,6 +10,7 @@ import { coerceNonNegMoney, isClearAmount } from '../src/lib/money';
 import { deriveArBalances } from './ar/derive-ar-balances';
 import type { ArOnlyLease } from './ar/ar-only-leases';
 import { renameWithRetry } from './lib/rename-retry';
+import { recordOverlayEdit } from './edit-audit';
 
 /**
  * Write-back overlay (Phase 5). The master workbook is canonical and READ-ONLY, so user
@@ -669,6 +670,7 @@ async function readModifyWrite(mutate: (o: Overlay) => Overlay): Promise<Overlay
       throw e;
     }
     noteContent(path, next);
+    recordOverlayEdit(dirname(path), base, next); // edit history; never throws
     return next;
   }
 }

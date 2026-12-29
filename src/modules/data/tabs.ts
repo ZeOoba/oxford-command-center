@@ -21,13 +21,14 @@ export const DATA_OPS_TABS: ReadonlySet<DataTab> = new Set<DataTab>(['imports', 
  * The Quality tab's `?view=` switch (R5: a SegmentedControl, never a nested strip). The tab strip is
  * already at MAX_TABS_PER_DESTINATION, so the Property Financials data-health panel (plan T8, the
  * reference artifact's "Command center data" tab made live) is a second view of Quality rather than
- * a sixth tab: Warehouse (default) · Property Financials.
+ * a sixth tab: Warehouse (default) · Property Financials · Edit history (who changed what in the app).
  */
-export type DataQualityViewKey = 'warehouse' | 'property-financials';
+export type DataQualityViewKey = 'warehouse' | 'property-financials' | 'edits';
 
 export const DATA_QUALITY_VIEWS: ReadonlyArray<{ value: DataQualityViewKey; label: string }> = [
   { value: 'warehouse', label: 'Warehouse' },
   { value: 'property-financials', label: 'Property Financials' },
+  { value: 'edits', label: 'Edit history' },
 ];
 
 export const DATA_QUALITY_VIEW_KEYS: readonly DataQualityViewKey[] = DATA_QUALITY_VIEWS.map((v) => v.value);
