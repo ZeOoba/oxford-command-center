@@ -263,17 +263,31 @@ export async function scanRentManagerReports(files: readonly string[], now: numb
       let workbook = new ExcelJS.Workbook();
       if (isXls) workbook = readXlsWorkbook(file);
       else await workbook.xlsx.readFile(file);
-      const ws = workbook.worksheets.find((w) => detectRentManagerDelinquencyDetail(w));
+      const sheets = workbook.worksheets.map((ws) => {
+        const rentManager = detectRentManagerDelinquencyDetail(ws);
+        return { ws, rentManager, isReport: rentManager || detectDelinquencyTransactional(ws) || detectDelinquencyBucketed(ws) };
+      });
+      const rmSheets = sheets.filter((s) => s.rentManager).map((s) => s.ws);
+      const ahead = rmSheets.map((w) => futureAsOfDay(w, now) ?? futureDay(parseRentManagerWorksheet(w).asOfDate, now)).find((day) => day !== null);
+      if (ahead !== undefined) {
+        entries.set(file, [{ kind: 'future', reason: `its as-of date, ${ahead}, is in the future` }]);
+        continue;
+      }
+      // Every reader takes one sheet. Tenants on a second report sheet would read as paid (refute wf_a0f45174-46a).
+      const named = (which: typeof sheets): string => which.map((s) => `'${s.ws.name}'`).join(', ');
+      const reportSheets = sheets.filter((s) => s.isReport);
+      if (reportSheets.length > 1) {
+        entries.set(file, [{ kind: 'unusable', reason: `it holds ${reportSheets.length} reports (sheets ${named(reportSheets)}), and only one can be read. Save each as its own file` }]);
+        continue;
+      }
+      const unread = sheets.filter((s) => !s.isReport && s.ws.actualRowCount > 0);
+      if (reportSheets.length === 1 && unread.length > 0) console.log(`  ⚠ ${basename(file)}: sheet(s) ${named(unread)} NOT READ, not recognized as a report. If tenants are listed there, export them as their own file.`);
+      const ws = rmSheets[0];
       if (ws === undefined) {
         if (isXls) entries.set(file, [{ kind: 'unusable', reason: 'xls format not recognized as Rent Manager "Delinquency (Detail)" — the only .xls report this feed reads' }]);
         continue;
       }
       const parsed = parseRentManagerWorksheet(ws);
-      const ahead = futureAsOfDay(ws, now) ?? futureDay(parsed.asOfDate, now);
-      if (ahead !== null) {
-        entries.set(file, [{ kind: 'future', reason: `its as-of date, ${ahead}, is in the future` }]);
-        continue;
-      }
       if (parsed.unsupportedReason || parsed.asOfDate === null || parsed.audience === null) {
         entries.set(file, [{ kind: 'unusable', reason: `rent-manager-delinquency: ${parsed.unsupportedReason ?? 'no as-of line with a real date in 2000-2099'}` }]);
         continue;

@@ -164,6 +164,55 @@ const buckets = (...rows: Array<[unit: string, owed: number]>): XlsCell[][] => [
   ...rows.map(([unit, n]): XlsCell[] => [unit, n, null, null, null, null, null, null, n, 0]),
 ];
 
+describe('a workbook with more than one sheet', LONG, () => {
+  type Grid = XlsCell[][];
+  const NAME = 'Info Aging 10.20.2026.xlsx';
+  const S = { arrears: { beta: owed(700), gamma: owed(700, 'Info Aging 8.21.2026.xlsx') } };
+  async function book(name: string, sheets: Grid[]) {
+    reset();
+    setup(S);
+    const bytes = await sheetsToWorkbook(sheets.map((rows, i) => ({ name: `Sheet${i + 1}`, rows }))).xlsx.writeBuffer();
+    writeFileSync(at('ar', 'inbox', name), Buffer.from(bytes));
+    return run([]);
+  }
+  const rm = (d: string, ...on: SynTenant[]): Grid => currentTenantsGrid(d, full({ 0: on }));
+  const ALPHA = t('Alpha Widgets LLC', '2002', 50);
+  const tx = (who: string, n: number): Grid => yardi([who, n]);
+
+  it.each([
+    ['two Rent Manager reports', portal('10/20'), [rm('10/20/26', ALPHA), rm('10/20/26', t(BETA, '2004', 900))]],
+    ['the same report twice', portal('10/20'), [rm('10/20/26', ALPHA), rm('10/20/26', ALPHA)]],
+    ['two Yardi reports', NAME, [tx('Alpha Widgets LLC', 50), tx('Gamma Trading Corp', 900)]],
+    ['two two-bucket reports', 'Northwood Delinquency 10.20.2026.xlsx', [buckets(['9Z', 700]), buckets(['8Z', 700])]],
+    ['a Rent Manager and a Yardi report', portal('10/20'), [tx('Gamma Trading Corp', 900), rm('10/20/26', ALPHA)]],
+    ['a report behind an empty sheet and another', portal('10/20'), [rm('10/20/26', ALPHA), [], rm('10/20/26', t(BETA, '2004', 900))]],
+  ] as Array<[string, string, Grid[]]>)('is set aside whole when it holds %s', async (_label, name, sheets) => {
+    const r = await book(name, sheets);
+    expect([r.files('inbox'), r.files('failed')], r.out).toEqual([[], [name]]);
+    expect([r.owes('alpha'), r.owes('beta'), r.owes('gamma')], r.out).toEqual([undefined, '700 @08-21', '700 @08-21']);
+    expect(r.review).toEqual([]);
+    expect(r.out).toMatch(/holds 2 reports \(sheets 'Sheet1', 'Sheet[23]'\)/);
+  });
+
+  it('stops the import when only its second report is dated in the future', async () => {
+    const name = portal('10/20');
+    const r = await book(name, [rm('10/20/26', ALPHA), rm('10/27/62', t(BETA, '2004', 900))]);
+    expect(r.status, r.out).toBe(1);
+    expect(r.out).toMatch(/LEFT IN THE INBOX.*2062-10-27, is in the future/);
+    expect([r.files('inbox'), r.owes('beta')]).toEqual([[name], '700 @08-21']);
+  });
+
+  it('still imports one report beside empty sheets, and says when another sheet was not read', async () => {
+    const name = portal('10/20');
+    const quiet = await book(name, [[], rm('10/20/26', ALPHA)]);
+    expect([quiet.owes('alpha'), quiet.owes('beta')], quiet.out).toEqual(['50 @10-20', '0 @10-20']);
+    expect(quiet.out).not.toContain('NOT READ');
+    const noted = await book(name, [rm('10/20/26', ALPHA), [['Call the tenant']]]);
+    expect(noted.owes('alpha'), noted.out).toBe('50 @10-20');
+    expect(noted.out).toMatch(/sheet\(s\) 'Sheet2' NOT READ/);
+  });
+});
+
 describe('a report dated in the future', LONG, () => {
   const ALPHA = t('Alpha Widgets LLC', '2002', 50);
   const STRANGER = 'Zzyzx Unknown Co';
