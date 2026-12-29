@@ -10,6 +10,7 @@ import { usd } from '@analytics/property-financials/format';
 import { cardName } from './explorer-model';
 import { MATRIX_LINES, MATRIX_LINE_LABEL, buildExpenseMatrix, latestFullYear, type MatrixCell, type Quartile } from './expense-matrix';
 import { fmtPsf } from '@analytics/index';
+import { TableExport } from '@/primitives/TableExport';
 
 /** Amber wash per quartile: Q1 none … Q4 strongest. Higher $/SF than peers, not "bad" by itself. */
 const SHADE: Readonly<Record<Exclude<Quartile, null>, number>> = { 1: 0, 2: 10, 3: 22, 4: 38 };
@@ -45,6 +46,7 @@ export function ExpenseMatrixPanel({ dataset: d }: { dataset: PfDataset }) {
         P&amp;L ledger, entity 100%, full-year postings ÷ square footage. Shading is the property&apos;s quartile within each column across the portfolio (Q4 = highest $/SF) — an
         interim view until per-line thresholds are ratified, not a target. &quot;—&quot; means no postings on that line, which is not the same as $0 of landlord cost.
       </div>
+      <TableExport />
       <div className="pf-tbl">
         <table>
           <caption className="pf-mut" style={{ captionSide: 'bottom', textAlign: 'left' }}>

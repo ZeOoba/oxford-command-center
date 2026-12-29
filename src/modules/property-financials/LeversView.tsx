@@ -11,6 +11,7 @@ import { pct, usd } from '@analytics/property-financials/format';
 import { MetricCell } from './components';
 import { InsightCardList } from './InsightWorkflow';
 import { RUN_RATE_YEARS, countWord, leverInsights, runRateRows, toneClass } from './model';
+import { TableExport } from '@/primitives/TableExport';
 
 const fullUsd = (v: number) => usd(v, 'f');
 
@@ -25,6 +26,7 @@ export function LeversView({ dataset: d, onOpenProperty }: { dataset: PfDataset;
         Value of a point. Each line is a sensitivity on trailing-twelve-month figures for the {countWord(pmAssetIds(d).length)} PM-reported assets, so you can
         price a decision before you make it.
       </p>
+      <TableExport />
       <div className="pf-tbl pf-sens" data-testid="pf-levers">
         <table>
           <thead>
@@ -63,6 +65,7 @@ export function LeversView({ dataset: d, onOpenProperty }: { dataset: PfDataset;
         <div className="pf-note" style={{ marginBottom: 8 }}>
           Average of July-September base rent, annualized. This removes the timing noise in single months.
         </div>
+        <TableExport />
         <div className="pf-tbl" data-testid="pf-runrate">
           <table>
             <thead>

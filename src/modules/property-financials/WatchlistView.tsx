@@ -11,6 +11,7 @@ import { usd } from '@analytics/property-financials/format';
 import { InsightCardList } from './InsightWorkflow';
 import { ExpenseMatrixPanel } from './ExpenseMatrixPanel';
 import { WATCHLIST_ALL, WATCHLIST_MOVER_RULES, filterWatchlist, monthRangeLabel, toneClass, topOpexMovers, watchlistPropertyOptions } from './model';
+import { TableExport } from '@/primitives/TableExport';
 
 const RE_TAX = 'Real estate & property tax';
 
@@ -64,6 +65,7 @@ export function WatchlistView({ dataset: d, onOpenProperty }: { dataset: PfDatas
           Operating-expense accounts only, all PM assets, sorted by dollar change. Anything above {usd(WATCHLIST_MOVER_RULES.minAbsDelta)} is shown, up to{' '}
           {WATCHLIST_MOVER_RULES.limit}. A cost decrease is favourable to NOI.
         </div>
+        <TableExport />
         <div className="pf-tbl" data-testid="pf-movers">
           <table>
             <thead>

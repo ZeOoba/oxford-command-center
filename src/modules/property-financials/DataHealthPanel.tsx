@@ -27,6 +27,7 @@ import { PF_ENTITY_IDS, type PfDataset } from '@contracts/property-financials';
 import './pf.css';
 import { fmtPct } from '@analytics/index';
 import { QueryError } from '@/primitives/QueryError';
+import { TableExport } from '@/primitives/TableExport';
 
 const AVAILABILITY_WHY = {
   missing: 'The dataset file is not on disk.',
@@ -112,52 +113,55 @@ function MatchCell({ row }: { row: PfMappingRow }) {
 
 function MappingTable({ mapping }: { mapping: PfMappingResponse }) {
   return (
-    <div className="pf-tbl pf-dh-print">
-      <table aria-label="Entity to canonical property id mapping">
-        <thead>
-          <tr>
-            <th scope="col">Dataset entity</th>
-            <th scope="col">Canonical property id</th>
-            <th scope="col">Match</th>
-            <th scope="col">Flags</th>
-          </tr>
-        </thead>
-        <tbody>
-          {mapping.rows.map((r) => (
-            <tr key={r.entity} data-testid="pf-map-row" data-entity={r.entity} data-method={r.method}>
-              <td>{r.entity}</td>
-              <td className="pf-wrap">{r.canonicalId ? <code>{r.canonicalId}</code> : <span className="pf-neg">none</span>}</td>
-              <td>
-                <MatchCell row={r} />
-              </td>
-              <td className="pf-wrap pf-dh-flags">
-                {r.flags.length === 0 ? (
-                  <span className="pf-mut">—</span>
-                ) : (
-                  <ul>
-                    {r.flags.map((f) =>
-                      f.code === 'SF_MISMATCH' ? (
-                        <li key={f.code} data-testid="pf-map-sf-flag">
-                          <b>SF differs:</b> {f.detail}. Shown, not corrected.
-                        </li>
-                      ) : f.code === 'UNMATCHED' ? (
-                        <li key={f.code}>
-                          <b>Unmatched:</b> {f.detail}
-                        </li>
-                      ) : (
-                        <li key={f.code}>
-                          <b>Mapping inferred:</b> {f.detail}
-                        </li>
-                      ),
-                    )}
-                  </ul>
-                )}
-              </td>
+    <>
+      <TableExport />
+      <div className="pf-tbl pf-dh-print">
+        <table aria-label="Entity to canonical property id mapping">
+          <thead>
+            <tr>
+              <th scope="col">Dataset entity</th>
+              <th scope="col">Canonical property id</th>
+              <th scope="col">Match</th>
+              <th scope="col">Flags</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+          </thead>
+          <tbody>
+            {mapping.rows.map((r) => (
+              <tr key={r.entity} data-testid="pf-map-row" data-entity={r.entity} data-method={r.method}>
+                <td>{r.entity}</td>
+                <td className="pf-wrap">{r.canonicalId ? <code>{r.canonicalId}</code> : <span className="pf-neg">none</span>}</td>
+                <td>
+                  <MatchCell row={r} />
+                </td>
+                <td className="pf-wrap pf-dh-flags">
+                  {r.flags.length === 0 ? (
+                    <span className="pf-mut">—</span>
+                  ) : (
+                    <ul>
+                      {r.flags.map((f) =>
+                        f.code === 'SF_MISMATCH' ? (
+                          <li key={f.code} data-testid="pf-map-sf-flag">
+                            <b>SF differs:</b> {f.detail}. Shown, not corrected.
+                          </li>
+                        ) : f.code === 'UNMATCHED' ? (
+                          <li key={f.code}>
+                            <b>Unmatched:</b> {f.detail}
+                          </li>
+                        ) : (
+                          <li key={f.code}>
+                            <b>Mapping inferred:</b> {f.detail}
+                          </li>
+                        ),
+                      )}
+                    </ul>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </>
   );
 }
 
@@ -199,6 +203,7 @@ function SfSourceSection({ dataset, liveSf }: { dataset: PfDataset; liveSf: PfLi
         {liveSf?.staleReason && !(ahead && liveSf.source === 'spine-a') ? ` ${liveSf.staleReason}.` : ''}
       </p>
       {liveSf?.source === 'spine-a' && <p className="pf-note">Leased SF basis: {liveSf.leasedSfBasis}.</p>}
+      <TableExport />
       <div className="pf-tbl pf-dh-print">
         <table aria-label="Square footage source per entity">
           <thead>

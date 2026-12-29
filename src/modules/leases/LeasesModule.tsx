@@ -208,7 +208,7 @@ export function LeasesModule() {
               <div className="flex items-center gap-2">
                 <Badge tone="gold">{isFiltered ? `${filtered.length} of ${leases.length}` : `${leases.length} tenants`}</Badge>
                 <Button size="sm" variant="subtle" onPress={exportRentRoll} isDisabled={filtered.length === 0} aria-label="Export rent roll to CSV">
-                  <Download size={13} /> Export
+                  <Download size={13} /> CSV
                 </Button>
               </div>
             }

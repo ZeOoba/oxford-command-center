@@ -10,6 +10,7 @@ import { Badge } from '@/primitives/Badge';
 import { BarChart } from '@/charts/BarChart';
 import { noiVariance, type NoiVarianceRow } from '@/brain/noi-variance';
 import { ActionError } from '@/primitives/ActionError';
+import { TableExport } from '@/primitives/TableExport';
 
 export function CloseModule() {
   const { data } = useSnapshot();
@@ -45,6 +46,7 @@ export function CloseModule() {
 
       <Card>
         <CardHeader title="Budget vs. Actual NOI" trailing={<Badge tone="gold">{v.rows.length} properties</Badge>} />
+        <TableExport />
         <div className="overflow-x-auto">
           <table className="w-full border-collapse" style={{ minWidth: 640 }}>
             <thead>
