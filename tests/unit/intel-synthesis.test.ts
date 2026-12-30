@@ -87,6 +87,21 @@ describe('synthesis', () => {
     });
   });
 
+  describe('a property in the red band', () => {
+    const red = score('a', 'red', 'monitor', 35, 4);
+    const orange = score('b', 'orange', 'monitor', 45, 4);
+    it('is listed even with no critical or high anomaly', () => {
+      const list = buildActionList({ scores: [orange, red], anomalies: [flag('a', 'noi-decline', 'moderate', 'NOI down', -0.11)], pm: [] });
+      expect(list.filter((a) => a.propertyId === 'a')).toEqual([
+        { priority: 'medium', text: expect.stringMatching(/^Monitor .*red band, health 35/), propertyId: 'a' },
+      ]);
+    });
+    it('is not listed twice when an anomaly already puts it on the list', () => {
+      const list = buildActionList({ scores: [red], anomalies: [flag('a', 'noi-decline', 'high', 'NOI down', -0.3)], pm: [] });
+      expect(list.map((a) => a.priority)).toEqual(['high']);
+    });
+  });
+
   it('exposes the canonical attention order', () => {
     expect(ATTENTION_ORDER).toEqual(['red', 'orange', 'yellow', 'green']);
   });

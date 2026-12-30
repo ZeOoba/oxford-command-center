@@ -14,6 +14,7 @@ import type { WarehouseDb } from './db';
 import { rankProperties } from './benchmarks';
 import { fullCalendarYears, isOperatingRealEstate } from './metrics';
 import type { PeriodMetrics } from './metrics';
+import { firstFullYear, readPurchaseDate } from './ownership';
 
 /** Fewer ranked properties than this and "bottom quarter" says nothing.
  *  Same threshold as the small-cohort flag (benchmarks.ts smallSample, calibration.ts SMALL_COHORT_N). */
@@ -36,8 +37,6 @@ interface Building {
   unreadableDate: string | null;
 }
 
-const FULL_DATE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])(?=$|[T ])/;
-
 /** Everything a Sell is reviewed on, read once per call. */
 export interface SellBooks {
   buildings: Building[];
@@ -54,12 +53,8 @@ export function loadSellBooks(db: WarehouseDb, metrics: PeriodMetrics[]): SellBo
   const full = fullCalendarYears(db);
   return {
     buildings: rows.map((r) => {
-      const raw = r.acquired?.trim() || null;
-      const acquired = raw === null ? null : FULL_DATE.exec(raw)?.[0] ?? null;
-      return {
-        id: r.id, active: r.status === 'active', keepsBooks: r.mode === 'pnl', acquired,
-        unreadableDate: acquired === null ? raw : null,
-      };
+      const { date, unreadable } = readPurchaseDate(r.acquired);
+      return { id: r.id, active: r.status === 'active', keepsBooks: r.mode === 'pnl', acquired: date, unreadableDate: unreadable };
     }),
     metrics,
     fullYear: metrics.filter((m) => full.has(`${m.propertyId}|${m.period}`)),
@@ -70,7 +65,7 @@ const yearOf = (m: PeriodMetrics): number => Number(m.period.slice(0, 4));
 
 /** Bought after the year began, so it has no full year to compare, whatever its file says. */
 const joinedAfter = (b: Building | undefined, year: number): boolean =>
-  b !== undefined && b.acquired !== null && b.acquired > `${year}-01-01`;
+  b !== undefined && b.acquired !== null && firstFullYear(b.acquired) > year;
 
 const dateProblem = (b: Building): string => `${b.id}: purchase date "${b.unreadableDate}" is not a full date`;
 

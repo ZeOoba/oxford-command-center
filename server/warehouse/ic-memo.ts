@@ -24,6 +24,7 @@
 import type { PortfolioAllocation, AllocationAction, AllocationVerdict } from '../../src/contracts/capital';
 import type { CapitalAllocationEntry } from '../../src/contracts/capital-allocation';
 import { BUY_FLOOR_ADVISORY_FIELD } from './capital-allocation';
+import { topReason } from '../../src/contracts/warehouse';
 import { effectiveTier, governorDemotedLabel } from '../../src/analytics/acq-governor-demotion';
 
 // ── ORA Style Guide tokens ──────────────────────────────────────────────────────────────────
@@ -154,7 +155,7 @@ function renderExecSummary(portfolio: PortfolioAllocation): string {
         // Ruling 2026-11-13: a verdict resting on an unratified constant is never headlined as final.
         `${top.advisoryOnly && !advisoryOnly ? ' (advisory — rests on an unratified constant)' : ''}` +
         `, confidence ${pct0(top.confidence01 * 100)}` +
-        `${top.reasons.length > 0 ? `: ${esc(top.reasons[0])}` : ''}.`,
+        `${top.reasons.length > 0 ? `: ${esc(topReason(top.reasons, top.action)!)}` : ''}.`,
     );
   }
 
@@ -227,7 +228,7 @@ function renderVerdictTable(
     .sort(byConfidence)
     .map((v) => {
       const name = esc(v.propertyName ?? v.propertyId);
-      const reason = v.reasons[0] ? esc(v.reasons[0]) : DASH;
+      const reason = v.reasons[0] ? esc(topReason(v.reasons, v.action)!) : DASH;
       const retPct = v.expectedReturnPct !== null ? pct1(v.expectedReturnPct * 100) : DASH;
       const hurdle =
         v.returnAboveHurdle === null ? DASH

@@ -201,6 +201,8 @@ describe('recommendedAction', () => {
     );
     expect(recommendedAction(score('monitor', ['elevated expense ratio']))).toBe('Monitor closely — elevated expense ratio.');
     expect(recommendedAction(score('hold', ['stable']))).toBe('Hold — stable.');
+    expect(recommendedAction(score('monitor', ['Health 40/100 (concern).', 'No Sell call before a full year.'])))
+      .toBe('Monitor closely — No Sell call before a full year.');
   });
 
   it('drops the reason clause when there are no reasons', () => {

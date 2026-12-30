@@ -8,6 +8,7 @@ import { Badge } from '@/primitives/Badge';
 import type { AllocationVerdict } from './hooks';
 import { actionLabel, actionColor, actionFillColor, riskBandTone } from './hooks';
 import { fmtPct } from '@analytics/index';
+import { topReason } from '@contracts/warehouse';
 
 function ConfidenceBar({ value }: { value: number }) {
   return (
@@ -142,11 +143,11 @@ export function AllocationCard({ verdict, hurdleRatePct }: Props) {
                 border: 'none', cursor: 'pointer', padding: 0, display: 'flex', gap: 4,
               }}
             >
-              {open ? '▾' : '▸'} {verdict.reasons[0]}
+              {open ? '▾' : '▸'} {topReason(verdict.reasons, verdict.action)}
             </button>
             {open && verdict.reasons.length > 1 && (
               <ul id={"allocation-reasons-" + verdict.propertyId} style={{ margin: '4px 0 0 12px', padding: 0, listStyle: 'disc', fontSize: 11, color: 'var(--text-tertiary)' }}>
-                {verdict.reasons.slice(1).map((r, i) => <li key={i}>{r}</li>)}
+                {verdict.reasons.filter((_, i) => i !== verdict.reasons.indexOf(topReason(verdict.reasons, verdict.action)!)).map((r, i) => <li key={i}>{r}</li>)}
               </ul>
             )}
           </div>

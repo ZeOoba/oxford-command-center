@@ -142,6 +142,16 @@ export function isSellCall(kind: string, band: string | null): boolean {
     || (kind === 'capital-action' && band === 'disposition-candidate');
 }
 
+/** How a reason starts when the ownership rule withheld a Sell call (scores.ts, ruling 2026-12-30). */
+export const NO_SELL = 'No Sell call';
+
+/** The reason to show where there is room for one: why a Sell was withheld, else the first. Where the
+ *  allocation action is a refinance, the debt signal behind it (capital-allocation.ts), else the first. */
+export function topReason(reasons: string[], action?: string): string | undefined {
+  const lead = action === 'refinance' ? 'Debt signal: ' : NO_SELL;
+  return reasons.find((r) => r.startsWith(lead)) ?? reasons[0];
+}
+
 export const VerdictEngine = z.enum([
   'scores', 'anomalies', 'benchmarks', 'growth', 'drivers', 'refi', 'acquisition', 'forecast',
   'capital-allocation',

@@ -144,6 +144,7 @@ describe('a Sell grade counts only once a person records it', () => {
 
   it('other calls keep their own rules', () => {
     const db = freshDb();
+    db.prepare(`UPDATE property_master SET acquisition_date = '2015-01-01' WHERE id = 'p1'`).run(); // owned all of 2025
     call(db, { kind: 'capital-action', band: 'invest' });
     call(db, { band: 'hold' });
     call(db, { band: 'refinance', iv: IVS[1] });

@@ -8,6 +8,7 @@
 // view (pre-mortem #2).
 import { fmtPct, fmtUsd } from '@analytics/index';
 import type { NoiDecomposition, PeriodMetrics, PropertyScore } from './analytics-hooks';
+import { topReason } from '@contracts/warehouse';
 
 /** Human period label: full years → 'FY2024'; YTD → '2026 YTD'; unknown grain → bare. */
 export function periodLabel(period: string, grainHint: string | null): string {
@@ -116,9 +117,9 @@ const CAPITAL_VERB: Record<PropertyScore['capitalAction'], string> = {
   'disposition-candidate': 'Evaluate for disposition',
 };
 
-/** The recommended-action ("DO") line: the capital-action verb plus the leading score reason. */
+/** The recommended-action ("DO") line: the capital-action verb plus the reason that matters most. */
 export function recommendedAction(score: PropertyScore): string {
   const verb = CAPITAL_VERB[score.capitalAction];
-  const reason = score.reasons[0];
+  const reason = topReason(score.reasons)?.replace(/\.$/, '');
   return reason ? `${verb} — ${reason}.` : `${verb}.`;
 }
