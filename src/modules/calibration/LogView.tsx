@@ -6,7 +6,7 @@ import { Card, CardHeader } from '@/primitives/Card';
 import { Badge } from '@/primitives/Badge';
 import { DataTable, type Column } from '@/primitives/DataTable';
 import type { CalibrationLogRow } from './hooks';
-import { fmtHit, hitTone, kindTone } from './format';
+import { effectiveHorizon, fmtHit, fmtHorizon, hitTone, kindTone } from './format';
 
 export function LogView({ rows }: { rows: CalibrationLogRow[] }) {
   const cols: Column<CalibrationLogRow>[] = [
@@ -14,8 +14,8 @@ export function LogView({ rows }: { rows: CalibrationLogRow[] }) {
     { key: 'verdictKind', header: 'Kind', render: (r) => <Badge tone={kindTone(r.verdictKind)}>{r.verdictKind}{r.verdictSubkind ? `/${r.verdictSubkind}` : ''}</Badge>, sortValue: (r) => r.verdictKind },
     { key: 'predictedBand', header: 'Predicted', render: (r) => r.predictedBand ?? (r.predictedValue !== null ? r.predictedValue.toFixed(0) : '—'), sortValue: (r) => r.predictedBand ?? '' },
     { key: 'asOfPeriod', header: 'As-of', align: 'right', render: (r) => <span className="num">{r.asOfPeriod}</span>, sortValue: (r) => r.asOfPeriod },
-    { key: 'horizonPeriods', header: 'Horizon', align: 'right', render: (r) => <span className="num">{r.horizonPeriods === null ? '—' : `${r.horizonPeriods}y`}</span>, sortValue: (r) => r.horizonPeriods ?? -1 },
-    // A deal verdict covered by a sibling's blessed outcome (one outcome per deal) is resolved, not open.
+    { key: 'horizonPeriods', header: 'Horizon', align: 'right', render: (r) => <span className="num">{fmtHorizon(r)}</span>, sortValue: (r) => effectiveHorizon(r) ?? -1 },
+    // A verdict covered by a sibling's blessed outcome (one grade per deal or Sell call) is resolved, not open.
     { key: 'status', header: 'Status', render: (r) => (r.resolvedByVerdictId != null
       ? <Badge tone="neutral">{`covered by #${r.resolvedByVerdictId}`}</Badge>
       : <Badge tone={r.resolved ? hitTone(r.hit, true) : 'neutral'}>{r.resolved ? fmtHit(r.hit) : 'open'}</Badge>), sortValue: (r) => (r.resolved ? 1 : 0) },

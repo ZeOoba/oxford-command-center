@@ -19,7 +19,9 @@ import { Skeleton } from '@/primitives/Skeleton';
 import { SegmentedControl } from '@/primitives/SegmentedControl';
 import { useTabParam } from '@/lib/useTabParam';
 import { isWarehouseUnavailable, useWarehouseLive, useWarehouseFreshness } from '../intel/hooks';
-import { useCalibrationLog, useCalibrationPending, useCalibrationReport, type CalibrationLogRow } from './hooks';
+import {
+  useCalibrationLog, useCalibrationPending, useCalibrationReport, useSavingResolution, type CalibrationPendingRow,
+} from './hooks';
 import { ReportView } from './ReportView';
 import { PendingView } from './PendingView';
 import { LogView } from './LogView';
@@ -35,7 +37,8 @@ const VIEWS: Array<{ value: View; label: string }> = [
 
 export function CalibrationModule() {
   const [view, setView] = useTabParam<View>(VIEW_KEYS, 'report', 'view');
-  const [resolving, setResolving] = useState<CalibrationLogRow | null>(null);
+  const [resolving, setResolving] = useState<CalibrationPendingRow | null>(null);
+  const saving = useSavingResolution();
 
   const report = useCalibrationReport();
   const pending = useCalibrationPending();
@@ -80,11 +83,18 @@ export function CalibrationModule() {
         />
         <div className="px-4 py-2.5 text-2xs" style={{ color: 'var(--text-tertiary)' }}>
           Every warehouse verdict is dated, frozen against the exact ledger+config state that produced it, and graded once its
-          horizon elapses. This is advisory evidence for weight re-ratification — it never changes a governor on its own.
+          horizon elapses. A Sell call is graded only when you approve it. This is advisory evidence for weight re-ratification — it never changes a governor on its own.
         </div>
       </Card>
 
-      {live && resolving && <ResolveDialog row={resolving} onClose={() => setResolving(null)} />}
+      {/* The form is prefilled when it mounts, so a different call, or new figures behind the same one, needs a new form. */}
+      {live && resolving && (
+        <ResolveDialog
+          key={`${resolving.id}|${JSON.stringify(resolving.sellReview ?? null)}`}
+          row={resolving}
+          onClose={() => setResolving(null)}
+        />
+      )}
 
       {loading ? (
         <Skeleton style={{ height: 220 }} />
@@ -92,7 +102,7 @@ export function CalibrationModule() {
         <div className="flex flex-col gap-3">
           <SegmentedControl options={VIEWS} value={view} onChange={setView} aria-label="Calibration views" />
           {view === 'report' && <ReportView report={report.data} />}
-          {view === 'pending' && <PendingView rows={pending.data ?? []} onResolve={setResolving} canResolve={live} />}
+          {view === 'pending' && <PendingView rows={pending.data ?? []} onResolve={setResolving} canResolve={live} saving={saving} />}
           {view === 'log' && <LogView rows={log.data ?? []} />}
         </div>
       )}

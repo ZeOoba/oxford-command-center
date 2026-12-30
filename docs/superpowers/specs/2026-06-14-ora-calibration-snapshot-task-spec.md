@@ -20,7 +20,8 @@ fiscal year-end run) guarantees the cadence regardless of import activity. This 
 
 1. **Resolve** due outcomes — `resolveDueOutcomes(db)` — BEFORE logging new verdicts, so a just-due
    outcome is scored against the now-available same-grain period. Grain-disciplined; pending verdicts stay
-   pending, never wrongly scored.
+   pending, never wrongly scored. A Sell call is never graded here: it goes on the pending list with a
+   suggested grade, and counts once a person records it (ruling 2026-12-29).
 2. **Snapshot** — re-score the warehouse (`scoreProperties` + `detectAnomalies`) and `logVerdicts(...,
    'snapshot:ora-calibration-snapshot')` (idempotent via the `dedup_key` UNIQUE — a no-new-data quarter
    writes nothing new).

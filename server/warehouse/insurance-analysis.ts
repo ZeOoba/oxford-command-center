@@ -52,7 +52,7 @@ const MS_PER_DAY = 24 * 60 * 60 * 1000;
 const EXCESS_BAND_HIGH_USD = 10_000;
 const EXCESS_BAND_MID_USD = 2_000;
 /** The rebid verdict's evaluation horizon — one renewal cycle (annual), same convention as the
- *  scores engine's health-band/attention/capital-action verdicts (calibration.ts horizonPeriods=1). */
+ *  scores engine's health-band/attention verdicts (calibration.ts horizonPeriods=1). */
 const INSURANCE_REBID_HORIZON_PERIODS = 1;
 /** 'derived' confidence tier — mirrors acq-engine.ts's confirmed/estimated/derived → 1.0/0.75/0.5
  *  numeric mapping (CalibrationVerdictSchema.confidence is a 0..1 proxy, not that string enum).

@@ -14,9 +14,10 @@ import { Card, CardHeader } from '@/primitives/Card';
 import { Badge } from '@/primitives/Badge';
 import { Button } from '@/primitives/Button';
 import { useToast } from '@/primitives/toast-context';
-import { useResolveVerdict, type CalibrationLogRow, type CalibrationResolveRequest } from './hooks';
+import { useResolveVerdict, type CalibrationPendingRow, type CalibrationResolveRequest } from './hooks';
 import { verdictLabel } from './format';
-import type { ActionTaken } from '@contracts/warehouse';
+import { SellReviewPanel } from './SellReviewPanel';
+import { SELL_GRADE_YEARS, isSellCall, type ActionTaken } from '@contracts/warehouse';
 import { ActionError } from '@/primitives/ActionError';
 
 const ACTION_OPTIONS: Array<{ value: ActionTaken; label: string }> = [
@@ -32,14 +33,27 @@ const inputStyle = {
   border: '1px solid var(--border-strong)',
 } as const;
 
-export function ResolveDialog({ row, onClose }: { row: CalibrationLogRow; onClose: () => void }) {
+const sellBand = (hit: '1' | '0' | ''): string =>
+  hit === '' ? '' : hit === '1' ? 'bottom-quarter-noi-per-sf' : 'above-bottom-quarter-noi-per-sf';
+
+export function ResolveDialog({ row, onClose }: { row: CalibrationPendingRow; onClose: () => void }) {
   const { toast } = useToast();
   const resolve = useResolveVerdict();
 
-  const [outcomePeriod, setOutcomePeriod] = useState('');
-  const [hit, setHit] = useState<'1' | '0' | ''>('');
-  const [realizedBand, setRealizedBand] = useState('');
-  const [realizedValue, setRealizedValue] = useState('');
+  // A Sell call has one grading year and is graded on peer rank, in $/SF (ruling 2026-12-29).
+  const sell = isSellCall(row.verdictKind, row.predictedBand);
+  const sellYear = String(Number(row.asOfPeriod.slice(0, 4)) + SELL_GRADE_YEARS);
+
+  // A suggested grade fills the form in. It counts only once it is recorded.
+  const review = row.sellReview;
+  const suggested = review?.suggestedHit ?? null;
+
+  const [outcomePeriod, setOutcomePeriod] = useState(sell ? sellYear : '');
+  const [hit, setHit] = useState<'1' | '0' | ''>(suggested === null ? '' : suggested === 1 ? '1' : '0');
+  // Beside a suggestion the band follows the answer until it is typed over.
+  const [typedBand, setTypedBand] = useState<string | null>(null);
+  const realizedBand = typedBand ?? (suggested === null ? '' : sellBand(hit));
+  const [realizedValue, setRealizedValue] = useState(suggested === null ? '' : (review?.noiPerSf ?? 0).toFixed(2));
   const [actionTaken, setActionTaken] = useState<ActionTaken>('none');
   const [treatmentNote, setTreatmentNote] = useState('');
   const [actionDetail, setActionDetail] = useState('');
@@ -59,7 +73,7 @@ export function ResolveDialog({ row, onClose }: { row: CalibrationLogRow; onClos
       calibrationId: row.id,
       realizedBand: realizedBand.trim() === '' ? null : realizedBand.trim(),
       realizedValue: parsedValue,
-      realizedUnit: (row.predictedUnit as CalibrationResolveRequest['realizedUnit']) ?? null,
+      realizedUnit: sell ? 'usd-per-sf' : (row.predictedUnit as CalibrationResolveRequest['realizedUnit']) ?? null,
       outcomePeriod: outcomePeriod.trim(),
       hit: hit === '' ? null : hit === '1' ? 1 : 0,
       actionTaken,
@@ -95,7 +109,10 @@ export function ResolveDialog({ row, onClose }: { row: CalibrationLogRow; onClos
         <div className="text-2xs" style={{ color: 'var(--text-tertiary)' }}>
           Records a realized outcome (append-only — the verdict is never altered). The outcome period
           must be the same grain as, and later than, the verdict period ({row.asOfPeriod}).
+          {sell && ` A Sell call is graded on ${sellYear}: right if NOI/SF is still in the bottom quarter of its peers.`}
         </div>
+
+        {review && <SellReviewPanel review={review} propertyId={row.subjectId} />}
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <label className="flex flex-col gap-1">
@@ -114,12 +131,12 @@ export function ResolveDialog({ row, onClose }: { row: CalibrationLogRow; onClos
           </label>
           <label className="flex flex-col gap-1">
             <span className="text-2xs uppercase" style={{ letterSpacing: '0.06em', color: 'var(--text-tertiary)' }}>Realized band (optional)</span>
-            <input value={realizedBand} onChange={(e) => setRealizedBand(e.target.value)} placeholder="noi-flat-or-declined"
+            <input value={realizedBand} onChange={(e) => setTypedBand(e.target.value)} placeholder={sell ? 'bottom-quarter-noi-per-sf' : 'noi-flat-or-declined'}
               className="rounded-md px-2.5 py-1 text-xs" style={inputStyle} />
           </label>
           <label className="flex flex-col gap-1">
-            <span className="text-2xs uppercase" style={{ letterSpacing: '0.06em', color: 'var(--text-tertiary)' }}>Realized value (optional)</span>
-            <input value={realizedValue} onChange={(e) => setRealizedValue(e.target.value)} placeholder="-0.04"
+            <span className="text-2xs uppercase" style={{ letterSpacing: '0.06em', color: 'var(--text-tertiary)' }}>{sell ? 'Realized NOI/SF (optional)' : 'Realized value (optional)'}</span>
+            <input value={realizedValue} onChange={(e) => setRealizedValue(e.target.value)} placeholder={sell ? '3.25' : '-0.04'}
               className="num rounded-md px-2.5 py-1 text-xs" style={inputStyle} />
           </label>
           <label className="flex flex-col gap-1 sm:col-span-2">

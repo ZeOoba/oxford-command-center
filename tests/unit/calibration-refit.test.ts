@@ -40,7 +40,7 @@ function logAndResolve(db: WarehouseDb, over: Partial<CalibrationVerdict>, hit: 
   const verdict: CalibrationVerdict = {
     subjectKind: 'property', subjectId: `p-${Math.random().toString(36).slice(2, 8)}`,
     verdictKind: 'capital-action', verdictSubkind: '', verdictEngine: 'scores',
-    predictedBand: 'disposition-candidate', predictedValue: null, predictedUnit: 'band',
+    predictedBand: 'monitor', predictedValue: null, predictedUnit: 'band',
     confidence: 0.7, direction: 'down', reasons: [], asOfPeriod: '2024', horizonPeriods: 1,
     inputsVersion: iv.inputsVersion, emittedBy: 'snapshot:test', ...over,
   };

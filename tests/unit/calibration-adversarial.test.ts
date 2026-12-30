@@ -28,7 +28,7 @@ function seedVerdict(d: WarehouseDb, asOfPeriod: string, subjectId = 'p1'): numb
   const iv = computeInputsVersion(d);
   const v: CalibrationVerdict = {
     subjectKind: 'property', subjectId, verdictKind: 'capital-action', verdictSubkind: '',
-    verdictEngine: 'scores', predictedBand: 'disposition-candidate', predictedValue: null, predictedUnit: 'band',
+    verdictEngine: 'scores', predictedBand: 'monitor', predictedValue: null, predictedUnit: 'band',
     confidence: 0.7, direction: 'down', reasons: [], asOfPeriod, horizonPeriods: 1,
     inputsVersion: iv.inputsVersion, emittedBy: 'snapshot:test',
   };
