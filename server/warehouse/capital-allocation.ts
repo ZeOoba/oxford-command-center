@@ -10,7 +10,8 @@
 // returns PortfolioAllocation.
 //
 // Per-asset verdict priority (first match wins):
-//   sell       → capitalAction === 'disposition-candidate'
+//   sell       → capitalAction === 'disposition-candidate' (scores.ts gives none before the property's
+//                first full calendar year of ownership, ruling 2026-12-30)
 //   refinance  → debtSignal in ('refi' | 'cash-out') AND a drivable refiCashSavingsPct (C-2)
 //   improve    → capitalAction === 'invest' AND capexIrr proxy clears hurdle (see
 //                capexIrrEstimate() below — a PROXY, no real capex-cost data source exists)

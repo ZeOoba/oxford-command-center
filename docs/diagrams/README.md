@@ -338,7 +338,8 @@ flowchart TB
 <!-- diagram-verified: 2026-12-22 -->
 
 Capital allocation gives each scored investment property an action (hold, sell, refinance or improve), plus
-at most one buy for the whole portfolio, for a pipeline candidate. Verdicts that rest on an unratified
+at most one buy for the whole portfolio, for a pipeline candidate. No property is a sell before its first
+full calendar year of ownership. Verdicts that rest on an unratified
 constant are marked advisory. The acquisition engine also needs the ratified ruleset and the local
 replacement-cost table. Without them its scoring routes return 503, the ranked list marks scores stale, and
 no buy is issued. Stored candidate scores use the `capital_config` governors; the ad-hoc

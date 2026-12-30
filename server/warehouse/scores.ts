@@ -11,8 +11,9 @@ import { benchmarkMetric, rankProperties } from './benchmarks';
 import { growthSeries } from './growth';
 import { INTEL_CONFIG } from './intel-config';
 import type { AttentionBand, CapitalAction, HealthBand } from './intel-config';
-import { isOperatingRealEstate, latestFullYearPeriod } from './metrics';
+import { fullCalendarYears, isOperatingRealEstate, latestFullYearPeriod } from './metrics';
 import type { PeriodMetrics } from './metrics';
+import { firstFullYear, ownershipGap, readPurchaseDate } from './ownership';
 import { clamp } from './clamp';
 // PropertyScore is single-sourced in the contract (H6 — PropertyScoreSchema). Re-export under the
 // local name so existing engine imports keep working; the Zod schema is the source of truth.
@@ -20,6 +21,7 @@ import { clamp } from './clamp';
 //   (count of peers with a finite NOI/SF, INCLUDING this property) — a value-free observability
 //   field for the n<3 confidence cap (spec §2.3); it does NOT enter any score computation (D4).
 import type { PropertyScore } from '../../src/contracts/warehouse';
+import { NO_SELL } from '../../src/contracts/warehouse';
 
 export type { PropertyScore };
 
@@ -77,13 +79,41 @@ function population(metrics: PeriodMetrics[], period: string, pick: (m: PeriodMe
   return out;
 }
 
+/** Why `level` cannot support a Sell call: it is not a full calendar year of ownership, or that cannot be
+ *  shown. Null when it can. In the first full year the books must run January to December, by their own
+ *  dates (the grain comes from the file name); with no readable purchase date, some year of them must. A
+ *  property owned since an earlier full year keeps its call on year-to-date books. Ruling 2026-12-30. */
+function sellBlock(
+  db: WarehouseDb, purchased: string | null | undefined, level: PeriodMetrics, series: PeriodMetrics[],
+): string | null {
+  const year = Number(level.period.slice(0, 4));
+  const { date, unreadable } = readPurchaseDate(purchased);
+  const full = fullCalendarYears(db);
+  const gap = ownershipGap(purchased, year, series.map((m) => Number(m.period.slice(0, 4))), (y) => full.has(`${level.propertyId}|${y}`));
+  if (gap === null) return null;
+  if (date === null) {
+    const why = unreadable === null ? 'no purchase date on file' : `purchase date "${unreadable}" is not a full date`;
+    return gap === 'not-shown'
+      ? `${NO_SELL}: ${why}, so a full year of ownership cannot be shown.`
+      : `${NO_SELL}: ${why}, and no year of books runs January to December.`;
+  }
+  return gap === 'not-shown'
+    ? `${NO_SELL} before a full calendar year of ownership (bought ${date}, first full year ${firstFullYear(date)}).`
+    : `${NO_SELL}: ${year} is the first full year of ownership (bought ${date}) and its books do not run January to December.`;
+}
+
 /** Score every property on its latest FULL-YEAR period (level/benchmark) + latest same-grain
  *  transition (growth/attention). Deterministic in (db, metrics). */
 export function scoreProperties(db: WarehouseDb, metrics: PeriodMetrics[]): PropertyScore[] {
   // Canonical property names from property_master (authoritative over the ledger join).
-  const nameRows = db.prepare(`SELECT id, name FROM property_master`).all() as Array<{ id: string; name: string }>;
+  const nameRows = db.prepare(`SELECT id, name, acquisition_date AS purchased FROM property_master`)
+    .all() as Array<{ id: string; name: string; purchased: string | null }>;
   const nameById = new Map<string, string>();
-  for (const r of nameRows) nameById.set(r.id, r.name);
+  const purchasedById = new Map<string, string | null>();
+  for (const r of nameRows) {
+    nameById.set(r.id, r.name);
+    purchasedById.set(r.id, r.purchased);
+  }
 
   // Group by property, latest period each.
   const byProperty = new Map<string, PeriodMetrics[]>();
@@ -229,6 +259,7 @@ export function scoreProperties(db: WarehouseDb, metrics: PeriodMetrics[]): Prop
 
     // Capital action — first match wins.
     let capitalAction: CapitalAction;
+    let noSellReason: string | null = null;
     if (
       (healthBand === 'excellent' || healthBand === 'good') &&
       quartile !== null && quartile <= 2 &&
@@ -239,7 +270,8 @@ export function scoreProperties(db: WarehouseDb, metrics: PeriodMetrics[]): Prop
       healthBand === 'concern' && quartile === 4 &&
       (attentionBand === 'orange' || attentionBand === 'red')
     ) {
-      capitalAction = 'disposition-candidate';
+      noSellReason = sellBlock(db, purchasedById.get(propertyId), levelRow, sorted);
+      capitalAction = noSellReason === null ? 'disposition-candidate' : 'monitor';
     } else if (
       attentionBand === 'orange' || attentionBand === 'red' ||
       healthBand === 'watch' || healthBand === 'concern'
@@ -268,7 +300,7 @@ export function scoreProperties(db: WarehouseDb, metrics: PeriodMetrics[]): Prop
         healthBand, attentionBand, capitalAction, health,
         noiGrowth, quartile, flags, critical, high, moderate,
         latest: levelRow, basisIsolated, basis: myBasis,
-        sameBasisPeerCount, periodPeerCount, benchmarkGrains,
+        sameBasisPeerCount, periodPeerCount, benchmarkGrains, noSellReason,
       }),
     });
   }
@@ -295,6 +327,8 @@ interface ReasonCtx {
   periodPeerCount: number;
   /** Period lengths ('year' / 'ytd' / 'unknown') of the cohort behind `quartile`. */
   benchmarkGrains: string[];
+  /** Set when the scores alone would have made a Sell call. */
+  noSellReason: string | null;
 }
 
 /** One sentence saying the NOI/SF quartile was not drawn like-for-like on period length, or null when
@@ -362,6 +396,7 @@ function buildReasons(ctx: ReasonCtx): string[] {
       reasons.push('Capital recommendation: hold — stable, no action indicated.');
       break;
   }
+  if (ctx.noSellReason !== null) reasons.push(ctx.noSellReason);
   return reasons;
 }
 

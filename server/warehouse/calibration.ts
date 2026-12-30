@@ -20,7 +20,9 @@ import { INTEL_CONFIG } from './intel-config';
 import type { AnomalySeverity, HealthBand } from './intel-config';
 import { scoreProperties } from './scores';
 import type { PropertyScore } from './scores';
-import { propertyPeriodMetrics } from './metrics';
+import { fullCalendarYears, propertyPeriodMetrics } from './metrics';
+import { growthSeries } from './growth';
+import { ownershipGap } from './ownership';
 import type { PeriodMetrics } from './metrics';
 import {
   CalibrationVerdictSchema,
@@ -111,6 +113,16 @@ function classificationDigest(db: WarehouseDb): string {
   return sha16(`${mappingHeader}#${sha16(ledgerProjection)}#${sha16(mappingProjection)}`);
 }
 
+/** The property_master fields a score reads. Correcting a purchase date can turn a call into a Sell or
+ *  back, and square footage moves every $/SF figure, so either must move the version. */
+function propertyDigest(db: WarehouseDb): string {
+  const rows = db.prepare(`
+    SELECT id, acquisition_date AS purchased, rentable_sf AS sf FROM property_master
+    WHERE id IN (SELECT property_id FROM ledger_entries WHERE is_active = 1) ORDER BY id
+  `).all() as Array<{ id: string; purchased: string | null; sf: number | null }>;
+  return sha16(JSON.stringify(rows.map((r) => [r.id, r.purchased, r.sf])));
+}
+
 /**
  * Deterministic content hash over the active-ledger state + config + code version (spec §1.1).
  * Upserts the resulting row into calibration_inputs_version via INSERT OR IGNORE (idempotent).
@@ -124,7 +136,8 @@ export function computeInputsVersion(db: WarehouseDb, configOverride?: Record<st
   // digest of the active (classification, normalized_category) projection + the account_mappings
   // state. The coarse triple captures inserts/supersedes (new rows/ids); the digest captures an
   // in-place RECLASSIFICATION (a mapping override that UPDATEs active rows without changing count or
-  // ids) — which moves the verdict and therefore MUST move the version (D1). Deterministic ordering.
+  // ids) — which moves the verdict and therefore MUST move the version (D1). propertyDigest does the
+  // same for a corrected purchase date or square footage. Deterministic ordering.
   const fp = db.prepare(`
     SELECT
       (SELECT MAX(import_id) FROM ledger_entries WHERE is_active = 1) AS maxImport,
@@ -132,7 +145,7 @@ export function computeInputsVersion(db: WarehouseDb, configOverride?: Record<st
       (SELECT MAX(rowid)     FROM ledger_entries WHERE is_active = 1) AS maxRowid
   `).get() as LedgerFingerprintRow;
   const classDigest = classificationDigest(db);
-  const ledgerFingerprint = `${fp.maxImport ?? 0}|${fp.activeCount ?? 0}|${fp.maxRowid ?? 0}|${classDigest}`;
+  const ledgerFingerprint = `${fp.maxImport ?? 0}|${fp.activeCount ?? 0}|${fp.maxRowid ?? 0}|${classDigest}|${propertyDigest(db)}`;
 
   // The config that produced the verdict. Stored verbatim (config_json) so a future analyst can
   // read the literal weights without git archaeology; hashed (config_hash) so a weight change forks
@@ -461,7 +474,7 @@ function sellsToReview(db: WarehouseDb, metrics: PeriodMetrics[]): Map<number, S
   const done = new Set(records.filter((r) => r.graded === 1).map(callOf));
   const books = loadSellBooks(db, metrics);
   for (const r of records) {
-    const madeOn = parseFullYear(r.as_of_period); // both engines only make a Sell on a full year
+    const madeOn = parseFullYear(r.as_of_period); // periods are 'YYYY', year-to-date books included
     if (madeOn === null || done.has(callOf(r))) continue;
     done.add(callOf(r));
     const review = reviewSellCall(books, r.subject_id, madeOn + SELL_GRADE_YEARS);
@@ -516,6 +529,13 @@ function fullYearMetricsByProperty(metrics: PeriodMetrics[]): Map<string, Map<st
 function pctChange(prev: number | null, cur: number | null): number | null {
   if (prev === null || cur === null) return null;
   return prev > 0 ? (cur - prev) / prev : null;
+}
+
+/** The year the growth inside a property's health score is measured from (the same pair scores.ts picks). */
+function healthGrowthBase(rows: PeriodMetrics[]): number | null {
+  const sorted = [...rows].sort((a, b) => a.period.localeCompare(b.period));
+  const at = growthSeries(sorted).map((g) => g.comparable).lastIndexOf(true);
+  return at < 1 ? null : Number(sorted[at - 1]!.period.slice(0, 4));
 }
 
 /** Re-band a realized health score with the SAME band cutoffs the engine used (deterministic). */
@@ -604,6 +624,10 @@ function scoreVerdict(
  * records it. Any automatic grade a Sell still carries from the earlier one-year NOI rule is demoted
  * (kept, is_resolution = 0), as is all but the newest where one call was graded by hand twice.
  *
+ * PART-YEAR BASE: NOI growth is measured from the year before the outcome, and health from the last pair of
+ * same-grain rows on file, which can be years apart. Where the year either starts from is not shown to be a
+ * full year of ownership (ownershipGap), nothing is graded; the verdict stays pending.
+ *
  * GRACEFUL DEGRADATION (the central Phase-2 caveat): a brand-new warehouse with zero verdicts, or
  * verdicts whose horizon has not yet elapsed (no later same-grain period), is a NORMAL no-op — it
  * returns the zeroed result, writes nothing, and NEVER throws or divides by zero. This is what lets
@@ -670,6 +694,18 @@ export function resolveDueOutcomes(db: WarehouseDb): ResolveOutcomesResult {
        hit, abs_error, action_taken, resolved_by, resolution_basis, is_resolution)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'unknown', ?, ?, 1)
   `);
+  const rowsById = new Map<string, PeriodMetrics[]>();
+  for (const m of metrics) rowsById.set(m.propertyId, [...(rowsById.get(m.propertyId) ?? []), m]);
+  const fullYears = fullCalendarYears(db);
+  const purchasedById = new Map(
+    (db.prepare('SELECT id, acquisition_date AS purchased FROM property_master').all() as Array<{ id: string; purchased: string | null }>)
+      .map((r) => [r.id, r.purchased]),
+  );
+
+  /** Whether growth measured from `year` starts from less than a full year of ownership. */
+  const partYearBase = (id: string, year: number): boolean => ownershipGap(
+    purchasedById.get(id), year, (rowsById.get(id) ?? []).map((m) => Number(m.period.slice(0, 4))), (y) => fullYears.has(`${id}|${y}`),
+  ) !== null;
 
   const result: ResolveOutcomesResult = { ...EMPTY_RESOLVE };
 
@@ -707,6 +743,12 @@ export function resolveDueOutcomes(db: WarehouseDb): ResolveOutcomesResult {
       const outcomeMetric = fy.get(outcomePeriod)!;
       const priorYear = String(Number(outcomePeriod) - 1);
       const priorMetric = fy.get(priorYear) ?? null;
+      const healthBase = healthGrowthBase(rowsById.get(v.subject_id) ?? []);
+      if ((priorMetric !== null && partYearBase(v.subject_id, Number(priorYear)))
+        || (healthBase !== null && partYearBase(v.subject_id, healthBase))) {
+        result.skippedNoData += 1;
+        continue;
+      }
       const outcomeNoiGrowth = pctChange(priorMetric?.noi ?? null, outcomeMetric.noi);
 
       // Realized health at the outcome period (only when the engine scored that very period — it scores

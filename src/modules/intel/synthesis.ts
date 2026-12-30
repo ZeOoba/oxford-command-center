@@ -172,7 +172,7 @@ const quartileLabel = (s: PropertyScore): string => {
  *
  *  Priority rules (first applicable per source signal):
  *   - HIGH: a disposition-candidate property, or any property carrying a critical/high anomaly.
- *   - MEDIUM: a property in attention band 'orange', or a 'monitor' property whose manager's
+ *   - MEDIUM: a property in attention band 'orange', or 'red' with no HIGH item, or a 'monitor' property whose manager's
  *     avg NOI growth is declining (avgNoiGrowth < 0).
  *   - LOW: invest opportunities and the watch-list (attention 'yellow').
  *
@@ -214,11 +214,12 @@ export function buildActionList(input: ActionListInput): Action[] {
     push('high', `Investigate ${name(s)} — ${flag.severity} anomaly: ${flag.detail}`, s.propertyId);
   }
 
-  // 3) MEDIUM — orange attention (elevated, not yet disposition).
+  // 3) MEDIUM — orange attention (elevated, not yet disposition), or red with nothing above.
+  const listed = new Set(actions.map((a) => a.propertyId));
   for (const s of scores) {
     if (s.capitalAction === 'disposition-candidate') continue;
-    if (s.attentionBand !== 'orange') continue;
-    push('medium', `Monitor ${name(s)} — elevated attention (orange band, health ${s.health})`, s.propertyId);
+    if (s.attentionBand !== 'orange' && !(s.attentionBand === 'red' && !listed.has(s.propertyId))) continue;
+    push('medium', `Monitor ${name(s)} — elevated attention (${s.attentionBand} band, health ${s.health})`, s.propertyId);
   }
 
   // 4) MEDIUM — managers whose avg NOI growth is declining (operational follow-up).

@@ -54,6 +54,7 @@ import {
 } from './synthesis';
 import { portfolioTotals, portfolioTotalsForPeriod, attentionCounts, portfolioVerdict } from './ownership-intel';
 import { periodLabel } from './property-intel';
+import { topReason } from '@contracts/warehouse';
 import { escrowGap, type EscrowGap } from './escrow-gap';
 import { EscrowGapChip } from './EscrowGapChip';
 import { BasisSublabel } from '@/primitives/BasisChip';
@@ -597,7 +598,7 @@ function AttentionMatrix({
       align: 'left',
       render: (r) => (
         <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-          {r.score.reasons[0] ?? '—'}
+          {topReason(r.score.reasons) ?? '—'}
         </span>
       ),
     },
