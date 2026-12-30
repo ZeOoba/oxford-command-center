@@ -14,7 +14,7 @@ OBJECTIVE: Keep the 40-year calibration feedback loop fed on a regular cadence e
 new imports (a ~14-property firm imports irregularly, and outcome scoring needs a steady prediction
 stream). Each run does three things, in order, then emails the report:
 
-1. RESOLVE due outcomes (deterministic majority).
+1. RESOLVE due outcomes (deterministic majority; Sell calls are never resolved here, a person grades them from the pending list).
 2. SNAPSHOT current verdicts (the dated prediction stream).
 3. REPORT + EMAIL the §4 calibration report to ggoldberg@oxfordra.net.
 

@@ -5,6 +5,7 @@
 // so a null rate, a 0-of-0 scoreable count, and a missing Wilson bound must all render as an explicit
 // dash — never NaN, never "0%", never a crash.
 import type { BadgeTone } from '@/primitives/Badge';
+import { SELL_GRADE_YEARS, isSellCall } from '@contracts/warehouse';
 import type { CalibrationLogRow, CalibrationReportResponse } from '@contracts/warehouse';
 
 /** A rate in [0,1] → "NN%"; null (nothing scoreable) → an em-dash. NEVER NaN. */
@@ -29,6 +30,17 @@ export function fmtSigned(n: number | null | undefined, digits = 2): string {
 /** Hit cell: 1 → "hit", 0 → "miss", null → "—" (not scoreable). */
 export function fmtHit(hit: 0 | 1 | null): string {
   return hit === 1 ? 'hit' : hit === 0 ? 'miss' : '—';
+}
+
+/** The horizon a row is judged at. A Sell's is fixed, whatever was stored when it was logged. */
+export function effectiveHorizon(row: Pick<CalibrationLogRow, 'verdictKind' | 'predictedBand' | 'horizonPeriods'>): number | null {
+  return isSellCall(row.verdictKind, row.predictedBand) ? SELL_GRADE_YEARS : row.horizonPeriods;
+}
+
+/** Horizon cell: "2y", or an em-dash when open-ended. */
+export function fmtHorizon(row: Parameters<typeof effectiveHorizon>[0]): string {
+  const h = effectiveHorizon(row);
+  return h === null ? '—' : `${h}y`;
 }
 
 /** Badge tone for a verdict's resolution state / hit. */

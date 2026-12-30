@@ -8,7 +8,7 @@
 //
 // On the static mirror (or a cold/headless brain) the calibration routes 503 / serve non-JSON →
 // fetchJson throws WarehouseUnavailableError → the panel degrades to the offline Card, never crashes.
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useIsMutating, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import type { z } from 'zod';
 import { fetchParsedOrMirror, QUERY_OPTS, WarehouseUnavailableError } from '../intel/hooks';
 import { ORA_JSON_MUTATION_HEADERS } from '@contracts/client-header';
@@ -26,7 +26,7 @@ import type {
   VerdictKind,
 } from '@contracts/warehouse';
 
-export type { CalibrationLogRow, CalibrationReportResponse, CalibrationResolveRequest } from '@contracts/warehouse';
+export type { CalibrationLogRow, CalibrationPendingRow, CalibrationReportResponse, CalibrationResolveRequest } from '@contracts/warehouse';
 
 /** Fetch a route then .parse() its body through the contract schema (client half of the H6 boundary).
  *  Delegates to fetchParsedOrMirror: live-first, then the Fat-Mirror precomputed payload on a 503 /
@@ -115,12 +115,20 @@ async function postResolve(id: number, body: CalibrationResolveRequest): Promise
   return CalibrationResolveResponseSchema.parse(json);
 }
 
+const RESOLVE_KEY = ['warehouse', 'calibration', 'resolve'] as const;
+
+/** True while a grade is being saved. Opening another call then would hide a failed save. */
+export function useSavingResolution(): boolean {
+  return useIsMutating({ mutationKey: RESOLVE_KEY }) > 0;
+}
+
 /** Record a manual resolution (the ONLY calibration write). Validates the body against the contract
  *  before POST (confirm-before-write happens in the UI). On success invalidates the log/pending/report
  *  queries so the panel reflects the new outcome. */
 export function useResolveVerdict() {
   const qc = useQueryClient();
   return useMutation({
+    mutationKey: RESOLVE_KEY,
     mutationFn: (vars: { id: number; body: CalibrationResolveRequest }) => {
       // Validate at the call boundary too — a malformed body never reaches the network.
       const parsed = CalibrationResolveRequestSchema.parse(vars.body);

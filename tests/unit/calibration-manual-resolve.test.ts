@@ -49,7 +49,7 @@ function seedVerdict(db: WarehouseDb, over: Partial<CalibrationVerdict> = {}): n
     verdictKind: 'capital-action',
     verdictSubkind: '',
     verdictEngine: 'scores',
-    predictedBand: 'disposition-candidate',
+    predictedBand: 'monitor',
     predictedValue: null,
     predictedUnit: 'band',
     confidence: 0.7,

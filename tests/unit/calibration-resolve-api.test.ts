@@ -25,7 +25,7 @@ function dbWithVerdict(): { db: WarehouseDb; id: number } {
   const iv = computeInputsVersion(db);
   const verdict: CalibrationVerdict = {
     subjectKind: 'property', subjectId: '1100-rarig', verdictKind: 'capital-action', verdictSubkind: '',
-    verdictEngine: 'scores', predictedBand: 'disposition-candidate', predictedValue: null, predictedUnit: 'band',
+    verdictEngine: 'scores', predictedBand: 'monitor', predictedValue: null, predictedUnit: 'band',
     confidence: 0.7, direction: 'down', reasons: [], asOfPeriod: '2024', horizonPeriods: 1,
     inputsVersion: iv.inputsVersion, emittedBy: 'snapshot:test',
   };

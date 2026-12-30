@@ -131,6 +131,17 @@ export const VerdictKind = z.enum([
 ]);
 export type VerdictKind = z.infer<typeof VerdictKind>;
 
+/** A Sell is graded on exactly this many full years after the books it was made on (ruling 2026-12-29). */
+export const SELL_GRADE_YEARS = 2;
+
+/** Whether a verdict is a Sell call. The same call is logged by two engines: the capital allocation
+ *  ('sell') and the property score ('disposition-candidate'). They count as one call and get one grade
+ *  (server/warehouse/sell-call-grading.ts). */
+export function isSellCall(kind: string, band: string | null): boolean {
+  return (kind === 'capital-action-v2' && band === 'sell')
+    || (kind === 'capital-action' && band === 'disposition-candidate');
+}
+
 export const VerdictEngine = z.enum([
   'scores', 'anomalies', 'benchmarks', 'growth', 'drivers', 'refi', 'acquisition', 'forecast',
   'capital-allocation',
@@ -456,8 +467,9 @@ export const CalibrationLogRowSchema = z.object({
   outcomePeriod: z.string().nullable(),
   hit: z.union([z.literal(0), z.literal(1)]).nullable(),
   resolvedBy: z.string().nullable(),
-  /** Deal acquisition-score verdicts only (one blessed outcome per DEAL): the id of the sibling
-   *  verdict whose blessed outcome resolves this deal, when this verdict has none of its own. Such a
+  /** Calls that count once however often they were logged (a deal's acquisition-score verdicts; the
+   *  records of one Sell call for a property and year): the id of the sibling verdict whose blessed
+   *  outcome resolves this one, when this verdict has none of its own. Such a
    *  row reads resolved:true with null realized/hit fields (the outcome is the covering verdict's).
    *  null = resolved by itself, or open. Optional for backward compatibility. */
   resolvedByVerdictId: z.number().int().nullable().optional(),
@@ -467,7 +479,23 @@ export type CalibrationLogRow = z.infer<typeof CalibrationLogRowSchema>;
 export const CalibrationLogResponseSchema = z.object({ log: z.array(CalibrationLogRowSchema) });
 export type CalibrationLogResponse = z.infer<typeof CalibrationLogResponseSchema>;
 
-export const CalibrationPendingResponseSchema = z.object({ pending: z.array(CalibrationLogRowSchema) });
+/** What a person needs to grade one Sell call: a suggestion and what it rests on
+ *  (server/warehouse/sell-call-grading.ts). Never an outcome by itself. */
+export const SellReviewSchema = z.object({
+  year: z.string(), // the grading year
+  basis: z.string().nullable(),
+  suggestedHit: z.union([z.literal(0), z.literal(1)]).nullable(), // null = no suggestion, see problems
+  noiPerSf: z.number().nullable(),
+  /** The properties compared, the call's own included, best NOI/SF first. */
+  peers: z.array(z.object({ propertyId: z.string(), noiPerSf: z.number(), noLongerOwned: z.boolean() })),
+  problems: z.array(z.string()),
+});
+export type SellReview = z.infer<typeof SellReviewSchema>;
+
+export const CalibrationPendingRowSchema = CalibrationLogRowSchema.extend({ sellReview: SellReviewSchema.optional() });
+export type CalibrationPendingRow = z.infer<typeof CalibrationPendingRowSchema>;
+
+export const CalibrationPendingResponseSchema = z.object({ pending: z.array(CalibrationPendingRowSchema) });
 export type CalibrationPendingResponse = z.infer<typeof CalibrationPendingResponseSchema>;
 
 /** Per-band hit-rate within a verdict kind (§4.1). */
@@ -533,7 +561,8 @@ export const CalibrationResolveRequestSchema = z.object({
   actionDetail: z.string().min(1).nullable().default(null),
   treatmentNote: z.string().min(1).nullable().default(null),
   resolutionBasis: z.string().min(1).default('analyst-judgment'),
-  resolvedBy: z.string().min(1).default('manual:gabriel'),
+  // 'auto:' marks a grade the system gave; a recorded one may not carry it.
+  resolvedBy: z.string().min(1).refine((s) => !/^auto:/i.test(s), 'resolvedBy may not start with "auto:"').default('manual:gabriel'),
 }).refine((v) => v.realizedBand !== null || v.realizedValue !== null || v.hit !== null, {
   message: 'a manual resolution must carry a realized band, a realized value, or a hit/miss judgment',
 });

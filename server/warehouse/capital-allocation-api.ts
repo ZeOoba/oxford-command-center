@@ -27,7 +27,7 @@ import { routeFailure, requestIdSuffix, withRequestId } from './json-errors';
 /**
  * Round 19g (adversarial refute, MEDIUM-HIGH — reproduced on a surface no prior round had
  * reviewed): calibration_verdict is a SECOND permanent, append-only history — later resolved
- * against realized outcomes by resolveDueOutcomes — that got neither of debt_scores' two
+ * against realized outcomes by resolveDueOutcomes (a Sell by a person) — that got neither of debt_scores' two
  * protections (a write gate, a provenance column). Migration 027's own doctrine: "a row written
  * before the gate existed is indistinguishable from a clean-book observation, forever."
  * Reproduced: a distrusted verdict's dedupKey (subjectKind|subjectId|verdictKind|verdictSubkind

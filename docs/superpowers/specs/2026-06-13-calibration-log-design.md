@@ -91,7 +91,7 @@ The `dedup_key UNIQUE` constraint is what makes logging **deterministic and idem
 
 ### 1.3 `calibration_outcome` — the realized result (back-filled later)
 
-Separate table so the prediction row stays immutable. One verdict may accrue multiple outcome observations over time (e.g. a disposition-candidate scored at +1yr and again at +3yr); the *resolution* is the analyst- or rule-blessed one (`is_resolution = 1`).
+Separate table so the prediction row stays immutable. One verdict may accrue multiple outcome observations over time (e.g. a hand grade that is later corrected); the *resolution* is the analyst- or rule-blessed one (`is_resolution = 1`).
 
 ```
 calibration_outcome (
@@ -206,7 +206,7 @@ export type CalibrationOutcome = z.infer<typeof CalibrationOutcomeSchema>;
 |--------------------|-----------------------------------------------|----------------------------------------|---------------------------------|-----------------|
 | `health-band`      | `scores.ts` → `PropertyScore.healthBand`      | excellent/good/watch/concern           | `health` / score-0-100          | 1 yr            |
 | `attention`        | `scores.ts` → `attentionBand`                 | green/yellow/orange/red                 | — / band                        | 1 yr            |
-| `capital-action`   | `scores.ts` → `capitalAction`                 | invest/hold/monitor/disposition-cand.  | — / band                        | 1–3 yr          |
+| `capital-action`   | `scores.ts` → `capitalAction`                 | invest/hold/monitor/disposition-cand.  | — / band                        | 1 yr (Sell: 2)  |
 | `anomaly`          | `anomalies.ts` → `AnomalyFlag`                | severity (low…critical) + `kind`       | `metricValue` / pct-change      | 1 yr            |
 | `refi-score`       | (future debt engine; PFI roadmap)             | refi-now/hold/watch                     | DSCR-headroom or score          | to maturity     |
 | `acquisition-score`| acquisition-underwriting scorecard (external) | PURSUE/PASS/WATCH                       | scorecard 0–100                 | 1–5 yr          |
@@ -250,7 +250,8 @@ Two mechanisms, both writing `calibration_outcome` rows. Auto-resolution handles
 A pure resolver function, `resolveDueOutcomes(db)`, run by the same quarterly snapshot task **before** it logs new verdicts. For every `calibration_log` row that (a) has no `is_resolution=1` outcome and (b) whose `as_of_period + horizon_periods` is now covered by committed ledger data:
 
 - **`health-band` / `forecast` (numeric):** pull the realized metric for `outcome_period` from `propertyPeriodMetrics()`. Compute `realized_band` (re-band the realized health) and `abs_error` (predicted vs realized health/NOI). `hit = 1` if realized band == predicted band, else 0.
-- **`capital-action` `disposition-candidate`:** auto-score against the **next same-grain full-year NOI trend** (the canonical example). Hit if the realized year-over-year `noiGrowth` for that property is ≤ 0 (the verdict said "this is a drag" and NOI confirmed it declined or stagnated). `realized_value = noiGrowth`, `direction` check folds into `hit`. Conversely, `capital-action = invest` is hit if NOI grew.
+- **Sell calls** (`capital-action-v2` `sell` and `capital-action` `disposition-candidate`): never graded automatically (rulings 2026-12-29, replacing the original NOI-trend rule). A Sell was right if the property's NOI/SF is still in the bottom quarter of its same-basis peers exactly **two full years** later. Once full-year books are in for it and for every building owned all year (or a later year's books show the year is over), the pending list shows the call with a suggested grade, the NOI/SF of each property compared, and any reason a suggestion cannot be made. It counts only when a person records it, because the books cannot prove a full year of ownership or coverage. The two engines' records of one call, however often logged, count once and share one grade. Sells enter neither the bias nor the directional figure. Code: `server/warehouse/sell-call-grading.ts`.
+- **`capital-action` `invest`:** hit if NOI grew in the next same-grain full year. `monitor`: hit if it did not. `hold` makes no claim. `capital-action-v2` `refinance` / `improve` have no ratified rule and are not auto-graded.
 - **`attention` `red`/`orange`:** hit if a flagged anomaly or NOI decline actually materialized in the following period.
 - **`anomaly`:** these are *concurrent* (they describe a move that already happened), so their "outcome" is a persistence check — did the flagged condition recur or worsen next period (true positive) or revert (likely noise)? `resolution_basis = 'realized-noi-trend'`.
 
@@ -327,11 +328,11 @@ The `treatment_note` free-text field forces the analyst to articulate the causal
 
 - **Small-N (14 properties).** Any single-period hit-rate is statistically hollow. Mitigations baked in: (a) Wilson confidence intervals reported with every rate, never a bare point estimate; (b) small-cohort confidence penalty (§2.3) so the system *records its own uncertainty*; (c) the ±0.05/year weight-move cap (§4.3) prevents overfitting to noise; (d) the value compounds over *time* not *cross-section* — 14 properties × 40 years × quarterly verdicts ≈ thousands of dated predictions. The design optimizes for the long series, not the wide panel. **State plainly in every report: the first ~5 years are data-accumulation, not actionable calibration.**
 
-- **Survivorship bias.** A disposed property stops generating ledger data — its verdicts would silently drop out of resolution, biasing the report toward survivors (the very properties the system kept). Mitigation: when `deal-retirement` / disposition fires, the resolver writes a **terminal outcome** (`resolution_basis = 'actual-disposition'`) capturing the disposition as the realized outcome of any open `disposition-candidate`/`monitor` verdict — the sold property's verdict is *resolved*, not dropped. Dispositions are first-class outcomes, not gaps.
+- **Survivorship bias.** A disposed property stops generating ledger data — its verdicts would silently drop out of resolution, biasing the report toward survivors (the very properties the system kept). Mitigation: when `deal-retirement` / disposition fires, the resolver writes a **terminal outcome** (`resolution_basis = 'actual-disposition'`) capturing the disposition as the realized outcome of any open `disposition-candidate`/`monitor` verdict — the sold property's verdict is *resolved*, not dropped. (Not built. A sold property's open Sell call goes to a person instead, §3.1.) Dispositions are first-class outcomes, not gaps.
 
 - **Lookahead / leakage.** A verdict's `inputs_version` must reflect *only* data available at `emitted_at`. Risk: re-scoring an old period after later data has been committed would let future information leak into a "past" verdict. Mitigation: verdicts are logged at the moment of commit/snapshot against the *then-current* `inputs_version`; the resolver reads outcomes from *strictly later* periods only; and re-scoring history is forbidden — old verdict rows are immutable, so there is no path to retroactively contaminate them.
 
-- **Horizon mismatch.** A `disposition-candidate` plays out over years; an `anomaly` over one period. Scoring both at a fixed horizon is wrong. Mitigation: `horizon_periods` is per-verdict (§2.1 column), the resolver only scores a verdict once its *own* horizon is covered by same-grain data, and `horizon_actual` records the real elapsed gap so reports can stratify by horizon.
+- **Horizon mismatch.** A `disposition-candidate` plays out over years; an `anomaly` over one period. Scoring both at a fixed horizon is wrong. Mitigation: `horizon_periods` is per-verdict (§2.1 column), the resolver only scores a verdict once its *own* horizon is covered by same-grain data (a Sell is always judged at two years, whatever was stored, §3.1), and `horizon_actual` records the real elapsed gap so reports can stratify by horizon.
 
 - **Grain mismatch.** Same trap as the rest of the warehouse — never resolve a verdict against a cross-grain (YTD-vs-full-year) period. Enforced in the resolver (§3.1), inherited from the `growth.ts`/`anomalies.ts` grain discipline.
 

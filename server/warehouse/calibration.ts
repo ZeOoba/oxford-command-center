@@ -26,6 +26,10 @@ import {
   CalibrationVerdictSchema,
   CalibrationOutcomeSchema,
   CalibrationResolveRequestSchema,
+  SELL_GRADE_YEARS,
+  isSellCall,
+  type CalibrationPendingRow,
+  type SellReview,
   type CalibrationVerdict,
   type CalibrationOutcome,
   type CalibrationResolveRequest,
@@ -35,6 +39,7 @@ import {
 import { clamp } from './clamp';
 import { stableStringify } from './stable-stringify';
 import { closeAcqOutcomeSkips } from './acq-outcome-dq';
+import { loadSellBooks, reviewSellCall, sellCallSql } from './sell-call-grading';
 
 function sha16(s: string): string {
   return createHash('sha256').update(s).digest('hex').slice(0, 16);
@@ -268,7 +273,8 @@ export function verdictsFromScores(
       }),
     );
 
-    // capital-action — categorical; natural horizon 1–3yr (record the lower bound, 1).
+    // capital-action — categorical; 1 year, except a disposition-candidate (a Sell call), which is
+    // graded against peers two full years on (sell-call-grading.ts).
     out.push(
       CalibrationVerdictSchema.parse({
         subjectKind: 'property',
@@ -282,7 +288,7 @@ export function verdictsFromScores(
         direction: noiDirection(s),
         reasons: s.reasons,
         asOfPeriod: s.period,
-        horizonPeriods: 1,
+        horizonPeriods: isSellCall('capital-action', s.capitalAction) ? SELL_GRADE_YEARS : 1,
         inputsVersion: iv.inputsVersion,
         emittedBy,
       }),
@@ -420,6 +426,50 @@ export function logVerdicts(
 // never a divide-by-zero.
 // ════════════════════════════════════════════════════════════════════════════════════════════
 
+// ── one call, one grade ─────────────────────────────────────────────────────────────────────
+
+/**
+ * Whether two calibration_verdict rows record the SAME call, so one blessed outcome settles both:
+ *   • acquisition-score: any two verdicts of one deal (re-keyed inputs, later years);
+ *   • a Sell call: the same property and year, whichever engine logged it and however often.
+ */
+function sameCallSql(a: string, b: string): string {
+  return `((${a}.subject_kind = 'deal' AND ${b}.subject_kind = 'deal'
+      AND ${a}.verdict_kind = 'acquisition-score' AND ${b}.verdict_kind = 'acquisition-score'
+      AND ${a}.subject_id = ${b}.subject_id)
+    OR (${sellCallSql(a)} AND ${sellCallSql(b)}
+      AND ${a}.subject_id = ${b}.subject_id AND ${a}.as_of_period = ${b}.as_of_period))`;
+}
+
+/**
+ * Every Sell call no person has graded, with its review once the books are in: for the pending list. One
+ * entry per property and year, on the allocation engine's newest record, else the score's newest.
+ */
+function sellsToReview(db: WarehouseDb, metrics: PeriodMetrics[]): Map<number, SellReview> {
+  const records = db.prepare(`
+    SELECT v.id, v.subject_id, v.as_of_period,
+           EXISTS (
+             SELECT 1 FROM calibration_outcome o
+             WHERE o.calibration_id = v.id AND o.is_resolution = 1 AND o.resolved_by NOT LIKE 'auto:%'
+           ) AS graded
+    FROM calibration_verdict v WHERE ${sellCallSql('v')}
+    ORDER BY v.verdict_kind DESC, v.id DESC
+  `).all() as Array<{ id: number; subject_id: string; as_of_period: string; graded: 0 | 1 }>;
+  const out = new Map<number, SellReview>();
+  if (records.length === 0) return out;
+  const callOf = (r: { subject_id: string; as_of_period: string }): string => `${r.as_of_period}|${r.subject_id}`;
+  const done = new Set(records.filter((r) => r.graded === 1).map(callOf));
+  const books = loadSellBooks(db, metrics);
+  for (const r of records) {
+    const madeOn = parseFullYear(r.as_of_period); // both engines only make a Sell on a full year
+    if (madeOn === null || done.has(callOf(r))) continue;
+    done.add(callOf(r));
+    const review = reviewSellCall(books, r.subject_id, madeOn + SELL_GRADE_YEARS);
+    if (review) out.set(r.id, review);
+  }
+  return out;
+}
+
 // ── §3 the resolver ─────────────────────────────────────────────────────────────────────────
 
 export interface ResolveOutcomesResult {
@@ -506,12 +556,13 @@ function scoreVerdict(
       return { realizedBand, realizedValue: realizedHealth, realizedUnit: 'score-0-100', hit, absError, resolutionBasis: 'realized-noi-trend' };
     }
     case 'capital-action': {
-      // disposition-candidate/monitor hit when realized NOI did NOT grow (≤0); invest hit when it grew.
+      // monitor hits when realized NOI did NOT grow (≤0); invest hits when it grew. A disposition-candidate
+      // is a Sell call and never reaches here: a person grades it (sell-call-grading.ts).
       // Other actions (hold) carry no directional bet → not scoreable (hit null) but record the trend.
       if (outcomeNoiGrowth === null) return null;
       let hit: 0 | 1 | null;
       if (v.predicted_band === 'invest') hit = outcomeNoiGrowth > 0 ? 1 : 0;
-      else if (v.predicted_band === 'disposition-candidate' || v.predicted_band === 'monitor') hit = outcomeNoiGrowth <= 0 ? 1 : 0;
+      else if (v.predicted_band === 'monitor') hit = outcomeNoiGrowth <= 0 ? 1 : 0;
       else hit = null; // 'hold' — no directional claim
       return { realizedBand: outcomeNoiGrowth > 0 ? 'noi-grew' : 'noi-flat-or-declined', realizedValue: outcomeNoiGrowth, realizedUnit: 'pct-change', hit, absError: null, resolutionBasis: 'realized-noi-trend' };
     }
@@ -549,6 +600,10 @@ function scoreVerdict(
  * insert a blessed (is_resolution=1) calibration_outcome scoring the verdict against the realized
  * NOI trend / re-banded health at that outcome period.
  *
+ * SELL CALLS are never graded here (ruling 2026-12-29): the pending list suggests a grade and a person
+ * records it. Any automatic grade a Sell still carries from the earlier one-year NOI rule is demoted
+ * (kept, is_resolution = 0), as is all but the newest where one call was graded by hand twice.
+ *
  * GRACEFUL DEGRADATION (the central Phase-2 caveat): a brand-new warehouse with zero verdicts, or
  * verdicts whose horizon has not yet elapsed (no later same-grain period), is a NORMAL no-op — it
  * returns the zeroed result, writes nothing, and NEVER throws or divides by zero. This is what lets
@@ -563,6 +618,15 @@ export function resolveDueOutcomes(db: WarehouseDb): ResolveOutcomesResult {
   let openVerdicts: OpenVerdictRow[];
   try {
     metrics = propertyPeriodMetrics(db);
+    db.prepare(`
+      UPDATE calibration_outcome SET is_resolution = 0
+      WHERE is_resolution = 1 AND id IN (
+        SELECT o.id FROM calibration_outcome o JOIN calibration_verdict v ON v.id = o.calibration_id
+        WHERE o.is_resolution = 1 AND ${sellCallSql('v')} AND (o.resolved_by LIKE 'auto:%' OR EXISTS (
+          SELECT 1 FROM calibration_outcome o2 JOIN calibration_verdict v2 ON v2.id = o2.calibration_id
+          WHERE o2.is_resolution = 1 AND o2.id > o.id AND o2.resolved_by NOT LIKE 'auto:%' AND ${sameCallSql('v', 'v2')}
+        )))
+    `).run();
     // Only PROPERTY-subject verdicts with a finite horizon and NO blessed resolution are candidates.
     // Reserved subject kinds (portfolio/tenant/loan/deal/pm) have no warehouse-derivable outcome yet.
     openVerdicts = db.prepare(`
@@ -572,6 +636,7 @@ export function resolveDueOutcomes(db: WarehouseDb): ResolveOutcomesResult {
       FROM calibration_verdict v
       WHERE v.subject_kind = 'property'
         AND v.horizon_periods IS NOT NULL
+        AND NOT ${sellCallSql('v')}
         AND NOT EXISTS (
           SELECT 1 FROM calibration_outcome o
           WHERE o.calibration_id = v.id AND o.is_resolution = 1
@@ -752,6 +817,8 @@ function isStrictlyLater(asOf: string, outcome: string): boolean {
  *      new is_resolution=1 row is inserted. For a deal acquisition-score verdict the blessed row of any
  *      OTHER verdict of the same deal is demoted too — one blessed outcome per deal (refute round 5),
  *      matching acq-engine.ts logAcqOutcome's per-deal rule; a manual resolution is the override.
+ *      The records of one Sell call follow the same rule (sameCallSql), so a grade given by hand settles
+ *      it for both engines. A Sell may only be graded on its second full year.
  * The verdict row itself is NEVER read-modified-written — only calibration_outcome is touched.
  */
 export function resolveManualOutcome(db: WarehouseDb, body: unknown): ResolveManualResult {
@@ -763,9 +830,9 @@ export function resolveManualOutcome(db: WarehouseDb, body: unknown): ResolveMan
 
   try {
     const verdict = db
-      .prepare('SELECT id, as_of_period, subject_kind, subject_id, verdict_kind FROM calibration_verdict WHERE id = ?')
+      .prepare('SELECT id, as_of_period, subject_kind, subject_id, verdict_kind, predicted_band FROM calibration_verdict WHERE id = ?')
       .get(input.calibrationId) as
-      | { id: number; as_of_period: string; subject_kind: string; subject_id: string; verdict_kind: string }
+      | { id: number; as_of_period: string; subject_kind: string; subject_id: string; verdict_kind: string; predicted_band: string | null }
       | undefined;
     if (!verdict) {
       return { ok: false, error: `verdict ${input.calibrationId} not found` };
@@ -782,6 +849,15 @@ export function resolveManualOutcome(db: WarehouseDb, body: unknown): ResolveMan
       return {
         ok: false,
         error: `outcome period ${input.outcomePeriod} must be strictly later than the verdict period ${verdict.as_of_period} (an outcome is a future realized state)`,
+      };
+    }
+
+    const madeOn = parseFullYear(verdict.as_of_period);
+    if (madeOn !== null && isSellCall(verdict.verdict_kind, verdict.predicted_band)
+      && input.outcomePeriod !== String(madeOn + SELL_GRADE_YEARS)) {
+      return {
+        ok: false,
+        error: `a Sell call made on ${madeOn} books is graded on ${madeOn + SELL_GRADE_YEARS}, two full years later, not ${input.outcomePeriod}`,
       };
     }
 
@@ -833,18 +909,17 @@ export function resolveManualOutcome(db: WarehouseDb, body: unknown): ResolveMan
           }
         | undefined;
 
-      // PER-DEAL (refute round 5 #1): a deal acquisition-score verdict is one of possibly several for
-      // the same deal (re-keyed inputs, later years). Exactly one blessed outcome per DEAL: any other
-      // verdict's blessed row is demoted (is_resolution=0, preserved — the same supersede mechanism)
-      // in THIS transaction, so the end state does not depend on auto/manual call order.
-      const isDeal = verdict.subject_kind === 'deal' && verdict.verdict_kind === 'acquisition-score';
-      const siblings = isDeal
-        ? (db.prepare(
-          `SELECT o.id FROM calibration_outcome o JOIN calibration_verdict v ON v.id = o.calibration_id
-           WHERE o.is_resolution = 1 AND o.calibration_id <> ?
-             AND v.subject_kind = 'deal' AND v.verdict_kind = 'acquisition-score' AND v.subject_id = ?`,
-        ).all(input.calibrationId, verdict.subject_id) as Array<{ id: number }>)
-        : [];
+      // ONE GRADE PER CALL (refute round 5 #1): a deal acquisition-score verdict is one of possibly
+      // several for the same deal (re-keyed inputs, later years), and a Sell call is logged by two
+      // engines, sometimes more than once, for the same property and year. Exactly one blessed
+      // outcome per call: any other verdict's blessed row is demoted (is_resolution=0, preserved — the
+      // same supersede mechanism) in THIS transaction, so the end state does not depend on auto/manual call order.
+      const siblings = db.prepare(
+        `SELECT o.id FROM calibration_outcome o
+         JOIN calibration_verdict v ON v.id = o.calibration_id
+         JOIN calibration_verdict me ON me.id = ?
+         WHERE o.is_resolution = 1 AND v.id <> me.id AND ${sameCallSql('me', 'v')}`,
+      ).all(input.calibrationId) as Array<{ id: number }>;
       for (const s of siblings) db.prepare('UPDATE calibration_outcome SET is_resolution = 0 WHERE id = ?').run(s.id);
 
       // IDEMPOTENT: a byte-identical re-submit is a no-op (no duplicate row, no self-supersede).
@@ -1053,6 +1128,9 @@ export function calibrationReport(db: WarehouseDb, filter: CalibrationReportFilt
     let signedN = 0;
     const bandAgg = new Map<string, { hits: number; scoreable: number }>();
     for (const r of rows) {
+      // A Sell is graded on its peer rank. That says nothing about which way NOI
+      // moved, and its predicted return and realized NOI/SF are different units: neither figure below.
+      const sell = isSellCall(r.verdict_kind, r.predicted_band);
       if (r.hit === 0 || r.hit === 1) {
         scoreable += 1;
         hits += r.hit;
@@ -1069,13 +1147,13 @@ export function calibrationReport(db: WarehouseDb, filter: CalibrationReportFilt
           treatHits += r.hit;
         }
         // Directional accuracy: verdicts carrying a real directional bet (up/down).
-        if (r.direction === 'up' || r.direction === 'down') {
+        if ((r.direction === 'up' || r.direction === 'down') && !sell) {
           dirScoreable += 1;
           dirHits += r.hit;
         }
       }
       // Bias (mean signed error) over numeric verdicts that have both a prediction and a realized value.
-      if (r.predicted_value !== null && r.realized_value !== null) {
+      if (r.predicted_value !== null && r.realized_value !== null && !sell) {
         signedSum += r.predicted_value - r.realized_value;
         signedN += 1;
       }
@@ -1157,8 +1235,8 @@ const LOG_LIMIT_DEFAULT = 500;
 const LOG_LIMIT_MAX = 2000;
 
 function toLogRow(r: LogJoinRow): CalibrationLogRow {
-  // The LEFT JOIN only attached this verdict's own is_resolution=1 outcome; a deal sibling is resolved
-  // by DEAL when another verdict of the same deal carries the blessed outcome (refute round 6 #1).
+  // The LEFT JOIN only attached this verdict's own is_resolution=1 outcome; a verdict is also resolved
+  // when another record of the same call (sameCallSql) carries the blessed outcome (refute round 6 #1).
   const own = r.outcome_period !== null;
   const coveredBy = own ? null : r.covered_by;
   const resolved = own || coveredBy !== null;
@@ -1200,16 +1278,19 @@ export function calibrationLog(db: WarehouseDb, filter: CalibrationLogFilter = {
   if (filter.subject) { where.push('v.subject_id = ?'); params.push(filter.subject); }
   if (filter.kind) { where.push('v.verdict_kind = ?'); params.push(filter.kind); }
   // (The filters below run on the derived row, aliased `v`, so v.* and outcome_id / covered_by resolve.)
-  // Per-deal resolution (refute rounds 5 + 6): a deal acquisition-score verdict is resolved when ANY
-  // verdict of the same deal carries the blessed outcome. covered_by names that sibling, and the row's
-  // resolved state, the open filter and the resolved filter all use the same rule, so
+  // One grade per call (refute rounds 5 + 6): a deal acquisition-score verdict, or a record of a Sell
+  // call, is resolved when ANY record of it (sameCallSql) carries the blessed outcome. covered_by names
+  // that sibling, and the row's resolved state, the open filter and the resolved filter all use the same rule, so
   // open + resolved = all. Other subjects are per-verdict as before (covered_by is always NULL).
   const resolvedSql = '(outcome_id IS NOT NULL OR covered_by IS NOT NULL)';
   if (filter.status === 'resolved') where.push(resolvedSql);
   else if (filter.status === 'open') where.push(`NOT ${resolvedSql}`);
   const whereSql = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
-  const limit = Math.min(Math.max(1, filter.limit ?? LOG_LIMIT_DEFAULT), LOG_LIMIT_MAX);
+  return queryLog(db, whereSql, params, Math.min(Math.max(1, filter.limit ?? LOG_LIMIT_DEFAULT), LOG_LIMIT_MAX));
+}
 
+/** The log query over the derived row `v`, newest first. A negative limit means no cap (SQLite). */
+function queryLog(db: WarehouseDb, whereSql: string, params: Array<string | number>, limit: number): CalibrationLogRow[] {
   const rows = db.prepare(`
     SELECT * FROM (
       SELECT v.id, v.subject_kind, v.subject_id, v.verdict_kind, v.verdict_subkind, v.verdict_engine,
@@ -1217,12 +1298,10 @@ export function calibrationLog(db: WarehouseDb, filter: CalibrationLogFilter = {
              v.as_of_period, v.horizon_periods, v.inputs_version, v.emitted_by, v.emitted_at,
              o.id AS outcome_id,
              o.realized_band, o.realized_value, o.outcome_period, o.hit, o.resolved_by,
-             CASE WHEN v.subject_kind = 'deal' AND v.verdict_kind = 'acquisition-score' THEN (
+             CASE WHEN v.subject_kind = 'deal' OR ${sellCallSql('v')} THEN (
                SELECT o2.calibration_id FROM calibration_outcome o2
                JOIN calibration_verdict v2 ON v2.id = o2.calibration_id
-               WHERE o2.is_resolution = 1 AND o2.calibration_id <> v.id
-                 AND v2.subject_kind = 'deal' AND v2.verdict_kind = 'acquisition-score'
-                 AND v2.subject_id = v.subject_id
+               WHERE o2.is_resolution = 1 AND o2.calibration_id <> v.id AND ${sameCallSql('v', 'v2')}
                ORDER BY o2.id DESC LIMIT 1
              ) END AS covered_by
       FROM calibration_verdict v
@@ -1237,27 +1316,34 @@ export function calibrationLog(db: WarehouseDb, filter: CalibrationLogFilter = {
 
 /**
  * The pending queue (§3.2): verdicts whose horizon is DUE (covered by a strictly-later same-grain
- * full-year period) but which carry no blessed resolution yet. This is exactly the set
- * resolveDueOutcomes would score on its next run — the analyst-review surface. Read-only; on an empty
+ * full-year period) but which carry no blessed resolution yet: the set resolveDueOutcomes counts as due
+ * on its next run, plus every Sell call waiting for a person to grade it (with its review). Read-only; on an empty
  * warehouse, or when no horizon has elapsed, it returns [] (never throws / never divides by zero).
  */
-export function calibrationPending(db: WarehouseDb): CalibrationLogRow[] {
+export function calibrationPending(db: WarehouseDb): CalibrationPendingRow[] {
   const metrics = propertyPeriodMetrics(db);
   const fyByProperty = fullYearMetricsByProperty(metrics);
-  const open = calibrationLog(db, { status: 'open', limit: LOG_LIMIT_MAX });
-  const due: CalibrationLogRow[] = [];
-  for (const v of open) {
-    if (v.subjectKind !== 'property' || v.horizonPeriods === null) continue;
-    const asOfYear = parseFullYear(v.asOfPeriod);
-    if (asOfYear === null) continue;
+  // No row cap: the resolver has none, and a due call must not drop off behind newer ones.
+  const due: CalibrationPendingRow[] = queryLog(
+    db,
+    `WHERE v.subject_kind = 'property' AND outcome_id IS NULL AND v.horizon_periods IS NOT NULL AND NOT ${sellCallSql('v')}`,
+    [],
+    -1,
+  ).filter((v) => {
     const fy = fyByProperty.get(v.subjectId);
-    if (!fy) continue;
-    const targetYear = asOfYear + v.horizonPeriods;
-    let covered = false;
-    for (let y = targetYear; y <= asOfYear + v.horizonPeriods + MAX_HORIZON_SLACK; y++) {
-      if (fy.has(String(y))) { covered = true; break; }
+    const asOfYear = parseFullYear(v.asOfPeriod);
+    if (!fy || asOfYear === null) return false;
+    const targetYear = asOfYear + v.horizonPeriods!;
+    for (let y = targetYear; y <= targetYear + MAX_HORIZON_SLACK; y++) {
+      if (fy.has(String(y))) return true;
     }
-    if (covered) due.push(v);
+    return false;
+  });
+  const sells = sellsToReview(db, metrics);
+  if (sells.size > 0) {
+    const rows = queryLog(db, 'WHERE v.id IN (SELECT value FROM json_each(?))', [JSON.stringify([...sells.keys()])], -1);
+    due.push(...rows.map((r) => ({ ...r, sellReview: sells.get(r.id)! })));
+    due.sort((a, b) => b.id - a.id);
   }
   return due;
 }
@@ -1274,7 +1360,9 @@ function allocationDirection(action: AllocationVerdict['action']): 'up' | 'down'
 /**
  * Map each AllocationVerdict → one CalibrationVerdict row (verdict_kind 'capital-action-v2').
  * Deterministic in (verdicts, iv): no clock, no randomness.
- * horizonPeriods: 0 (Phase 5 Phase-3-absent path) maps to null (unknown horizon per schema).
+ * horizonPeriods: 0 (Phase 5 Phase-3-absent path) maps to null (unknown horizon per schema), except a
+ * Sell, whose grading year is fixed (sell-call-grading.ts). Refinance, improve and hold are not
+ * auto-graded: no rule is ratified for the first two, and a hold makes no claim.
  */
 export function verdictsFromAllocations(
   verdicts: AllocationVerdict[],
@@ -1300,7 +1388,7 @@ export function verdictsFromAllocations(
       direction: allocationDirection(v.action),
       reasons: v.reasons,
       asOfPeriod: v.period,
-      horizonPeriods: v.horizonPeriods > 0 ? v.horizonPeriods : null,
+      horizonPeriods: v.action === 'sell' ? SELL_GRADE_YEARS : v.horizonPeriods > 0 ? v.horizonPeriods : null,
       inputsVersion: iv.inputsVersion,
       emittedBy,
     }),

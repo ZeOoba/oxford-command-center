@@ -59,7 +59,7 @@ describe('verdictsFromAllocations', () => {
     expect(cv.subjectId).toBe('prop-test');
   });
 
-  it('CAL-2: sell → direction=down; horizonPeriods=3 passes through when > 0', () => {
+  it('CAL-2: sell → direction=down; horizon is the fixed two-year grading rule, not the forecast horizon', () => {
     const result = verdictsFromAllocations(
       [makeVerdict({ action: 'sell', horizonPeriods: 3, confidence01: 0.5 })],
       IV,
@@ -67,7 +67,9 @@ describe('verdictsFromAllocations', () => {
     );
     expect(result[0]!.direction).toBe('down');
     expect(result[0]!.predictedBand).toBe('sell');
-    expect(result[0]!.horizonPeriods).toBe(3);
+    expect(result[0]!.horizonPeriods).toBe(2);
+    const other = verdictsFromAllocations([makeVerdict({ action: 'improve', horizonPeriods: 3 })], IV, 'test');
+    expect(other[0]!.horizonPeriods).toBe(3); // any other action keeps its own
   });
 
   it('CAL-3: empty input → empty output', () => {

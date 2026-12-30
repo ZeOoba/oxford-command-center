@@ -96,6 +96,32 @@ function escrowNotInNoi(rows: Row[], opexByCategory: Record<string, number>): nu
   return Math.round(gap * 100) / 100;
 }
 
+/**
+ * The '<property>|<YYYY>' groups whose selected batch really runs Jan 1 to Dec 31. The import grain comes
+ * from the file name, so books labelled 'year' can be a half year; a caller that must not take one for a
+ * full year checks here. Dates can come from the file name too, so this rules files out, never proves one. Same batch choice as propertyPeriodMetrics (selectCoherentBatch).
+ */
+export function fullCalendarYears(db: WarehouseDb): Set<string> {
+  const rows = db.prepare(`
+    SELECT DISTINCT l.property_id AS propertyId, l.period, l.import_id AS importId,
+           b.period_grain AS grainHint, b.period_start AS periodStart, b.period_end AS periodEnd
+    FROM ledger_entries l JOIN import_batches b ON b.id = l.import_id
+    WHERE l.is_active = 1
+  `).all() as Array<Row & { periodStart: string | null }>;
+  const groups = new Map<string, Array<Row & { periodStart: string | null }>>();
+  for (const r of rows) {
+    const k = `${r.propertyId}|${r.period}`;
+    (groups.get(k) ?? groups.set(k, []).get(k)!).push(r);
+  }
+  const full = new Set<string>();
+  for (const [k, group] of groups) {
+    const b = selectCoherentBatch(group)[0] as (Row & { periodStart: string | null }) | undefined;
+    if (b?.grainHint === 'year' && b.periodStart?.slice(0, 10) === `${b.period}-01-01`
+      && b.periodEnd?.slice(0, 10) === `${b.period}-12-31`) full.add(k);
+  }
+  return full;
+}
+
 export function propertyPeriodMetrics(db: WarehouseDb): PeriodMetrics[] {
   const rows = db.prepare(`
     SELECT l.property_id AS propertyId, p.name AS propertyName, l.period,
