@@ -29,15 +29,23 @@ export function cohortGrainCaveat(grains: ReadonlyArray<string> | undefined): st
   return unknown ? 'peer period length unknown' : null;
 }
 
-/** NOI/SF tile sublabel: the portfolio quartile, with the cohort caveat when there is one. An em-dash
+/** Every caveat on a quartile: too few properties to fill four quartiles (with two, one reads "top" and
+ *  the other "bottom"), then the period-length one. `size` counts the property itself. */
+export function cohortCaveat(size: number | undefined, grains: ReadonlyArray<string> | undefined): string | null {
+  const small = size !== undefined && size < 4 ? `only ${size} properties ranked` : null;
+  return [small, cohortGrainCaveat(grains)].filter((c) => c !== null).join(', ') || null;
+}
+
+/** NOI/SF tile sublabel: the portfolio quartile, with the cohort caveats when there are any. An em-dash
  *  when the property has no $/SF or is unranked. */
 export function quartileSublabel(
   noiPerSf: number | null,
   quartile: number | null,
   grains: ReadonlyArray<string> | undefined,
+  cohortSize?: number,
 ): string {
   if (noiPerSf === null || quartile === null) return '—';
-  const caveat = cohortGrainCaveat(grains);
+  const caveat = cohortCaveat(cohortSize, grains);
   return caveat ? `Q${quartile} of portfolio · ${caveat}` : `Q${quartile} of portfolio`;
 }
 

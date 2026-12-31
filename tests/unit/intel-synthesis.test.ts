@@ -42,7 +42,7 @@ const score = (
   capitalAction,
   subScores: {},
   noiPerSfQuartile: q,
-  benchmarkCohortSize: 1,
+  benchmarkCohortSize: 6,
   ...(benchmarkGrains ? { benchmarkGrains } : {}),
   reasons: [`r-${id}`],
 });
@@ -85,6 +85,14 @@ describe('synthesis', () => {
       expect(lines(score('a', 'green', 'invest', 80, 1))[0]).toContain('(top-quartile NOI/SF)');
       expect(lines(score('a', 'green', 'invest', 80, null, ['year', 'ytd']))[0]).toContain('(NOI/SF unranked)');
     });
+  });
+
+  it('says how many properties were ranked when there are too few for four quartiles', () => {
+    const line = (size: number, grains?: string[]) =>
+      buildActionList({ scores: [{ ...score('a', 'green', 'invest', 80, 1, grains), benchmarkCohortSize: size }], anomalies: [], pm: [] })[0]!.text;
+    expect(line(2)).toContain('(top-quartile NOI/SF, only 2 properties ranked)');
+    expect(line(3, ['year', 'ytd'])).toContain('(top-quartile NOI/SF, only 3 properties ranked, mixed FY + YTD peers)');
+    expect(line(4)).toContain('(top-quartile NOI/SF)');
   });
 
   describe('a property in the red band', () => {

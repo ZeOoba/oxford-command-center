@@ -7,7 +7,7 @@
 // React, no clock — re-running on the same inputs deep-equals the prior result, so the
 // "so what" is verifiable (pre-mortem #10) rather than vibes. Inputs are never mutated.
 import type { AnomalyFlag, CapitalAction, PmScorecard, PropertyScore, SinceAcquisition } from './analytics-hooks';
-import { cohortGrainCaveat } from './property-intel';
+import { cohortCaveat } from './property-intel';
 
 // ---------------------------------------------------------------------------
 // Orderings — worst-first, so a stable sort surfaces what ownership acts on next.
@@ -158,13 +158,13 @@ const PRIORITY_RANK: Record<ActionPriority, number> = { high: 0, medium: 1, low:
 
 const pct = (n: number | null): string => (n === null ? 'n/a' : `${(n * 100).toFixed(0)}%`);
 
-/** The score's NOI/SF quartile in words, with the cohort caveat when its peers' figures are not all
- *  of one known period length (a full year ranked against year-to-date peers). */
+/** The score's NOI/SF quartile in words, with a caveat when fewer than four properties were ranked or
+ *  their figures are not all of one known period length (a full year against year-to-date peers). */
 const quartileLabel = (s: PropertyScore): string => {
   const q = s.noiPerSfQuartile;
   if (q === null) return 'NOI/SF unranked';
   const label = q === 4 ? 'bottom-quartile NOI/SF' : q === 1 ? 'top-quartile NOI/SF' : `Q${q} NOI/SF`;
-  const caveat = cohortGrainCaveat(s.benchmarkGrains);
+  const caveat = cohortCaveat(s.benchmarkCohortSize, s.benchmarkGrains);
   return caveat ? `${label}, ${caveat}` : label;
 };
 

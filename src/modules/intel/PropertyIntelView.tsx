@@ -206,6 +206,7 @@ export function PropertyIntelView({ propertyId, onSelectProperty, period, period
         latestFy={displayMetrics}
         quartile={score?.noiPerSfQuartile ?? null}
         cohortGrains={score?.benchmarkGrains}
+        cohortSize={score?.benchmarkCohortSize}
         // This property's own figure, not the module label: the year may be full here and YTD elsewhere,
         // or missing here (the tiles then show the latest full year).
         periodLabel={period !== null && displayMetrics ? periodLabel(displayMetrics.period, displayMetrics.grainHint) : kpiPeriodLabel}
@@ -373,6 +374,7 @@ function KpiRow({
   latestFy,
   quartile,
   cohortGrains,
+  cohortSize,
   periodLabel,
 }: {
   metrics: PeriodMetrics[];
@@ -381,6 +383,8 @@ function KpiRow({
   quartile: number | null;
   /** Period lengths of the cohort that quartile was drawn from (the score's benchmarkGrains). */
   cohortGrains: ReadonlyArray<string> | undefined;
+  /** How many properties that quartile ranked, this one included (the score's benchmarkCohortSize). */
+  cohortSize: number | undefined;
   /** Label of the displayed period ('FY2025' / '2026 YTD'); null → "latest FY". */
   periodLabel: string | null;
 }) {
@@ -393,7 +397,7 @@ function KpiRow({
   const noiSublabel = noiSublabelFor(latestFy);
   const gap = latestFy ? escrowGap([latestFy]) : null;
   // NOI/SF quartile sublabel — '—' when the property has no SF (null $/SF) or is unranked.
-  const noiPerSfSublabel = quartileSublabel(latestFy?.noiPerSf ?? null, quartile, cohortGrains);
+  const noiPerSfSublabel = quartileSublabel(latestFy?.noiPerSf ?? null, quartile, cohortGrains, cohortSize);
 
   return (
     <div className="flex flex-col gap-2">
