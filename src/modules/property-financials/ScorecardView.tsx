@@ -22,6 +22,7 @@ import { linePath, linearScale } from '@/charts/kit/geometry';
 import { MetricCell, NotMeaningful, SeverityPill } from './components';
 import { PropertyGaps } from './PropertyGaps';
 import { cubeMonths, fmtMonth, insightsForEntity, leaseForEntity, moverComparisonPartial, scorecardRows, sortInsights, toneClass, type ScorecardRow } from './model';
+import { TableExport } from '@/primitives/TableExport';
 
 interface Column {
   readonly key: string;
@@ -93,6 +94,7 @@ export function ScorecardView({ dataset: d, onOpenProperty }: { dataset: PfDatas
         Select a row for category detail, account-level movers and lease terms. Select a column heading to sort. NOI is normalized: recurring operating cost only,
         excluding capital, owner distributions, debt and entity tax.
       </div>
+      <TableExport />
       <div className="pf-tbl pf-score">
         <table>
           <thead>

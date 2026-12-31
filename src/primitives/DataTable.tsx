@@ -1,7 +1,10 @@
 import { useMemo, useRef, useState, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { ChevronUp, ChevronDown } from 'lucide-react';
 import { cn } from '@/lib/cn';
+import { downloadTable } from '@/lib/table-export';
+import { TableExport } from './TableExport';
 
 export interface Column<T> {
   key: string;
@@ -21,11 +24,15 @@ interface Props<T> {
   maxHeight?: number;
   /** Min table width (px) so dense tables scroll horizontally instead of crushing on small screens. */
   minWidth?: number;
+  /** Excel button above the table (default on; hidden when there are no rows). */
+  exportable?: boolean;
+  /** Names the table for screen readers and its Excel file; otherwise the heading above it does. */
+  label?: string;
 }
 
 const VIRTUALIZE_THRESHOLD = 80;
 
-export function DataTable<T>({ columns, rows, getRowId, onRowClick, initialSort, maxHeight, minWidth = 640 }: Props<T>) {
+export function DataTable<T>({ columns, rows, getRowId, onRowClick, initialSort, maxHeight, minWidth = 640, exportable = true, label }: Props<T>) {
   const [sort, setSort] = useState<{ key: string; dir: 'asc' | 'desc' } | null>(initialSort ?? null);
   const scrollRef = useRef<HTMLDivElement>(null);
 
@@ -51,7 +58,8 @@ export function DataTable<T>({ columns, rows, getRowId, onRowClick, initialSort,
     setSort((s) => (s && s.key === key ? { key, dir: s.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: 'desc' }));
   };
 
-  const virtualize = maxHeight != null && sorted.length > VIRTUALIZE_THRESHOLD;
+  const [renderAll, setRenderAll] = useState(false);
+  const virtualize = !renderAll && maxHeight != null && sorted.length > VIRTUALIZE_THRESHOLD;
   const virtualizer = useVirtualizer({
     count: sorted.length,
     getScrollElement: () => scrollRef.current,
@@ -64,6 +72,17 @@ export function DataTable<T>({ columns, rows, getRowId, onRowClick, initialSort,
 
   const ariaSort = (key: string): 'ascending' | 'descending' | 'none' =>
     sort?.key === key ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none';
+
+  const exportRows = () => {
+    // A long table keeps only the rows in view in the page: draw them all for the moment of the export.
+    flushSync(() => setRenderAll(true));
+    try {
+      const table = scrollRef.current?.querySelector('table');
+      if (table) downloadTable(table, (r, c) => (sorted[r] === undefined ? undefined : columns[c]?.sortValue?.(sorted[r])));
+    } finally {
+      setRenderAll(false);
+    }
+  };
 
   const renderRow = (row: T, vIndex?: number) => (
     <tr
@@ -98,8 +117,9 @@ export function DataTable<T>({ columns, rows, getRowId, onRowClick, initialSort,
 
   return (
     <div className="relative">
+      {exportable && rows.length > 0 && <TableExport onExport={exportRows} />}
       <div ref={scrollRef} className="overflow-auto" style={{ maxHeight }}>
-        <table className="ora-table w-full border-collapse" style={{ minWidth }}>
+        <table aria-label={label} className="ora-table w-full border-collapse" style={{ minWidth }}>
           <thead className="sticky top-0 z-10" style={{ background: 'var(--surface-raised)' }}>
             <tr>
               {columns.map((c) => (

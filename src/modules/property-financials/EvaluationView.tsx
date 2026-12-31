@@ -23,6 +23,7 @@ import {
   type RagStatus,
 } from '@analytics/property-financials/thresholds';
 import { countWord, evaluationMatrix, leaseUpLabels, monthRangeLabel, type EvaluationCell } from './model';
+import { TableExport } from '@/primitives/TableExport';
 
 const RAG_ICON: Readonly<Record<RagStatus, string>> = { g: 'circle', a: 'diamond', r: 'triangle', n: 'hollow circle' };
 
@@ -86,6 +87,7 @@ export function EvaluationView({
         Ratios are computed from unrounded figures, so a value within rounding of a threshold can read differently from a 2-decimal summary; a value that would round onto a
         threshold it sits on the other side of prints with an extra digit. Focus or hover an n/m cell for the reason.
       </p>
+      <TableExport />
       <div className="pf-tbl pf-eval" data-testid="pf-eval">
         <table>
           <thead>

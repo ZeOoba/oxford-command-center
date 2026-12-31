@@ -27,6 +27,7 @@ import { BUCKET_LABEL, monthEndIso, propertyAlerts, rolloverLadder, type LadderR
 import { usePropertyLedgerState, usePropertyOccupancy } from './hooks';
 import { Skeleton } from '@/primitives/Skeleton';
 import { QueryError } from '@/primitives/QueryError';
+import { TableExport } from '@/primitives/TableExport';
 
 /** Monthly charts show the latest 24 recorded ledger months. */
 const TREND_MONTHS = 24;
@@ -71,48 +72,51 @@ function Ladder({ rows }: { rows: LadderRow[] }) {
   if (rows.length === 0) return <Muted>No leases on the rent roll for this property.</Muted>;
   let lastBucket: string | null = null;
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full text-2xs" data-testid="rollover-ladder">
-        <thead>
-          <tr style={{ color: 'var(--text-tertiary)' }} className="text-left">
-            <th scope="col" className="py-1 pr-3">Tenant</th>
-            <th scope="col" className="py-1 pr-3">Unit</th>
-            <th scope="col" className="py-1 pr-3 text-right">SF</th>
-            <th scope="col" className="py-1 pr-3 text-right">Annual rent</th>
-            <th scope="col" className="py-1 pr-3 text-right">$/SF</th>
-            <th scope="col" className="py-1 pr-3">Ends</th>
-            <th scope="col" className="py-1">Market $/SF · gap</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.flatMap((r) => {
-            const out: ReactNode[] = [];
-            if (r.bucket !== lastBucket) {
-              lastBucket = r.bucket;
+    <>
+      <TableExport />
+      <div className="overflow-x-auto">
+        <table className="w-full text-2xs" data-testid="rollover-ladder">
+          <thead>
+            <tr style={{ color: 'var(--text-tertiary)' }} className="text-left">
+              <th scope="col" className="py-1 pr-3">Tenant</th>
+              <th scope="col" className="py-1 pr-3">Unit</th>
+              <th scope="col" className="py-1 pr-3 text-right">SF</th>
+              <th scope="col" className="py-1 pr-3 text-right">Annual rent</th>
+              <th scope="col" className="py-1 pr-3 text-right">$/SF</th>
+              <th scope="col" className="py-1 pr-3">Ends</th>
+              <th scope="col" className="py-1">Market $/SF · gap</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.flatMap((r) => {
+              const out: ReactNode[] = [];
+              if (r.bucket !== lastBucket) {
+                lastBucket = r.bucket;
+                out.push(
+                  <tr key={`b-${r.bucket}`}>
+                    <th scope="rowgroup" colSpan={7} className="pt-3 pb-1 text-left font-semibold" style={{ color: r.bucket === 'past' ? 'var(--text-neg)' : 'var(--text-secondary)' }}>
+                      {BUCKET_LABEL[r.bucket]}
+                    </th>
+                  </tr>,
+                );
+              }
               out.push(
-                <tr key={`b-${r.bucket}`}>
-                  <th scope="rowgroup" colSpan={7} className="pt-3 pb-1 text-left font-semibold" style={{ color: r.bucket === 'past' ? 'var(--text-neg)' : 'var(--text-secondary)' }}>
-                    {BUCKET_LABEL[r.bucket]}
-                  </th>
+                <tr key={r.leaseId} className="num" style={{ borderTop: '1px solid var(--border-subtle)' }}>
+                  <td className="py-1 pr-3" style={{ color: 'var(--text-primary)' }}>{r.tenant}</td>
+                  <td className="py-1 pr-3">{r.unit ?? '—'}</td>
+                  <td className="py-1 pr-3 text-right">{fmtSf(r.sf)}</td>
+                  <td className="py-1 pr-3 text-right">{fmtUsd(r.annualRent)}</td>
+                  <td className="py-1 pr-3 text-right">{fmtPsf(r.rentPsf)}</td>
+                  <td className="py-1 pr-3">{fmtDate(r.leaseEnd)}</td>
+                  <td className="py-1"><MarketCell row={r} /></td>
                 </tr>,
               );
-            }
-            out.push(
-              <tr key={r.leaseId} className="num" style={{ borderTop: '1px solid var(--border-subtle)' }}>
-                <td className="py-1 pr-3" style={{ color: 'var(--text-primary)' }}>{r.tenant}</td>
-                <td className="py-1 pr-3">{r.unit ?? '—'}</td>
-                <td className="py-1 pr-3 text-right">{fmtSf(r.sf)}</td>
-                <td className="py-1 pr-3 text-right">{fmtUsd(r.annualRent)}</td>
-                <td className="py-1 pr-3 text-right">{fmtPsf(r.rentPsf)}</td>
-                <td className="py-1 pr-3">{fmtDate(r.leaseEnd)}</td>
-                <td className="py-1"><MarketCell row={r} /></td>
-              </tr>,
-            );
-            return out;
-          })}
-        </tbody>
-      </table>
-    </div>
+              return out;
+            })}
+          </tbody>
+        </table>
+      </div>
+    </>
   );
 }
 

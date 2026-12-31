@@ -13,6 +13,7 @@
 // which shares its TanStack Query key with CapitalModule's own cap-rate panel, so the figures
 // match by construction.
 import { useMemo } from 'react';
+import { Lock } from 'lucide-react';
 import { forDisplay } from '../../lib/recorded-coverage';
 import type { CompSet, SaleComp, RentComp, Deal } from '@contracts/index';
 import type { CapitalAllocationEntry, CapitalAllocationReport } from '@contracts/capital-allocation';
@@ -88,6 +89,7 @@ function coverageLabel(status: CoverageStatus): string {
 interface DealCompRow {
   dealId: string;
   dealName: string;
+  confidential: boolean;
   compSet: CompSet;
 }
 
@@ -99,6 +101,7 @@ function buildDealCompRows(deals: Deal[], dealComps: Record<string, CompSet>): D
   return Object.entries(dealComps).map(([dealId, compSet]) => ({
     dealId,
     dealName: nameById.get(dealId) ?? humanizeDealId(dealId),
+    confidential: deals.some((d) => d.id === dealId && d.confidential),
     compSet,
   }));
 }
@@ -179,7 +182,9 @@ const BENCHMARK_COLUMNS: Column<BenchmarkRow>[] = [
 // ── Section 1 — Sale & Rent Comps ────────────────────────────────────────────────────────────
 
 function DealComps({ row }: { row: DealCompRow }) {
-  const { dealName, dealId } = row;
+  const { dealName, dealId, confidential } = row;
+  // The label names the Excel file, so a confidential deal's comps leave the app marked.
+  const label = (kind: string) => `${dealName} ${kind}${confidential ? ' (Confidential)' : ''}`;
   // Coverage verdicts (STALE / future-dated) and the 18-month window are derived against today on every render, not frozen at fetch time.
   const compSet = forDisplay(row.compSet, new Date().toISOString().slice(0, 10));
   const indexedSales = indexRows(compSet.saleComps, `${dealId}-sale`);
@@ -190,7 +195,12 @@ function DealComps({ row }: { row: DealCompRow }) {
   return (
     <Card>
       <CardHeader
-        title={dealName}
+        title={
+          <span className="inline-flex items-center gap-1.5">
+            {dealName}
+            {confidential && <Lock size={11} role="img" aria-label="Confidential" style={{ color: 'var(--color-accent2)' }} />}
+          </span>
+        }
         trailing={
           <div className="flex items-center gap-2">
             <Badge tone="neutral">{sourceCount} source{sourceCount === 1 ? '' : 's'}</Badge>
@@ -234,7 +244,7 @@ function DealComps({ row }: { row: DealCompRow }) {
           {indexedSales.length === 0 ? (
             <div className="text-xs" style={{ color: 'var(--text-tertiary)' }}>No sale comps captured.</div>
           ) : (
-            <DataTable columns={SALE_COLUMNS} rows={indexedSales} getRowId={(r) => r._key} />
+            <DataTable columns={SALE_COLUMNS} rows={indexedSales} label={label('sale comps')} getRowId={(r) => r._key} />
           )}
         </div>
 
@@ -245,7 +255,7 @@ function DealComps({ row }: { row: DealCompRow }) {
           {indexedRents.length === 0 ? (
             <div className="text-xs" style={{ color: 'var(--text-tertiary)' }}>No rent comps captured.</div>
           ) : (
-            <DataTable columns={RENT_COLUMNS} rows={indexedRents} getRowId={(r) => r._key} />
+            <DataTable columns={RENT_COLUMNS} rows={indexedRents} label={label('rent comps')} getRowId={(r) => r._key} />
           )}
         </div>
 

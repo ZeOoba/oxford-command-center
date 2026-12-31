@@ -2,11 +2,11 @@
   "edit-history": {
     "agent_role": "Lead Architect-approved cloud session, Gabriel-directed 2026-12-28 (\"Edit history\")",
     "phase": "Every in-app overlay edit is recorded in audit_log with who, when, before and after; read at Data > Quality > Edit history. Branch claude/zealous-tesla-24wruk.",
-    "status": "review_needed",
+    "status": "merged",
     "blocked_by": null,
-    "review_needed": true,
+    "review_needed": false,
     "detail": "Touches server/index.ts (architect-owned): two imports, the editActor mount after accessGate, and setEditRecorder. Approved by Gabriel in-turn 2026-12-28 for this feature only. No migration, contract, engine or governor change. Not recorded: balances loaded by scripts/ar-import-headless.ts, alert read/snooze marks, and edits on the warehouse screens.",
-    "last_updated": "2026-12-28T23:45:00Z"
+    "last_updated": "2026-12-29T17:50:00Z"
   },
   "ask-over-warehouse": {
     "agent_role": "Intelligence Agent (Claude Code cloud session), Gabriel-directed 2026-12-24 (\"Build Ask over warehouse\")",
@@ -1272,5 +1272,14 @@
     "review_needed": true,
     "detail": "Branch feat/recorded-sales-comps (local, not pushed). Touches ARCHITECT-OWNED server/warehouse/migrations/041_recorded_sales.sql, src/contracts/comps.ts (basis, recordedCoverage), server/index.ts (/api/actions/deal-comps merge, non-confidential deals only), architecture/database-schema.md, README.md migration count and env.example. Main already has migration 040: the README count and schema-doc row conflict on merge and need a manual resolution (do not renumber 041). Nothing in scoring, grading or capital allocation reads the new tables. Adversarial review: refute-financial-change rounds wf_48973587-b22, wf_6eb287f5-5b7, wf_df5d2665-a95, wf_8700451b-45d, wf_cf584dd9-556 (all fixed); the final round is recorded in the commit trailer. Open follow-up: evaluate the STALE rule and evidence eligibility at display time.",
     "last_updated": "2026-12-19T23:00:00Z"
+  },
+  "table-excel-export": {
+    "agent_role": "UX Agent (cloud session, Gabriel-directed 2026-12-29: \"continue improving command center\")",
+    "phase": "Excel button on every DataTable and the main hand-written tables. Branch claude/zealous-tesla-24wruk.",
+    "status": "in_progress",
+    "blocked_by": null,
+    "review_needed": false,
+    "detail": "New src/lib/xlsx.ts, src/lib/table-export.ts, src/primitives/TableExport.tsx; DataTable renders the button. Client-only: no server, contract, migration, engine or governor change, no new dependency.",
+    "last_updated": "2026-12-29T17:50:00Z"
   }
 }

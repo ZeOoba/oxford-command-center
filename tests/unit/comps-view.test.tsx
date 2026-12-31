@@ -20,6 +20,7 @@ import type { Deal, CompSet } from '../../src/contracts/index';
 import type { CapitalAllocationReport } from '../../src/contracts/capital-allocation';
 import { MarketModule } from '../../src/modules/market/MarketModule';
 import { CompsView } from '../../src/modules/market/CompsView';
+import { tableName } from '../../src/lib/table-export';
 
 function makeDeal(partial: Partial<Deal> & Pick<Deal, 'id' | 'name' | 'stage'>): Deal {
   return {
@@ -124,6 +125,26 @@ describe('CompsView — Sale & Rent Comps section', () => {
     expect(screen.getByText('200 Depot Rd')).toBeTruthy();
     expect(screen.getAllByText('https://loopnet.com/listing/1').length).toBeGreaterThan(0);
     expect(screen.getByText('CoStar market report')).toBeTruthy();
+  });
+
+  it('a confidential deal is marked on its heading and on the names its Excel files take; another deal is not', () => {
+    const comps = makeCompSet({
+      saleComps: [{ basis: 'web-researched', address: '1 Sample Way', market: null, sf: null, price: null, pricePerSf: null, capRate: null, date: '2026-04-01', source: 'x' }],
+      rentComps: [{ address: '2 Sample Way', sf: null, rentPerSf: null, leaseType: null, date: '2026-05-01', source: 'x' }],
+    });
+    const deals = [makeDeal({ id: 'd1', name: 'Deal One', stage: 'Due Diligence', confidential: true }), makeDeal({ id: 'd2', name: 'Deal Two', stage: 'Due Diligence' })];
+    render(
+      <QueryClientProvider client={seededClient({ deals, dealComps: { d1: comps, d2: comps } })}>
+        <CompsView />
+      </QueryClientProvider>,
+    );
+    expect(screen.getAllByRole('img', { name: 'Confidential' })).toHaveLength(1);
+    expect(screen.getAllByRole('table').map((t) => tableName(t as HTMLTableElement))).toEqual([
+      'Deal One sale comps (Confidential)',
+      'Deal One rent comps (Confidential)',
+      'Deal Two sale comps',
+      'Deal Two rent comps',
+    ]);
   });
 
   it('a cached OK coverage fact that is now old renders STALE, and an aged-out recorded comp is hidden', () => {

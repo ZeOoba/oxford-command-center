@@ -40,6 +40,7 @@ import {
   type WhyPair,
 } from './explorer-model';
 import { fmtPsf } from '@analytics/index';
+import { TableExport } from '@/primitives/TableExport';
 
 const fmtPerSf = (v: number) => fmtPsf(v);
 
@@ -100,6 +101,7 @@ function YoyTable({ m }: { m: ExplorerModel }) {
   const t = m.yoy;
   return (
     <>
+      <TableExport />
       <div className="pf-tbl" data-testid="pf-yoy">
         <table>
           <thead>
@@ -183,27 +185,30 @@ function CategoryTable({ m }: { m: ExplorerModel }) {
     </tr>
   );
   return (
-    <div className="pf-tbl" data-testid="pf-categories">
-      <table>
-        <thead>
-          <tr>
-            <th scope="col">USD</th>
-            {t.columns.map((c) => (
-              <th scope="col" key={c.key}>
-                {c.label}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {section('Revenue')}
-          {t.revenue.map((r) => row(r))}
-          {section('Operating expense')}
-          {t.opex.map((r) => row(r))}
-          {t.totals.map((r) => row(r, true))}
-        </tbody>
-      </table>
-    </div>
+    <>
+      <TableExport />
+      <div className="pf-tbl" data-testid="pf-categories">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">USD</th>
+              {t.columns.map((c) => (
+                <th scope="col" key={c.key}>
+                  {c.label}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {section('Revenue')}
+            {t.revenue.map((r) => row(r))}
+            {section('Operating expense')}
+            {t.opex.map((r) => row(r))}
+            {t.totals.map((r) => row(r, true))}
+          </tbody>
+        </table>
+      </div>
+    </>
   );
 }
 
@@ -358,6 +363,7 @@ function LeasePanelView({ m }: { m: ExplorerModel }) {
               {L.next.change.value !== null ? ` (${pct(L.next.change.value)})` : ''}.
             </p>
           )}
+          <TableExport />
           <div className="pf-tbl">
             <table>
               <thead>
@@ -402,35 +408,38 @@ function RentEvents({ m }: { m: ExplorerModel }) {
       id="events"
     >
       {m.events.length > 0 ? (
-        <div className="pf-tbl" data-testid="pf-events">
-          <table>
-            <thead>
-              <tr>
-                <th scope="col">Month</th>
-                <th scope="col">Monthly rent before</th>
-                <th scope="col">Monthly rent after</th>
-                <th scope="col">Change</th>
-                <th scope="col">Annualized</th>
-              </tr>
-            </thead>
-            <tbody>
-              {m.events.map((e) => (
-                <tr key={e.month}>
-                  <td>{e.label}</td>
-                  <td>{usd(e.before, 'f')}</td>
-                  <td>{usd(e.after, 'f')}</td>
-                  <td>
-                    <ChangeChip result={e.change} />
-                  </td>
-                  <td className={e.dir === 'up' ? 'pf-pos' : 'pf-neg'}>
-                    {e.dir === 'up' ? '+' : '-'}
-                    {usd(Math.abs(e.annualized), 'f')}
-                  </td>
+        <>
+          <TableExport />
+          <div className="pf-tbl" data-testid="pf-events">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">Month</th>
+                  <th scope="col">Monthly rent before</th>
+                  <th scope="col">Monthly rent after</th>
+                  <th scope="col">Change</th>
+                  <th scope="col">Annualized</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody>
+                {m.events.map((e) => (
+                  <tr key={e.month}>
+                    <td>{e.label}</td>
+                    <td>{usd(e.before, 'f')}</td>
+                    <td>{usd(e.after, 'f')}</td>
+                    <td>
+                      <ChangeChip result={e.change} />
+                    </td>
+                    <td className={e.dir === 'up' ? 'pf-pos' : 'pf-neg'}>
+                      {e.dir === 'up' ? '+' : '-'}
+                      {usd(Math.abs(e.annualized), 'f')}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
       ) : (
         <p className="pf-note">{m.eventsNote}</p>
       )}

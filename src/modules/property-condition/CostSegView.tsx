@@ -29,6 +29,7 @@ import { useCostSeg } from './cost-seg-data';
 import { useBuildingSpecs } from './specs-data';
 import { QueryError } from '@/primitives/QueryError';
 import { DataTable, type Column } from '@/primitives/DataTable';
+import { TableExport } from '@/primitives/TableExport';
 
 const muted = { color: 'var(--text-tertiary)' } as const;
 const STATUS_TONE: Record<QuantityStatus, BadgeTone> = { match: 'green', differs: 'amber', 'no-pca': 'neutral', 'not-comparable': 'neutral' };
@@ -218,6 +219,7 @@ export function CrossCheckCard({ ds, specFacts, registerSf, registerStatus, spec
         title="PCA vs cost seg — quantity cross-check"
         trailing={specsLoading ? <Badge tone="neutral">loading PCA specs…</Badge> : <Badge tone={differs > 0 ? 'amber' : 'neutral'}>{differs} differ</Badge>}
       />
+      <TableExport />
       <div className="overflow-x-auto">
         <table aria-label="PCA versus cost seg quantity cross-check" style={{ width: '100%', minWidth: 760, borderCollapse: 'collapse' }}>
           <thead>

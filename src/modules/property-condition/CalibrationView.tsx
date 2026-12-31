@@ -26,6 +26,7 @@ import {
 import { fmtDeltaPct, fmtPartialDate, fmtPsf } from './hooks';
 import { calibrationLabel } from './pca-overlay';
 import { fmtMultiple } from '@analytics/index';
+import { TableExport } from '@/primitives/TableExport';
 
 const muted = { color: 'var(--text-tertiary)' } as const;
 
@@ -164,6 +165,7 @@ export function CalibrationView({ ledger, pending }: { ledger: CalibrationObserv
 
       <Card>
         <CardHeader title="Observation ledger" trailing={<Badge tone="neutral">append-only</Badge>} />
+        <TableExport />
         <div className="overflow-x-auto">
           <table style={{ width: '100%', minWidth: 760, borderCollapse: 'collapse' }}>
             <thead>
