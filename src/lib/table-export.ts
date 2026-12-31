@@ -153,6 +153,12 @@ function figureAndNote(td: Element): [figure: string, note: string] | null {
   return toCell(tidy(`${first.text} ${note}`))?.t === 'n' ? null : [tidy(first.text), note];
 }
 
+/** What a cell shows, and the figure in it on its own when a note sits beside it. */
+export function readCell(td: Element): { text: string; figure: string } {
+  const text = cellText(td);
+  return { text, figure: figureAndNote(td)?.[0] ?? text };
+}
+
 type Grid = (HTMLTableCellElement | null)[][];
 /** Rows laid out on a grid, so a cell that spans columns does not shift the ones after it. */
 function grid(rows: HTMLTableRowElement[], repeatAcross: boolean): Grid {
@@ -180,7 +186,7 @@ export interface TableData {
 
 /** `rawAt` gives the sort value behind a body cell, for tables that have one. */
 export function readTable(table: HTMLTableElement, rawAt?: (row: number, col: number) => unknown): TableData {
-  const shown = (tr: HTMLTableRowElement) => !tr.hidden && tr.getAttribute('aria-hidden') !== 'true';
+  const shown = (tr: HTMLTableRowElement) => !tr.hidden && tr.getAttribute('aria-hidden') !== 'true' && !tr.hasAttribute('data-filter-row');
   const head = grid([...(table.tHead?.rows ?? [])].filter(shown), true);
   const all = [...table.tBodies].flatMap((b) => [...b.rows]).filter(shown);
   const width = Math.max(0, ...head.map((r) => r.length), ...all.map((tr) => [...tr.cells].reduce((n, td) => n + td.colSpan, 0)));
@@ -248,7 +254,7 @@ export function exportFilename(name: string, now: Date): string {
   return `ORA_${slug || 'Table'}${marked ? '_CONFIDENTIAL' : ''}_${localDay(now)}.xlsx`;
 }
 
-export function tableWorkbook(name: string, data: TableData, page: string, now: Date): Uint8Array<ArrayBuffer> {
+export function tableWorkbook(name: string, data: TableData, page: string, now: Date, filters = ''): Uint8Array<ArrayBuffer> {
   const s = (v: string): XlsxCell => ({ t: 's', v });
   const about: XlsxSheet = {
     name: 'About',
@@ -259,6 +265,7 @@ export function tableWorkbook(name: string, data: TableData, page: string, now: 
       [s('Exported'), s(`${localDay(now)} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`)],
       [s('Rows (with any totals)'), { t: 'n', v: data.rows.length - data.footerRows - data.sectionRows, fmt: '0' }],
       [s('Coverage'), s('The rows on screen when exported, with any filters applied and in the same order.')],
+      ...(filters ? [[s('Column filters'), s(filters)]] : []),
       [s('Figures'), s('Unrounded where the table holds the exact figure; otherwise as shown on screen.')],
       [s('Blank cells'), s('No value, or something drawn that has no text (a small bar or icon).')],
     ],
@@ -266,10 +273,10 @@ export function tableWorkbook(name: string, data: TableData, page: string, now: 
   return buildXlsx([{ name, header: data.header, rows: data.rows, footerRows: data.footerRows, noFilter: data.sectionRows > 0 }, about]);
 }
 
-export function downloadTable(table: HTMLTableElement, rawAt?: (row: number, col: number) => unknown): void {
+export function downloadTable(table: HTMLTableElement, rawAt?: (row: number, col: number) => unknown, filters = ''): void {
   const now = new Date();
   const name = tableName(table);
-  const bytes = tableWorkbook(name, readTable(table, rawAt), window.location.pathname + window.location.search, now);
+  const bytes = tableWorkbook(name, readTable(table, rawAt), window.location.pathname + window.location.search, now, filters);
   const url = URL.createObjectURL(new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
   const a = document.createElement('a');
   a.href = url;

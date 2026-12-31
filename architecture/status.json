@@ -1273,13 +1273,22 @@
     "detail": "Branch feat/recorded-sales-comps (local, not pushed). Touches ARCHITECT-OWNED server/warehouse/migrations/041_recorded_sales.sql, src/contracts/comps.ts (basis, recordedCoverage), server/index.ts (/api/actions/deal-comps merge, non-confidential deals only), architecture/database-schema.md, README.md migration count and env.example. Main already has migration 040: the README count and schema-doc row conflict on merge and need a manual resolution (do not renumber 041). Nothing in scoring, grading or capital allocation reads the new tables. Adversarial review: refute-financial-change rounds wf_48973587-b22, wf_6eb287f5-5b7, wf_df5d2665-a95, wf_8700451b-45d, wf_cf584dd9-556 (all fixed); the final round is recorded in the commit trailer. Open follow-up: evaluate the STALE rule and evidence eligibility at display time.",
     "last_updated": "2026-12-19T23:00:00Z"
   },
-  "table-excel-export": {
-    "agent_role": "UX Agent (cloud session, Gabriel-directed 2026-12-29: \"continue improving command center\")",
-    "phase": "Excel button on every DataTable and the main hand-written tables. Branch claude/zealous-tesla-24wruk.",
+  "table-column-filters": {
+    "agent_role": "UX Agent (cloud session, Gabriel-directed 2026-12-31: \"continue improving command center\")",
+    "phase": "Column filters on every DataTable of 8 rows or more. Branch claude/zealous-tesla-24wruk.",
     "status": "in_progress",
     "blocked_by": null,
     "review_needed": false,
+    "detail": "New src/lib/table-filter.ts; DataTable, TableExport and table-export.ts extended. Client-only: no server, contract, migration, engine or governor change, no new dependency.",
+    "last_updated": "2026-12-31T03:20:00Z"
+  },
+  "table-excel-export": {
+    "agent_role": "UX Agent (cloud session, Gabriel-directed 2026-12-29: \"continue improving command center\")",
+    "phase": "Excel button on every DataTable and the main hand-written tables. Branch claude/zealous-tesla-24wruk.",
+    "status": "merged",
+    "blocked_by": null,
+    "review_needed": false,
     "detail": "New src/lib/xlsx.ts, src/lib/table-export.ts, src/primitives/TableExport.tsx; DataTable renders the button. Client-only: no server, contract, migration, engine or governor change, no new dependency.",
-    "last_updated": "2026-12-29T17:50:00Z"
+    "last_updated": "2026-12-31T03:20:00Z"
   }
 }
