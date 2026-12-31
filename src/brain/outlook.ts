@@ -96,7 +96,7 @@ const balanceOf = (l: Loan): number | null =>
   l.flags.some((f) => f.issue === UNREADABLE_BALANCE_ISSUE) || (l.absBalance === 0 && ((l.monthlyPmt ?? 0) !== 0 || (l.ltv ?? 0) !== 0)) ? null : l.absBalance;
 
 /** The LTV verdicts' test: a loan with no lender typed is judged by its name. */
-const isAffiliate = (l: Loan): boolean => isAffiliateBorrowerLoan(l) || isAffiliateDebtPosition({ lender: l.lender, loan_name: l.name });
+export const isAffiliate = (l: Loan): boolean => isAffiliateBorrowerLoan(l) || isAffiliateDebtPosition({ lender: l.lender, loan_name: l.name });
 
 function loanNote(l: Loan): string | null {
   if (balanceOf(l) === null) return 'Balance is blank or $0 in the workbook';

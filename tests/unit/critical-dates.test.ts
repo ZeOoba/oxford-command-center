@@ -44,6 +44,28 @@ describe('portfolioCriticalDates', () => {
     expect(ids).toContain('insurance-renewal-INS2'); // overdue policy kept
   });
 
+  it('says who owes a loan, and leaves out dates nobody has to act on', () => {
+    const loan = (id: string, over: object) => ({ id, name: id, maturity: '2026-10-02', absBalance: 1, isDemand: false, status: null, lender: null, counterparty: 'Sample Bank', direction: 'borrower', ...over });
+    const lease = (id: string, status: string) => ({ id, status, company: id, tenantName: id, propertyKey: 'A', unit: null, annualRent: 1, leaseEnd: '2026-07-24', escalationDate: '2026-08-01' });
+    const policy = (id: string, status: string) => ({ id, status, property: id, coverage: 'GL', expires: '2026-07-14', premium: 1 });
+    const events = portfolioCriticalDates({
+      meta: { asOf: ASOF },
+      leases: [lease('live', 'Active'), lease('empty', 'Vacant')],
+      loans: [
+        loan('bank', {}), loan('lent', { direction: 'lender' }), loan('intra', { direction: 'internal' }),
+        loan('own', { counterparty: 'Oxford Capital' }), loan('paid', { status: 'Paid off' }),
+      ],
+      insurance: [policy('kept', 'Active'), policy('gone', 'Cancelled')],
+    } as unknown as PortfolioSnapshot, 12);
+    expect(events.filter((e) => e.type === 'loan-maturity').map((e) => [e.entityId, e.subtitle])).toEqual([
+      ['bank', 'loan maturity'],
+      ['lent', 'loan maturity · owed to Oxford'],
+      ['intra', 'loan maturity · between Oxford entities'],
+      ['own', "loan maturity · owed to Oxford's own lending entity"],
+    ]);
+    expect(events.filter((e) => e.type !== 'loan-maturity').map((e) => e.id)).toEqual(['insurance-renewal-kept', 'lease-expiry-live', 'escalation-live']);
+  });
+
   it('sorts by date ascending and tags a YYYY-MM month key', () => {
     const events = portfolioCriticalDates(snap, 12);
     for (let i = 1; i < events.length; i++) {

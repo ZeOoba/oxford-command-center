@@ -1,6 +1,8 @@
-import type { PortfolioSnapshot } from '../contracts/index';
+import type { Loan, PortfolioSnapshot } from '../contracts/index';
 import { ALERT_THRESHOLDS } from '@analytics/index';
 import { contractAnnualRent } from '@analytics/lease-rent';
+import { isRetiredLoan } from '@analytics/loan-status';
+import { isAffiliate } from './outlook';
 import { DAY_MS } from '@/lib/time-constants';
 const daysBetween = (isoTarget: string, isoFrom: string): number =>
   Math.round((new Date(isoTarget).getTime() - new Date(isoFrom).getTime()) / DAY_MS);
@@ -30,11 +32,19 @@ function urgencyOf(daysToDate: number): CalendarUrgency {
   return 'normal';
 }
 
+/** Who owes whom, so money coming in is never read as a payoff to fund. */
+function loanSubtitle(l: Loan): string {
+  if (l.direction === 'lender') return 'loan maturity · owed to Oxford';
+  if (l.direction === 'internal') return 'loan maturity · between Oxford entities';
+  return isAffiliate(l) ? "loan maturity · owed to Oxford's own lending entity" : 'loan maturity';
+}
+
 /**
  * The portfolio-wide actionable date calendar over a forward horizon (default 12 months).
  * Folds lease expirations + escalations, loan maturities, and insurance renewals into one
  * date-sorted stream. Overdue items (expired leases/policies — i.e. open obligations) are kept;
- * future events beyond the horizon and past-only escalations are dropped.
+ * future events beyond the horizon and past-only escalations are dropped. Dates nobody has to act on
+ * are left out: vacant suites, paid-off loans and cancelled policies (the Outlook's rules).
  *
  * @param referenceDate Optional day-count reference (YYYY-MM-DD). Every daysToDate here is a
  *   "N from now" figure, so the Calendar surface passes the run date; defaults to `s.meta.asOf`
@@ -51,6 +61,7 @@ export function portfolioCriticalDates(
   const out: DatedEvent[] = [];
 
   for (const l of s.leases) {
+    if (l.status === 'Vacant') continue;
     const tenant = l.company ?? l.tenantName;
     const where = `${l.propertyKey}${l.unit ? ` · ${l.unit}` : ''}`;
     if (l.leaseEnd) {
@@ -76,19 +87,19 @@ export function portfolioCriticalDates(
   }
 
   for (const ln of s.loans) {
-    if (ln.isDemand || !ln.maturity) continue;
+    if (ln.isDemand || !ln.maturity || isRetiredLoan(ln)) continue;
     const d = daysBetween(ln.maturity, asOf);
     if (within(d)) {
       out.push({
         id: `loan-maturity-${ln.id}`, type: 'loan-maturity', entityType: 'loan', entityId: ln.id,
-        title: ln.name, subtitle: 'loan maturity', date: ln.maturity, daysToDate: d,
+        title: ln.name, subtitle: loanSubtitle(ln), date: ln.maturity, daysToDate: d,
         monthKey: ln.maturity.slice(0, 7), urgency: urgencyOf(d), amount: ln.absBalance,
       });
     }
   }
 
   for (const p of s.insurance) {
-    if (!p.expires) continue;
+    if (!p.expires || p.status === 'Cancelled') continue;
     const d = daysBetween(p.expires, asOf);
     if (within(d)) {
       out.push({
