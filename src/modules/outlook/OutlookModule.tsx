@@ -200,7 +200,7 @@ export function OutlookModule() {
           {capital === null && o.nearTerm > 0 && ` The reports also total ${fmtUsdCompact(o.nearTerm)} of immediate and short-term repairs. They are not in this row because they may repeat its items; see Property Condition.`}
           {o.affiliate.count > 0 && ` Left out: ${count(o.affiliate.count, 'loan')} owed to Oxford's own lending entity (${fmtUsdCompact(o.affiliate.balance)}${o.affiliate.unread > 0 ? `, ${o.affiliate.unread} with no balance on file` : ''}).`}
           {o.cancelledPolicies > 0 && ` Left out: ${count(o.cancelledPolicies, 'cancelled policy')}.`}
-          {' '}Calendar also lists money Oxford lent, internal and paid-off loans, so its loan dates will not match.
+          {' '}Calendar also lists, with a label, money Oxford lent and loans inside Oxford.
         </p>
       </Card>
 

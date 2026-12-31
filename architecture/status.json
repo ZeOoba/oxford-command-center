@@ -1275,12 +1275,21 @@
   },
   "outlook-24-month": {
     "agent_role": "UX Agent (cloud session, Gabriel-directed 2026-12-31: \"Build it as recommended\")",
-    "phase": "24-month outlook: a Worklist tab beside Calendar. Branch claude/zealous-tesla-24wruk.",
-    "status": "in_progress",
+    "phase": "24-month outlook: a Worklist tab beside Calendar. Merged as #694.",
+    "status": "merged",
     "blocked_by": null,
     "review_needed": false,
     "detail": "New src/brain/outlook.ts and src/modules/outlook/; Worklist tab list, AreaChart (optional zero baseline) and the Property Condition dated-report rule (moved to hooks.ts, shared) touched. Read-only and client-only: no server, contract, migration, engine or governor change, no new dependency.",
     "last_updated": "2026-12-31T06:30:00Z"
+  },
+  "calendar-loan-labels": {
+    "agent_role": "UX Agent (cloud session, Gabriel-directed 2026-12-31: \"continue improving command center\")",
+    "phase": "Calendar says who owes each loan and leaves out dates nobody has to act on. Branch claude/zealous-tesla-24wruk.",
+    "status": "in_progress",
+    "blocked_by": null,
+    "review_needed": false,
+    "detail": "src/brain/critical-dates.ts (vacant suites, paid-off loans and cancelled policies left out; lender, internal and affiliate loans labeled); isAffiliate exported from src/brain/outlook.ts; one Outlook footnote. Client-only: no server, contract, migration, engine or governor change.",
+    "last_updated": "2026-12-31T17:30:00Z"
   },
   "table-column-filters": {
     "agent_role": "UX Agent (cloud session, Gabriel-directed 2026-12-31: \"continue improving command center\")",
