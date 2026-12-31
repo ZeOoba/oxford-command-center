@@ -165,7 +165,7 @@ describe('rail composition', () => {
     for (const id of ['worklist', 'data', 'intel', 'health']) expect(IDS).toContain(id);
     for (const id of ['tasks', 'alerts', 'calendar', 'renewals', 'calibration', 'documents']) expect(IDS).not.toContain(id);
     expect(byId('intel')!.label).toBe('Financials');
-    expect(byId('worklist')!.tabs!.map((t) => t.id)).toEqual(['today', 'alerts', 'calendar', 'renewals']);
+    expect(byId('worklist')!.tabs!.map((t) => t.id)).toEqual(['today', 'alerts', 'calendar', 'outlook', 'renewals']);
     expect(byId('data')!.tabs!.map((t) => t.id)).toEqual(['imports', 'quality', 'mappings', 'calibration', 'documents']);
     expect(byId('intel')!.tabs!.map((t) => t.id)).toEqual(['ownership', 'property', 'lease-run', 'benchmarks', 'managers']);
   });
@@ -314,7 +314,7 @@ describe('final rail (IA decongestion Phase 4 complete)', () => {
 describe('every rail destination declares its tab strip in the registry', () => {
   const DESTINATION_TABS: Record<string, readonly string[]> = {
     pipeline: ['pipeline', 'workbench', 'sourcing', 'grader', 'edge'],
-    worklist: ['today', 'alerts', 'calendar', 'renewals'],
+    worklist: ['today', 'alerts', 'calendar', 'outlook', 'renewals'],
     'command-brain': ['digest', 'insights', 'track-record', 'feedback', 'memory'],
     intel: ['ownership', 'property', 'lease-run', 'benchmarks', 'managers'],
     leasing: ['rollover', 'rent-roll', 'forecast', 'market-rents', 'tenants'],

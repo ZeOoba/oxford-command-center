@@ -5,11 +5,12 @@
 import { useAlertsTabBadge } from '@/shell/tab-badges';
 import type { ModuleTabDef } from '@/shell/tab-types';
 
-export type WorklistTab = 'today' | 'alerts' | 'calendar' | 'renewals';
+export type WorklistTab = 'today' | 'alerts' | 'calendar' | 'outlook' | 'renewals';
 
 export const WORKLIST_TABS: readonly ModuleTabDef[] = [
   { id: 'today', label: 'Today', aliases: ['tasks', 'checklist'] },
   { id: 'alerts', label: 'Alerts', useBadge: useAlertsTabBadge },
   { id: 'calendar', label: 'Calendar' },
+  { id: 'outlook', label: 'Outlook', aliases: ['24-month outlook', 'timeline'] },
   { id: 'renewals', label: 'Renewals' },
 ];

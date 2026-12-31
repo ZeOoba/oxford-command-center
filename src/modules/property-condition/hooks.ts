@@ -14,9 +14,11 @@ import { fetchParsedOrMirror, QUERY_OPTS } from '../intel/hooks';
 import { PropertyConditionReport } from '@contracts/property-condition';
 import type {
   PcaEvidenceClass,
+  PcaLifecycleRow,
   PcaUsabilityClass,
   PcaWarrantyStatus,
 } from '@contracts/property-condition';
+import { STALE_BEFORE_YEAR, type AdjustedReport } from '@/analytics/pca-intelligence';
 import type { BadgeTone } from '@/primitives/Badge';
 
 export type { PropertyConditionReport };
@@ -31,6 +33,14 @@ export function usePropertyCondition() {
     queryFn: () => fetchParsedOrMirror('/api/warehouse/property-condition/report', PropertyConditionReport),
     ...QUERY_OPTS,
   });
+}
+
+/** Reports dated before 2024 are history only: their lifecycle lines are not projected as forecasts. Judged on the RAW
+ *  register date on purpose: lifecycle rows carry that raw date and a dueYear computed from it, so a report the overlay
+ *  re-dates must stay hidden rather than show a forecast year that is off by the correction (refute wf_d6c1bdd5-8b6). */
+export function liveLifecycle(report: PropertyConditionReport, adjusted: AdjustedReport): PcaLifecycleRow[] {
+  const stale = new Set(adjusted.properties.filter((p) => p.status === 'STALE').map((p) => p.current.reportId));
+  return report.lifecycle.filter((l) => l.reportDate !== null && Number(l.reportDate.slice(0, 4)) >= STALE_BEFORE_YEAR && !stale.has(l.reportId));
 }
 
 // ── display helpers ──────────────────────────────────────────────────────────────────────────
