@@ -16,14 +16,14 @@ export type { PeriodMetrics };
 interface Row { propertyId: string; propertyName: string | null; period: string; rawAccount: string;
   classification: string; normalizedCategory: string; amount: number;
   rentableSf: number | null; ownershipPct: number; grainHint: string | null; basis: string | null;
-  importId: number; periodEnd: string | null; }
+  importId: number; periodEnd: string | null; importedAt: string | null; }
 
 /**
  * A (propertyId, period) group can contain rows from MORE THAN ONE active import when a full-year
  * and a same-year YTD coexist (same ledger period 'YYYY', different period_end ⇒ neither supersedes
  * the other). Summing both double-counts NOI and makes basis/grainHint an arbitrary-row pick. Resolve
- * to ONE coherent batch deterministically: full-year beats YTD beats other; then latest period_end;
- * then latest import. Single-batch groups (the common case) pass through unchanged.
+ * to ONE coherent batch deterministically: full-year beats YTD beats other; then latest period_end,
+ * counted no later than the day the file was imported; then latest import. Single-batch groups (the common case) pass through unchanged.
  */
 export function selectCoherentBatch(group: Row[]): Row[] {
   const byImport = new Map<number, Row[]>();
@@ -36,18 +36,29 @@ export function selectCoherentBatch(group: Row[]): Row[] {
   const grainRank = (g: string | null) => (g === 'year' ? 2 : g === 'ytd' ? 1 : 0);
   // Resolve by a SINGLE TOTAL ORDER (transitive — a pairwise rule that switched between period_end
   // and importId depending on null-ness was intransitive and made the winner depend on row order):
-  //   max by [grainRank, endKey, importId], all DESC.
+  //   max by [grainRank, endKey, periodEnd, importId], all DESC.
   // endKey: a null period_end = UNKNOWN scope (header-parse miss). It must not be demoted below a
   // dated partial (that silently understated NOI), so null sorts as the MOST-RECENT end ('￿' >
   // any ISO date) — a parse-miss restatement wins its grain; dated ends order by recency; ties on
   // end break by latest import. full-year (higher grain) always beats a same-year YTD regardless.
-  const endKey = (e: string | null) => e ?? '￿';
+  // A file cannot hold months after the day it was imported, whatever range its header declares: a June
+  // export run as "Jan-Dec" says 12-31 and would outrank every later partial. So a declared end counts
+  // no later than the import date; the declared end breaks a tie. Limit: it only helps when the stale file was
+  // imported before the later statement's end. Load both afterwards (a rebuild from a folder that still
+  // holds the stale file) and the stale one wins as before.
+  const endKey = (r: Row) => {
+    if (r.periodEnd === null) return '￿';
+    const loaded = r.importedAt?.slice(0, 10);
+    return loaded && loaded < r.periodEnd ? loaded : r.periodEnd;
+  };
   const batches = [...byImport.values()];
   batches.sort((x, y) => {
     const a = x[0]!, b = y[0]!;
     if (grainRank(a.grainHint) !== grainRank(b.grainHint)) return grainRank(b.grainHint) - grainRank(a.grainHint);
-    const ea = endKey(a.periodEnd), eb = endKey(b.periodEnd);
+    const ea = endKey(a), eb = endKey(b);
     if (ea !== eb) return ea < eb ? 1 : -1;
+    const da = a.periodEnd ?? '', dbEnd = b.periodEnd ?? '';
+    if (da !== dbEnd) return da < dbEnd ? 1 : -1;
     return b.importId - a.importId;
   });
   return batches[0]!;
@@ -104,7 +115,8 @@ function escrowNotInNoi(rows: Row[], opexByCategory: Record<string, number>): nu
 export function fullCalendarYears(db: WarehouseDb): Set<string> {
   const rows = db.prepare(`
     SELECT DISTINCT l.property_id AS propertyId, l.period, l.import_id AS importId,
-           b.period_grain AS grainHint, b.period_start AS periodStart, b.period_end AS periodEnd
+           b.period_grain AS grainHint, b.period_start AS periodStart, b.period_end AS periodEnd,
+           b.imported_at AS importedAt
     FROM ledger_entries l JOIN import_batches b ON b.id = l.import_id
     WHERE l.is_active = 1
   `).all() as Array<Row & { periodStart: string | null }>;
@@ -130,7 +142,8 @@ export function propertyPeriodMetrics(db: WarehouseDb): PeriodMetrics[] {
            b.period_grain AS grainHint,
            b.basis AS basis,
            l.import_id AS importId,
-           b.period_end AS periodEnd
+           b.period_end AS periodEnd,
+           b.imported_at AS importedAt
     FROM ledger_entries l
     LEFT JOIN property_master p ON p.id = l.property_id
     LEFT JOIN import_batches b ON b.id = l.import_id

@@ -60,4 +60,35 @@ describe('selectCoherentBatch tie-break (G1)', () => {
     expect(out).toHaveLength(1);
     expect(out[0]).toBe(only);
   });
+
+  // A PM export run in June with a "Jan-Dec" range declares period_end 12-31, but holds only the months
+  // booked by the day it was imported. Taken at its word it outranks every later partial of that year.
+  const imported = (importId: number, periodEnd: string | null, importedAt: string | null): Row =>
+    ({ importId, grainHint: 'ytd', periodEnd, importedAt } as unknown as Row);
+
+  it('a stale export that declares a future period_end loses to a later partial', () => {
+    const juneExport = imported(23, '2026-12-31', '2026-06-13T19:52:51.426Z');
+    const november = imported(39, '2026-11-30', '2026-12-15T00:00:24.000Z');
+    expect(selectCoherentBatch([juneExport, november])[0]).toBe(november);
+    expect(selectCoherentBatch([november, juneExport])[0]).toBe(november);
+  });
+
+  it('a period_end that had already passed at import is not touched', () => {
+    const finalYear = imported(1, '2026-12-31', '2027-01-05T15:00:00.000Z');
+    const november = imported(2, '2026-11-30', '2027-01-06T15:00:00.000Z'); // older books, loaded later
+    expect(selectCoherentBatch([november, finalYear])[0]).toBe(finalYear);
+  });
+
+  it('files imported on the same day still rank by the end they declare, not by load order', () => {
+    const current = imported(1, '2026-12-31', '2026-11-28T15:00:00.000Z');
+    const older = imported(2, '2026-11-30', '2026-11-28T15:00:01.000Z');
+    expect(selectCoherentBatch([current, older])[0]).toBe(current);
+    expect(selectCoherentBatch([older, current])[0]).toBe(current);
+  });
+
+  it('a missing import date leaves the declared end as the only evidence', () => {
+    const declared = imported(1, '2026-12-31', null);
+    const november = imported(2, '2026-11-30', '2026-12-15T00:00:24.000Z');
+    expect(selectCoherentBatch([november, declared])[0]).toBe(declared);
+  });
 });
