@@ -2,8 +2,9 @@
 // bounds changed while the file still said v1.0.0 with the original ratified date, and nothing
 // failed. Each pin ties a version and ratified date to the exact decision content of the file.
 //
-// This test fails after an edit? The change needs Gabriel's ratification: archive the old file,
-// give the new content a new version and ratified date, then ADD a pin. Never edit an old pin.
+// This test fails after an edit? The change needs Gabriel's ratification. Copy the old file to
+// config/archive/, point the old pin's `file` at that copy (its version, date and hash stay as they
+// are), give the new content a new version and ratified date, then add a pin for the live file.
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
@@ -44,7 +45,8 @@ const PINS: Pin[] = [
   },
 ];
 
-// Notes (keys starting with "_") and the skill version string may change without a new version.
+// Keys starting with "_", and top-level `notes` and `skillVersion`, may change without a new version.
+// Everything else is pinned, including `sourceOfRecord`.
 function decisionContent(value: Json, top = true): Json {
   if (Array.isArray(value)) return value.map((v) => decisionContent(v, false));
   if (value === null || typeof value !== 'object') return value;
@@ -84,8 +86,8 @@ describe('ratified config content is pinned to its version and ratified date', (
     expect(digest({ ...base, _comment: 'reworded' })).toBe(digest(base));
   });
 
-  it('no version is pinned twice for the same file', () => {
-    const keys = PINS.map((p) => `${p.file}@${p.version}`);
-    expect(new Set(keys).size).toBe(keys.length);
+  it('each file has exactly one pin', () => {
+    const files = PINS.map((p) => p.file);
+    expect(new Set(files).size).toBe(files.length);
   });
 });
