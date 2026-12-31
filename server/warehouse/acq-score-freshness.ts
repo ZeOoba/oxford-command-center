@@ -27,7 +27,7 @@
 // FINANCIAL-DECISION CODE (feeds the capital BUY gate) — refute pass required before merge.
 import type { WarehouseDb } from './db';
 import { loadGovernors } from './governors';
-import { governorFingerprint, persistAndLogScore } from './acq-engine';
+import { CurrentScoreMovedError, governorFingerprint, persistAndLogScore } from './acq-engine';
 import { assertProductionRct, assertProductionRuleset, computeInputsVersion, scoreAcquisition } from './acquisition';
 import { applyGovernorProxyToScore } from './acq-governor-proxy';
 import { storedVsLiveDiffs } from './acq-score-compare';
@@ -305,6 +305,8 @@ export interface RescoreSweepResult {
   rescored: number;
   alreadyCurrent: number;
   unscored: number;
+  /** Re-scored by someone else after the sweep read them. The newer score was kept (OI-406). */
+  changedDuringSweep: string[];
   unrescorable: Array<{ candidateId: string; reason: string }>;
 }
 
@@ -330,10 +332,10 @@ export async function rescoreStaleCandidates(
     .all(...statuses) as Array<{ id: string }>).map((r) => r.id);
 
   const live = liveScoringRegime(db, ruleset, rct);
-  const result: RescoreSweepResult = { examined: ids.length, rescored: 0, alreadyCurrent: 0, unscored: 0, unrescorable: [] };
+  const result: RescoreSweepResult = { examined: ids.length, rescored: 0, alreadyCurrent: 0, unscored: 0, changedDuringSweep: [], unrescorable: [] };
   const stmt = db.prepare(CURRENT_SCORE_WITH_INPUTS_SQL);
   for (const id of ids) {
-    const row = stmt.get(id) as PersistedScoreRow | undefined;
+    const row = stmt.get(id) as (PersistedScoreRow & { score_id: number }) | undefined;
     const c = classifyPersistedScore(row, live);
     if (c.state === 'unscored') { result.unscored++; continue; }
     if (c.state === 'current') { result.alreadyCurrent++; continue; }
@@ -343,13 +345,14 @@ export async function rescoreStaleCandidates(
       continue;
     }
     try {
-      await persistAndLogScore(db, id, input, ruleset, rct);
+      await persistAndLogScore(db, id, input, ruleset, rct, { expectedCurrentScoreId: row?.score_id });
       // Verify, never assume: INSERT OR IGNORE no-ops when the live key already exists as an OLDER
       // row (e.g. a ruleset reversion), leaving the stale row as the latest. Report that honestly.
       const after = classifyPersistedScore(stmt.get(id) as PersistedScoreRow | undefined, live);
       if (after.state === 'current') result.rescored++;
       else result.unrescorable.push({ candidateId: id, reason: `re-score did not produce a current latest row (${after.state}: ${after.staleReasons.join('; ')})` });
     } catch (e) {
+      if (e instanceof CurrentScoreMovedError) { result.changedDuringSweep.push(id); continue; }
       result.unrescorable.push({ candidateId: id, reason: e instanceof Error ? e.message : String(e) });
     }
   }

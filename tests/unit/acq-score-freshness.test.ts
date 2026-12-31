@@ -17,6 +17,7 @@ import { persistAndLogScore } from '../../server/warehouse/acq-engine';
 import { parseRuleset } from '../../server/warehouse/acquisition';
 import {
   classifyLatestScore,
+  CURRENT_SCORE_WITH_INPUTS_SQL,
   liveScoringRegime,
   rescoreStaleCandidates,
 } from '../../server/warehouse/acq-score-freshness';
@@ -173,6 +174,49 @@ describe('rescoreStaleCandidates — version-change sweep (not scheduled)', () =
     bumpGovernor(db);
     const r = await rescoreStaleCandidates(db, RULESET, RCT);
     expect(r.examined).toBe(0);
+  });
+
+  // OI-406: a save landing between the sweep's read and its write used to lose the pointer.
+  it('a user save that lands after the sweep read its row stays the current score', async () => {
+    const db = freshDb();
+    await seed(db, 'c1');
+    bumpGovernor(db);
+    const userInput = { ...STRONG, dealId: 'c1', exitCapPct: 0.08 };
+    let saves = 0;
+    let userSave: Promise<unknown> = Promise.resolve();
+    const racing = new Proxy(db, {
+      get(target, prop) {
+        if (prop === 'prepare') {
+          return (sql: string) => {
+            const stmt = target.prepare(sql);
+            if (sql !== CURRENT_SCORE_WITH_INPUTS_SQL) return stmt;
+            return {
+              get: (id: string) => {
+                const row = stmt.get(id);
+                if (saves++ === 0) userSave = persistAndLogScore(target, 'c1', userInput, RULESET, RCT);
+                return row;
+              },
+            };
+          };
+        }
+        const value = Reflect.get(target, prop, target) as unknown;
+        return typeof value === 'function' ? (value as (...a: unknown[]) => unknown).bind(target) : value;
+      },
+    });
+
+    const r = await rescoreStaleCandidates(racing, RULESET, RCT);
+    await userSave;
+
+    const current = db.prepare(CURRENT_SCORE_WITH_INPUTS_SQL).get('c1') as { input_json: string };
+    expect((JSON.parse(current.input_json) as { exitCapPct: number }).exitCapPct).toBe(0.08);
+    expect(r.changedDuringSweep).toEqual(['c1']);
+    expect(r.rescored).toBe(0);
+    expect(r.unrescorable).toEqual([]);
+    // The abandoned re-score leaves nothing behind: every stored input still has its score.
+    const orphans = db.prepare(
+      'SELECT COUNT(*) AS n FROM acq_score_inputs i LEFT JOIN acq_scores s ON s.score_input_id = i.id WHERE s.id IS NULL',
+    ).get() as { n: number };
+    expect(orphans.n).toBe(0);
   });
 });
 
