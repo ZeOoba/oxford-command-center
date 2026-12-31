@@ -18,10 +18,10 @@ import { Badge } from '@/primitives/Badge';
 import { Skeleton } from '@/primitives/Skeleton';
 import { SegmentedControl } from '@/primitives/SegmentedControl';
 import { fmtUsdCompact } from '@analytics/index';
-import { STALE_BEFORE_YEAR, applyPcaOverlay, currencyAlerts, monthsSince, nearTermRollup } from '@/analytics/pca-intelligence';
+import { applyPcaOverlay, currencyAlerts, monthsSince, nearTermRollup } from '@/analytics/pca-intelligence';
 import { useTabParam } from '@/lib/useTabParam';
 import { isWarehouseUnavailable } from '../intel/hooks';
-import { usePropertyCondition } from './hooks';
+import { liveLifecycle, usePropertyCondition } from './hooks';
 import { PC_VIEWS, PC_VIEW_IDS, type PcViewId } from './views';
 import { CapexOutlookView } from './CapexOutlookView';
 import { ScheduleView } from './ScheduleView';
@@ -37,11 +37,6 @@ import { buildClockRows } from './clock';
 import { EXTRA_ASSET_FACTS, INFO_LANE_DETAIL, PCA_OVERLAY } from './pca-overlay';
 import { CALIBRATION_LEDGER, CALIBRATION_PENDING } from './calibration-data';
 import { QueryError } from '@/primitives/QueryError';
-
-/** Reports dated before 2024 are history only — their lifecycle lines are not projected as forecasts. Judged on the RAW
- *  register date on purpose: lifecycle rows carry that raw date and a dueYear computed from it, so a report the overlay
- *  re-dates must stay hidden here rather than show a forecast year that is off by the correction (refute wf_d6c1bdd5-8b6). */
-const isStaleDate = (d: string | null): boolean => d === null || Number(d.slice(0, 4)) < STALE_BEFORE_YEAR;
 
 /** Today as YYYY-MM-DD — years-left, report age and rent-roll age are all computed from this at render. */
 function todayIso(): string {
@@ -106,7 +101,6 @@ export function PropertyConditionModule() {
   const { totals } = adjusted;
   const rollup = nearTermRollup(adjusted.properties);
   const alerts = currencyAlerts(adjusted.properties, today, PCA_OVERLAY);
-  const staleReportIds = new Set(adjusted.properties.filter((p) => p.status === 'STALE').map((p) => p.current.reportId));
   const clockRows = buildClockRows(report.schedule, EXTRA_ASSET_FACTS, today);
 
   return (
@@ -144,7 +138,7 @@ export function PropertyConditionModule() {
       <SegmentedControl options={VIEW_OPTIONS} value={view} onChange={setView} aria-label="Property condition views" />
 
       {view === 'outlook' && <CapexOutlookView properties={adjusted.properties} rollup={rollup} />}
-      {view === 'schedule' && <ScheduleView schedule={clockRows} lifecycle={report.lifecycle.filter((l) => !isStaleDate(l.reportDate) && !staleReportIds.has(l.reportId))} />}
+      {view === 'schedule' && <ScheduleView schedule={clockRows} lifecycle={liveLifecycle(report, adjusted)} />}
       {view === 'calibration' && <CalibrationView ledger={CALIBRATION_LEDGER} pending={CALIBRATION_PENDING} />}
       {view === 'prices' && <PricesView quotes={report.quotes} priceBook={report.priceBook} />}
       {view === 'open' && (

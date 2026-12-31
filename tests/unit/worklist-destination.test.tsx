@@ -1,5 +1,5 @@
-// IA decongestion Phase 4a — the Worklist destination: Today · Alerts · Calendar · Renewals
-// composed from the four existing modules (stubbed here; each has its own suite).
+// IA decongestion Phase 4a — the Worklist destination: Today · Alerts · Calendar · Outlook · Renewals
+// composed from the existing modules (stubbed here; each has its own suite).
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { render, screen, cleanup, fireEvent, within } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
@@ -7,6 +7,7 @@ import { MemoryRouter, useLocation } from 'react-router-dom';
 vi.mock('../../src/modules/tasks/TasksModule', () => ({ TasksModule: () => <div>tasks-panel</div> }));
 vi.mock('../../src/modules/alerts/AlertsModule', () => ({ AlertsModule: () => <div>alerts-panel</div> }));
 vi.mock('../../src/modules/calendar/CalendarModule', () => ({ CalendarModule: () => <div>calendar-panel</div> }));
+vi.mock('../../src/modules/outlook/OutlookModule', () => ({ OutlookModule: () => <div>outlook-panel</div> }));
 vi.mock('../../src/modules/renewals/RenewalsModule', () => ({ RenewalsModule: () => <div>renewals-panel</div> }));
 
 const alertCounts = { critical: 0, warning: 0, info: 0, snoozed: 0 };
@@ -36,9 +37,9 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('Worklist destination', () => {
-  it('renders the four tabs in order, Today selected by default', async () => {
+  it('renders the five tabs in order, Today selected by default', async () => {
     renderWorklist();
-    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Today', 'Alerts', 'Calendar', 'Renewals']);
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Today', 'Alerts', 'Calendar', 'Outlook', 'Renewals']);
     expect(tabIsSelected('Today')).toBe(true);
     expect(await screen.findByText('tasks-panel')).toBeTruthy();
     expect(screen.queryByText('alerts-panel')).toBeNull(); // inactive panels unmount
@@ -53,6 +54,7 @@ describe('Worklist destination', () => {
 
   it.each([
     ['calendar', 'Calendar', 'calendar-panel'],
+    ['outlook', 'Outlook', 'outlook-panel'],
     ['renewals', 'Renewals', 'renewals-panel'],
     ['today', 'Today', 'tasks-panel'],
   ])('every tab id renders: ?tab=%s', async (id, label, panel) => {

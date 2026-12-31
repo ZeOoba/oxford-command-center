@@ -29,10 +29,12 @@ interface Props {
   /** Per-point scenario spread (same length as data; null where none), shaded between lo and hi.
    *  A range between two named scenarios — never a confidence interval. */
   band?: readonly (SpreadPoint | null)[];
+  /** Start the axis at zero, so a fall reads at its true size. */
+  fromZero?: boolean;
 }
 
 /** Time-series area chart with branded gradient, animated draw-in, and hover tooltip. */
-export function AreaChart({ data, height = 230, color = 'var(--color-pos)', valueFormat, ariaLabel, provenance, band }: Props) {
+export function AreaChart({ data, height = 230, color = 'var(--color-pos)', valueFormat, ariaLabel, provenance, band, fromZero = false }: Props) {
   const [ref, width] = useMeasure<HTMLDivElement>();
   const [hover, setHover] = useState<number | null>(null);
   const gid = useId().replace(/:/g, '');
@@ -51,7 +53,7 @@ export function AreaChart({ data, height = 230, color = 'var(--color-pos)', valu
   const fillTo = provenance && provenance.length === data.length ? provenance.reduce((last, k, i) => (k === 'forecast' ? last : i), -1) : data.length - 1;
   const fillXs = xs.slice(0, fillTo + 1);
   const pad = (max - min) * 0.12 || 1;
-  const y = scaleLinear({ domain: [min - pad, max + pad], range: [ih, 0] });
+  const y = scaleLinear({ domain: [fromZero ? Math.min(0, min) : min - pad, max + pad], range: [ih, 0] });
   const ticks = y.ticks(4);
 
   const onMove = (e: React.MouseEvent<SVGRectElement>) => {
