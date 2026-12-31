@@ -907,11 +907,11 @@ describe('checkDebtBasis — per-row, affiliate notes excluded on both sides (20
   });
 
   it('a property row that disagrees with its attributed loan is listed by name with both figures and the gap', () => {
-    const flags = checkDebtBasis(debtSnap([{ ...EASTON, loanBalance: 2_800_000 }], [EASTON_LOAN]));
+    const flags = checkDebtBasis(debtSnap([{ ...EASTON, loanBalance: 2_937_000 }], [EASTON_LOAN]));
     expect(flags).toHaveLength(1);
     expect(flags[0]).toMatchObject({ entity: 'debt', field: 'debt.basis.property.p-easton', severity: 'warn' });
     expect(flags[0]!.issue).toBe(
-      '29000 Information Lane, Easton MD: Property NOI sheet loan balance $2,800,000 vs loan schedule $2,456,789 (29000 Information Lane) — gap $343,211',
+      '29000 Information Lane, Easton MD: Property NOI sheet loan balance $2,937,000 vs loan schedule $2,456,789 (29000 Information Lane) — gap $480,211',
     );
   });
 
@@ -967,7 +967,7 @@ describe('checkDebtBasis — per-row, affiliate notes excluded on both sides (20
   });
 
   it('is NOT a reconciliation-entity flag and does NOT fire the CRITICAL "reconcile-fail" insight (PR-1 lesson)', () => {
-    const flags = checkDebtBasis(debtSnap([{ ...EASTON, loanBalance: 2_800_000 }], [EASTON_LOAN]));
+    const flags = checkDebtBasis(debtSnap([{ ...EASTON, loanBalance: 2_937_000 }], [EASTON_LOAN]));
     expect(flags).toHaveLength(1);
     expect(flags[0]!.entity).toBe('debt');
     const asOf = '2026-09-24';
@@ -1139,7 +1139,7 @@ vi.mock('../../src/data/brain-context', () => ({ useBrain: () => ({ state: null 
 
 import { HealthModule } from '../../src/modules/health/HealthModule';
 
-const basis: DataQualityFlag = { entity: 'debt', field: 'debt.basis.property.p1', issue: 'Alpha: gap $343,211', severity: 'warn' };
+const basis: DataQualityFlag = { entity: 'debt', field: 'debt.basis.property.p1', issue: 'Alpha: gap $480,211', severity: 'warn' };
 const reconWarn: DataQualityFlag = { entity: 'reconciliation', field: 'cash.history.date', issue: 'missing rows', severity: 'warn' };
 const reconError: DataQualityFlag = { entity: 'reconciliation', field: 'properties.noi', issue: 'Σ NOI ≠ workbook', severity: 'error' };
 const other: DataQualityFlag = { entity: 'lease', field: 'lease.l1.leaseEnd', issue: 'stale', severity: 'warn' };
@@ -1168,7 +1168,7 @@ describe('HealthModule Reconciliation card', () => {
     render(<QueryClientProvider client={qc}><HealthModule /></QueryClientProvider>);
     expect(screen.queryByText('Consistent')).toBeNull();
     expect(screen.getByText('1 debt basis gap')).toBeTruthy();
-    expect(screen.getAllByText('Alpha: gap $343,211').length).toBeGreaterThan(0); // Reconciliation + Data Quality cards
+    expect(screen.getAllByText('Alpha: gap $480,211').length).toBeGreaterThan(0); // Reconciliation + Data Quality cards
   });
 });
 ```
@@ -1251,7 +1251,7 @@ git commit -m "fix(health): Reconciliation card lists debt-basis flags and colou
 - [ ] **Step 1: Write the failing tests.** In `tests/unit/ai-debt-basis.test.ts`, add `import { respond } from '../../server/ai/respond';` to the import block at the top of the file. Then append:
 
 ```ts
-const basisFlag = { entity: 'debt', field: 'debt.basis.property.easton', issue: '29000 Information Lane, Easton MD: … gap $343,211', severity: 'warn' };
+const basisFlag = { entity: 'debt', field: 'debt.basis.property.easton', issue: '29000 Information Lane, Easton MD: … gap $480,211', severity: 'warn' };
 const loans = [
   { id: 'b-easton', name: '29000 Information Lane', counterparty: 'Firm 03', direction: 'borrower', absBalance: 2_456_789.12, currentBalance: -2_456_789.12, rate: 0.045, monthlyPmt: 15_000, lender: 'Firm 03', maturity: '2031-01-01', balloon: false, isDemand: false, collateralProperty: '29000 Information Lane, Easton MD' },
   { id: 'b-3883', name: '3883 from Oxford (50%)', counterparty: 'Lender 05 / Oxford Capital — Oxford 50% share', direction: 'borrower', absBalance: 333_333, currentBalance: -333_333, rate: 0.06, monthlyPmt: 3_333, lender: 'Lender 05 / Oxford Capital — Oxford 50% share', maturity: '2035-06-01', balloon: false, isDemand: false, collateralProperty: '3875-3883 E Livingston Ave, Columbus OH' },
