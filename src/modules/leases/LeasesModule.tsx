@@ -1,4 +1,4 @@
-import { useMemo, useState, type CSSProperties } from 'react';
+import { useMemo, useRef, useState, type CSSProperties } from 'react';
 import Fuse from 'fuse.js';
 import { Search, Download, CalendarClock } from 'lucide-react';
 import { useSnapshot, useAnalytics } from '@/data/queries';
@@ -72,6 +72,7 @@ export function LeasesModule() {
   const asOf = data?.snapshot.meta.asOf ?? '';
 
   const [query, setQuery] = useState('');
+  const shownLeases = useRef<Lease[] | null>(null);
   const [status, setStatus] = useState<LeaseStatus | 'all'>('all');
   const [property, setProperty] = useState('all');
   const [expiry, setExpiry] = useState<ExpiryFilter>('all');
@@ -173,7 +174,8 @@ export function LeasesModule() {
   const cdOverdue = analytics.criticalDates.filter((c) => c.daysToDate < 0).length;
 
   const exportRentRoll = () => {
-    const rows = filtered.map((l) => ({
+    // Column filters live in the table, so both exports on this card hold the same rows.
+    const rows = (shownLeases.current ?? filtered).map((l) => ({
       Tenant: l.company ?? l.tenantName,
       Property: l.propertyKey,
       Unit: l.unit ?? '',
@@ -256,7 +258,7 @@ export function LeasesModule() {
             )}
           </div>
 
-          <DataTable columns={cols} rows={filtered} getRowId={(l) => l.id} onRowClick={(l) => ui.openEntity({ type: 'lease', id: l.id })} initialSort={{ key: 'rent', dir: 'desc' }} maxHeight={520} />
+          <DataTable columns={cols} rows={filtered} shownRows={shownLeases} getRowId={(l) => l.id} onRowClick={(l) => ui.openEntity({ type: 'lease', id: l.id })} initialSort={{ key: 'rent', dir: 'desc' }} maxHeight={520} />
         </Card>
       )}
       {view === 'rollover' && (
