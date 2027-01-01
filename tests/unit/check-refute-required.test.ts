@@ -513,8 +513,8 @@ describe('check-refute-required — AR delinquency subsystem (sweep 2026-09-22)'
   // Same 2026-09-21 failure mode, missed for two files: the blanket `.json` exemption also covered
   // data/ar-mapping-cache.json (persistent tenant-name → Lease.id map incl. durable human SKIP
   // rulings — it governs which delinquency rows auto-attribute without review) and data/overlay.json
-  // (the canonical mutation store the headless feed writes arrears into). overlay.json is gitignored,
-  // so the entry is defense-in-depth against a force-add; the cache IS tracked and PR-committed.
+  // (the canonical mutation store the headless feed writes arrears into). Both are gitignored, so the
+  // entries are defense-in-depth against a force-add.
   it('flags the AR mapping cache and the overlay store — top-level data/ json the blanket rule exempted', () => {
     expect(isFinancialSourcePath('data/ar-mapping-cache.json')).toBe(true);
     expect(isFinancialSourcePath('data/overlay.json')).toBe(true);

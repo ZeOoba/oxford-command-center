@@ -21,7 +21,7 @@ const prop = (o: Partial<Property> & Pick<Property, 'id' | 'name' | 'noi' | 'deb
 describe('ratified constants', () => {
   it('carries the $1.5M firm cash floor (ratified 2026-09-18) in config/liquidity-policy.v1.json', () => {
     expect(LIQUIDITY_POLICY.firmCashFloorUsd).toBe(1_500_000);
-    expect(LIQUIDITY_POLICY.ratifiedOn).toBe('2026-09-18');
+    expect(LIQUIDITY_POLICY.ratifiedOn).toBe('2026-12-31'); // version 2: reserve inputs added, floor unchanged
   });
 
   it('carries the reserve inputs of the deployable-capacity plan (ratified 2026-09-18)', () => {
@@ -36,7 +36,7 @@ describe('ratified constants', () => {
     expect(assertLiquidityPolicy(ok).firmCashFloorUsd).toBe(1_500_000);
     expect(() => assertLiquidityPolicy({ ...ok, firmCashFloorUsd: undefined })).toThrow(/fail closed/);
     expect(() => assertLiquidityPolicy({ ...ok, firmCashFloorUsd: -1 })).toThrow(/fail closed/);
-    expect(() => assertLiquidityPolicy({ ...ok, version: 2 })).toThrow(/fail closed/);
+    for (const version of [1, 3]) expect(() => assertLiquidityPolicy({ ...ok, version })).toThrow(/fail closed/);
     expect(() => assertLiquidityPolicy({ ...ok, extra: 1 })).toThrow(/fail closed/);
     expect(() => assertLiquidityPolicy({ ...ok, debtServiceReserveMonths: undefined })).toThrow(/fail closed/);
     expect(() => assertLiquidityPolicy({ ...ok, renewalProbabilityDefault: 65 })).toThrow(/fail closed/);

@@ -7,7 +7,8 @@
  *
  * It carries the firm cash floor ($1.5M above all property-level reserves; added as code with Gabriel's
  * in-turn Invariant-4 approval 2026-11-02) and the reserve inputs of the deployable-capacity engine
- * (added with his in-turn approval 2026-12-31), all ratified by him 2026-09-18. Kept OUT
+ * (added with his in-turn approval 2026-12-31), all ratified by him 2026-09-18. Version 2 is version 1
+ * (config/archive/liquidity-policy.v1.json) plus the reserve inputs. Kept OUT
  * of RATIFIED_GOVERNORS: it is not part of the capital_config GovernorSet / DB CHECK pair, so it
  * cannot move any DSCR/LTV boundary. NEVER change a value without Gabriel's permission.
  */
@@ -16,7 +17,7 @@ import raw from '../../config/liquidity-policy.v1.json';
 
 export const LiquidityPolicy = z
   .object({
-    version: z.literal(1),
+    version: z.literal(2),
     ratifiedOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
     ratifiedBy: z.string().min(1),
     /** Firm cash floor (USD), held above all property-level reserves. */

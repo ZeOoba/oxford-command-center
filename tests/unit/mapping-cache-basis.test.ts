@@ -244,6 +244,14 @@ describe('checkMappingCache', () => {
     expect(r.lines.join('\n')).toMatch(/FAIL.*cache is damaged/);
   });
 
+  it('says a missing match file was not checked, instead of passing it', () => {
+    vi.stubEnv('AR_MAPPING_CACHE', join(process.cwd(), 'no-such-folder', 'cache.json'));
+    const r = checkMappingCache(process.cwd(), ['real-1'], () => cache({}));
+    vi.unstubAllEnvs();
+    expect(r.failed).toBe(false);
+    expect(r.lines.join('\n')).toMatch(/WARN.*no match file/);
+  });
+
   it('passes a seeded worktree against its synthetic snapshot', () => {
     const root = seededRoot();
     const r = checkMappingCache(root, ['real-1'], cache({ 'synthetic co': 'lease-a' }), {});

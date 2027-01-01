@@ -244,8 +244,8 @@ const FINANCIAL_DATA_PATHS: ReadonlySet<string> = new Set([
   // consults BEFORE any name matching (a cache hit skips review entirely) and it carries durable
   // human SKIP rulings; a one-line edit re-attributes a delinquency balance to a different lease
   // with no attestation demanded. overlay.json is the canonical mutation store the headless feed
-  // writes arrears into. It is gitignored (.gitignore), so this entry is defense-in-depth against a
-  // force-add — the cache IS tracked and PR-committed, and is the live gap. Named individually, not
+  // writes arrears into. Both are gitignored, so these entries are defense-in-depth against a
+  // force-add. Named individually, not
   // as a `data/` prefix: data/snapshots/portfolio.json is re-baked and auto-committed by the
   // snapshot-refresh fleet, and data/ar/review-queue.json is a report surface nothing reads back —
   // a prefix would demand a trailer on every scheduled bake (see the placeholder subtraction above
