@@ -16,7 +16,7 @@ import raw from '../../config/liquidity-policy.v1.json';
 
 export const LiquidityPolicy = z
   .object({
-    version: z.literal(1),
+    version: z.literal(2),
     ratifiedOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
     ratifiedBy: z.string().min(1),
     /** Firm cash floor (USD), held above all property-level reserves. */

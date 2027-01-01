@@ -36,7 +36,7 @@ describe('ratified constants', () => {
     expect(assertLiquidityPolicy(ok).firmCashFloorUsd).toBe(1_500_000);
     expect(() => assertLiquidityPolicy({ ...ok, firmCashFloorUsd: undefined })).toThrow(/fail closed/);
     expect(() => assertLiquidityPolicy({ ...ok, firmCashFloorUsd: -1 })).toThrow(/fail closed/);
-    expect(() => assertLiquidityPolicy({ ...ok, version: 2 })).toThrow(/fail closed/);
+    expect(() => assertLiquidityPolicy({ ...ok, version: 1 })).toThrow(/fail closed/);
     expect(() => assertLiquidityPolicy({ ...ok, extra: 1 })).toThrow(/fail closed/);
     expect(() => assertLiquidityPolicy({ ...ok, debtServiceReserveMonths: undefined })).toThrow(/fail closed/);
     expect(() => assertLiquidityPolicy({ ...ok, renewalProbabilityDefault: 65 })).toThrow(/fail closed/);
