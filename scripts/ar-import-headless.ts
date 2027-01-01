@@ -72,8 +72,10 @@
  * Usage:  npx tsx scripts/ar-import-headless.ts
  * Env:    AR_INBOX (default data/ar/inbox), ORA_PYTHON, AR_MAPPING_CACHE, SNAPSHOT_PATH
  * Exit:   0 on a completed sweep (per-file parse/format failures are logged + quarantined, not
- *         fatal); 1 if the canonical overlay write fails, or a report is dated in the future and nothing
- *         was imported — the scheduled-task health monitor must see that as a real failure, not a
+ *         fatal); 1 if the canonical overlay write fails (nothing written, reports stay in the inbox); if
+ *         the review queue or import memory cannot be saved (balances written, reports stay in the inbox);
+ *         if the tenant-match file cannot be saved (balances written, reports archived); or if a report is
+ *         dated in the future and nothing was imported — the scheduled-task health monitor must see that as a real failure, not a
  *         silent no-op.
  */
 
@@ -1192,7 +1194,7 @@ async function main(): Promise<void> {
   }
   // The order matters. The memory marks a dispute as known, and a retry never queues a known dispute, so its review
   // row must be on disk first; if either save fails, the sweep stops with the reports still in the inbox and the
-  // retry finds the dispute again (the queue drops repeats). The memory also describes the overlay just written, so
+  // retry finds the dispute again (the queue drops repeats, unless the inbox file order changed in between). The memory also describes the overlay just written, so
   // neither is saved when that write failed: the retry must see the balances as they were before it (round 6).
   if (!overlayWriteFailed) {
     appendReviewQueue(allReviews);
@@ -1237,11 +1239,9 @@ async function main(): Promise<void> {
 }
 
 // Run the sweep ONLY when invoked as the entry script -- never on import. This script is the single
-// writer of THREE tracked files (data/ar/review-queue.json, data/ar-mapping-cache.json, and
-// data/snapshots/portfolio.json via patchSnapshot) plus data/overlay.json, and portfolio.json is
-// auto-committed/auto-pushed by the snapshot-refresh scheduled tasks -- so an accidental import (a
-// future test reaching for a helper in here) would run a live AR sweep and land its residue in an
-// unattended commit. Same guard, and same rationale, as every sibling script here.
+// writer of the live data/ar/ files, and also writes data/ar-mapping-cache.json, data/overlay.json and
+// data/snapshots/portfolio.json. All are gitignored, so git cannot restore them -- and an accidental
+// import (a future test reaching for a helper in here) would run a live AR sweep over them. Same guard, and same rationale, as every sibling script here.
 // ora-ar-feed-sweep invokes `npx tsx scripts/ar-import-headless.ts`, so argv[1] still matches and
 // the unattended run behaves exactly as before.
 if (process.argv[1]?.replace(/\\/g, '/').endsWith('scripts/ar-import-headless.ts')) {

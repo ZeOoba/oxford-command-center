@@ -98,10 +98,10 @@ describe('saveCache', () => {
   });
 });
 
-// 2026-09-22 (weekly sweep, finding 6): the cache is git-tracked and hand-editable, and a cache hit
+// 2026-09-22 (weekly sweep, finding 6): the cache is hand-editable, and a cache hit
 // bypasses name matching entirely — so a non-SKIP entry whose lease id no longer exists in the roster
 // is a silent write-to-nowhere waiting to happen (the headless feed routes it to review at import
-// time, but nothing checked the committed file itself). validateMappingCache is the pure referential
+// time, but nothing checked the file itself). validateMappingCache is the pure referential
 // check: it FLAGS, it never throws, and it never blocks a load — the flag is a DataQualityFlag so
 // scripts/reconcile.ts and any caller can surface it through the existing data-quality channel.
 describe('validateMappingCache', () => {
