@@ -238,6 +238,12 @@ describe('runCacheCheck', () => {
 });
 
 describe('checkMappingCache', () => {
+  it('turns a cache that cannot be read into a FAIL line, so the later checks still run', () => {
+    const r = checkMappingCache(process.cwd(), ['real-1'], () => { throw new Error('cache is damaged'); }, {});
+    expect(r.failed).toBe(true);
+    expect(r.lines.join('\n')).toMatch(/FAIL.*cache is damaged/);
+  });
+
   it('passes a seeded worktree against its synthetic snapshot', () => {
     const root = seededRoot();
     const r = checkMappingCache(root, ['real-1'], cache({ 'synthetic co': 'lease-a' }), {});

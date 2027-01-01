@@ -226,7 +226,7 @@ async function main() {
   // An id the workbook carries again is a stale registry entry: reported, never a failure (roster wins).
   const rosterIds = snapshot.leases.map((l) => l.id);
   const arOnly = arOnlyOutsideRoster(loadArOnlyLeases(), rosterIds);
-  const cacheCheck = checkMappingCache(process.cwd(), [...rosterIds, ...arOnly.active.map((l) => l.id)], loadCache());
+  const cacheCheck = checkMappingCache(process.cwd(), [...rosterIds, ...arOnly.active.map((l) => l.id)], loadCache);
   if (cacheCheck.failed) failed++;
   for (const line of cacheCheck.lines) console.log(line);
   // A registry propertyId must name a real property: a typo would silently disable the Format B

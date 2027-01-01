@@ -1191,7 +1191,16 @@ async function main(): Promise<void> {
     // after a failed save must still see the balances as they were before it (round 6).
     if (!overlayWriteFailed) saveMemory(MEMORY, outcome.memory);
   }
-  await saveCache(cache); // tenant-name→lease mappings learned this sweep — independent of the arrears write outcome above
+  // tenant-name→lease mappings learned this sweep — independent of the arrears write outcome above. A failure
+  // must not stop the sweep here: the balances and import memory are saved, so the review rows still have to be
+  // queued and the reports archived. A retry treats the conflict as already known and would never queue it.
+  let cacheSaveFailed = false;
+  try {
+    await saveCache(cache);
+  } catch (e) {
+    cacheSaveFailed = true;
+    console.error(`  ✗ New tenant matches were not saved: ${e instanceof Error ? e.message : String(e)}. Earlier matches are unchanged; the next import matches the new names again.`);
+  }
 
   let archivedCount = 0;
   if (overlayWriteFailed) {
@@ -1212,14 +1221,14 @@ async function main(): Promise<void> {
   }
 
   console.log(
-    `\n${overlayWriteFailed ? '✗' : '✓'} Done — ${writtenCount} lease(s) written · ${allReviews.length} queued for review · ${totalSkipped} skipped · ${archivedCount}/${files.length} archived${conflictPdfPaths.size > 0 ? ` · ${conflictPdfPaths.size} left in inbox (ambiguous tie or undated hold)` : ''}`,
+    `\n${overlayWriteFailed || cacheSaveFailed ? '✗' : '✓'} Done — ${writtenCount} lease(s) written · ${allReviews.length} queued for review · ${totalSkipped} skipped · ${archivedCount}/${files.length} archived${conflictPdfPaths.size > 0 ? ` · ${conflictPdfPaths.size} left in inbox (ambiguous tie or undated hold)` : ''}`,
   );
   if (allReviews.length > 0) {
     console.log(`  ⚠ ${allReviews.length} row(s) need a human map — see ${REVIEW_QUEUE}.`);
     console.log(`    To resolve: fix the matcher (server/ar/resolve-by-unit.ts, or the propertyId map in this script) so the row attributes by rule, copy its source file from ${PROCESSED} back into ${INBOX}, and re-run this script. A re-import at the SAME as-of date overwrites the prior entry, so this is safe to repeat.`);
     console.log(`    NOT scripts/ar-import.ts — that takes a PDF path and needs a running server; it never reads this queue.`);
   }
-  if (overlayWriteFailed) process.exitCode = 1;
+  if (overlayWriteFailed || cacheSaveFailed) process.exitCode = 1;
 }
 
 // Run the sweep ONLY when invoked as the entry script -- never on import. This script is the single
