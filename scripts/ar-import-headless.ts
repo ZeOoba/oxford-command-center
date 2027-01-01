@@ -88,7 +88,7 @@ import { readXlsWorkbook } from '../server/ar/xls-read';
 import { coversOnlyPartOfSeries, nameMismatch, planRentManagerReports, provenanceLabel, splitBySeries, type RmReport } from '../server/ar/rm-report-series';
 import { futureDay } from '../src/lib/as-of-date';
 import { hasReportDate, withPastAccountTag } from '../server/ar/report-label';
-import { loadMemory, saveMemory } from '../server/ar/import-memory';
+import { loadMemory, saveMemory, type ImportMemory } from '../server/ar/import-memory';
 import { applyReports, reviewsSuperseded, type ParsedReport } from '../server/ar/apply-reports';
 import { partitionPastTenantRows, type RosterLease } from '../server/ar/past-tenants';
 import type { UnwrittenRow } from '../server/ar/plan-arrears-writes';
@@ -1024,6 +1024,7 @@ async function main(): Promise<void> {
 
   const conflictPdfPaths = new Set<string>(); // inbox files that stay put: see the conflicts below
   let overlayWriteFailed = false;
+  let newMemory: ImportMemory | null = null;
   let writtenCount = 0;
   // Real defect fix (2026-09-06 adversarial review, MEDIUM): gating the whole overlay-load/clear
   // block on `resolved.length > 0` skipped the clear step entirely on a sweep whose only report(s)
@@ -1187,19 +1188,24 @@ async function main(): Promise<void> {
         writtenCount = outcome.written.length;
       }
     }
-    // The memory describes the overlay just written, so it is saved only once that write succeeded: a retry
-    // after a failed save must still see the balances as they were before it (round 6).
-    if (!overlayWriteFailed) saveMemory(MEMORY, outcome.memory);
+    newMemory = outcome.memory;
   }
-  // tenant-name→lease mappings learned this sweep — independent of the arrears write outcome above. A failure
-  // must not stop the sweep here: the balances and import memory are saved, so the review rows still have to be
-  // queued and the reports archived. A retry treats the conflict as already known and would never queue it.
+  // The order matters. The memory marks a dispute as known, and a retry never queues a known dispute, so its review
+  // row must be on disk first; if either save fails, the sweep stops with the reports still in the inbox and the
+  // retry finds the dispute again (the queue drops repeats). The memory also describes the overlay just written, so
+  // neither is saved when that write failed: the retry must see the balances as they were before it (round 6).
+  if (!overlayWriteFailed) {
+    appendReviewQueue(allReviews);
+    if (newMemory) saveMemory(MEMORY, newMemory);
+  }
+  // Independent of the writes above. This script adds no matches of its own, so a failed save loses none: finish
+  // archiving, then exit 1.
   let cacheSaveFailed = false;
   try {
     await saveCache(cache);
   } catch (e) {
     cacheSaveFailed = true;
-    console.error(`  ✗ New tenant matches were not saved: ${e instanceof Error ? e.message : String(e)}. Earlier matches are unchanged; the next import matches the new names again.`);
+    console.error(`  ✗ The tenant-match file could not be saved: ${e instanceof Error ? e.message : String(e)}. The matches already in it are unchanged.`);
   }
 
   let archivedCount = 0;
@@ -1210,7 +1216,6 @@ async function main(): Promise<void> {
     // retry re-parses the same files and re-queues the same rows once the underlying failure clears.
     console.error('  ✗ Leaving all inbox PDFs in place (not archiving, not queuing reviews) so this sweep retries on the next run.');
   } else {
-    appendReviewQueue(allReviews);
     // Ambiguous-tie contributors are excluded from archival (left in the inbox) so the conflict keeps
     // resurfacing every sweep rather than vanishing into processed/ — see conflictPdfPaths above.
     for (const pdf of processed) {

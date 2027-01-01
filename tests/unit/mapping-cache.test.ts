@@ -75,7 +75,7 @@ describe('saveCache', () => {
     const save = saveCache(big('second')).finally(() => { saving = false; });
     while (saving) {
       expect(Object.keys(loadCache().entries)).toHaveLength(5000);
-      await new Promise((r) => setImmediate(r));
+      await new Promise((r) => setTimeout(r, 2)); // a reader that never lets go blocks the rename on Windows
     }
     await save;
   });
