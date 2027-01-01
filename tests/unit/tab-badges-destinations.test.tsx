@@ -98,7 +98,7 @@ function renderModule(node: React.ReactNode, entry = '/') {
   );
 }
 
-// The badge is a sibling <span> inside the tab, so textContent concatenates label + count ("Pipeline7").
+// The badge is a sibling <span> inside the tab, so textContent concatenates label + count ("Capacity7").
 const tabNames = () => screen.getAllByRole('tab').map((t) => t.textContent);
 
 afterEach(cleanup);
@@ -142,7 +142,7 @@ describe('every destination honours ModuleTabDef.useBadge', () => {
 
   it('CapitalModule', () => {
     renderModule(<CapitalModule />);
-    expect(tabNames()).toEqual(['Allocation', 'Pipeline7', 'Debt', 'Cash', 'Close']);
+    expect(tabNames()).toEqual(['Allocation', 'Capacity7', 'Debt', 'Cash', 'Close']);
   });
 
   it('MarketModule', () => {

@@ -1,13 +1,13 @@
 // Capital destination tab declaration (IA decongestion Phase 4b). React-free so the registry and the
-// palette can index tabs without importing CapitalModule's chunk. Pipeline is today's second tab; it is
-// replaced by a Capacity tab when 2026-09-18-capital-deployable-capacity.md lands (Capital stays at 5).
+// palette can index tabs without importing CapitalModule's chunk. Capacity took the Pipeline tab's place
+// (2026-09-18-capital-deployable-capacity.md) and keeps its id, so saved ?tab=pipeline links still work.
 import type { ModuleTabDef } from '@/shell/tab-types';
 
 export type CapitalTab = 'allocation' | 'pipeline' | 'debt' | 'cash' | 'close';
 
 export const CAPITAL_TABS: readonly ModuleTabDef[] = [
   { id: 'allocation', label: 'Allocation' },
-  { id: 'pipeline', label: 'Pipeline', aliases: ['buy pipeline'] },
+  { id: 'pipeline', label: 'Capacity', aliases: ['buy pipeline', 'pipeline', 'deployable capacity', 'dry powder'] },
   { id: 'debt', label: 'Debt', aliases: ['loans', 'maturities', 'balloon'] },
   { id: 'cash', label: 'Cash', aliases: ['treasury', 'liquidity'] },
   { id: 'close', label: 'Close', aliases: ['monthly close', 'month-end'] },

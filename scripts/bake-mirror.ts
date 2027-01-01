@@ -19,6 +19,9 @@ import { GOVERNOR_DEFAULTS } from '../server/warehouse/governors';
 import { egressRosterScanner } from '../server/briefing/roster-match';
 import { resolveMirrorMode } from './lib/mirror-mode';
 
+/** Tells a page that adds up the deal list that it is not whole. Never how many or which. */
+const DEALS_LEFT_OUT: PortfolioSnapshot['dataQuality'][number] = { entity: 'deals', field: 'redacted', issue: 'Confidential deals are left out of this copy.', severity: 'info' };
+
 /**
  * Writer policy for the PUBLIC mirror: never bake a degraded deals source. Returns the refusal
  * message, or null when the bake may proceed.
@@ -150,6 +153,9 @@ export function redactConfidential(snapshot: PortfolioSnapshot): {
   const dataQuality = (snapshot.dataQuality ?? []).filter(
     (f) => !mentionsRemoved(`${f.entity} ${f.field} ${f.issue} ${f.rawValue ?? ''}`),
   );
+  // Says only that deals are missing, never how many or which: a page that adds up the deal list must not
+  // read this copy as whole.
+  dataQuality.push(DEALS_LEFT_OUT);
   // tenantNotes is TENANT-keyed, not deal-keyed, so the key alone never identifies a deal — but
   // its VALUE is free text (2nd refute pass: the initial "keyed fields are safe" audit reasoned
   // about keys only and missed this). Drop (not scrub — values are non-nullable) any entry
@@ -232,6 +238,8 @@ export function rosterScrubSnapshot(
   const deals = keep(
     snapshot.deals.map((d) => ({ ...d, nextAction: nullIfHit(d.nextAction), status: nullIfHit(d.status) })),
   );
+  const dataQuality = keep(snapshot.dataQuality);
+  if (deals.length < snapshot.deals.length && !dataQuality.some((f) => f.entity === 'deals' && f.field === 'redacted')) dataQuality.push(DEALS_LEFT_OUT);
   const counterparties = keep(
     (snapshot.counterparties ?? []).map((c) => ({ ...c, notes: nullIfHit(c.notes) })),
   );
@@ -240,7 +248,7 @@ export function rosterScrubSnapshot(
     deals,
     counterparties,
     tasks: keep(snapshot.tasks),
-    dataQuality: keep(snapshot.dataQuality),
+    dataQuality,
     arBalances: keep(snapshot.arBalances),
     tenantNotes: keepEntries(snapshot.tenantNotes),
     dealComps: keepEntries(snapshot.dealComps),

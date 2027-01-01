@@ -173,3 +173,8 @@ export function isDebtBasisFlag(f: { readonly entity: string; readonly field: st
  * flags travel with the portfolio payload.
  */
 export const UNREADABLE_BALANCE_ISSUE = 'balance-unreadable';
+/** The same for a monthly payment that is an error, or text that is not a plain number (`38k` reads as 38). */
+export const UNREADABLE_PAYMENT_ISSUE = 'payment-unreadable';
+
+/** True when a cash account's balance cell is blank or unreadable: its 0 is not a balance. */
+export const isBalanceUnreadable = (e: { flags?: readonly { issue: string }[] }): boolean => e.flags?.some((f) => f.issue === UNREADABLE_BALANCE_ISSUE) ?? false;

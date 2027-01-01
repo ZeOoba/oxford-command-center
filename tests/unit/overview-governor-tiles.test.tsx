@@ -253,7 +253,7 @@ describe('Overview KpiStripWidget — governor bullet tiles', () => {
   it('treats an empty Cash Balances feed as unknown: never a breach, never OK', () => {
     renderStrip(snapshot([levered], null, 0));
     expect(tile('Cash vs floor').getAttribute('data-state')).toBe('unknown');
-    expect(screen.getByRole('img', { name: /Firm cash unknown — no single Oxford entity/ })).toBeTruthy();
+    expect(screen.getByRole('img', { name: /Firm cash unknown — no single Oxford entity with a readable balance/ })).toBeTruthy();
   });
 
   it('governs the floor on the Oxford entity (interim sweepable-cash proxy, 2026-11-02), not the all-entity total', () => {

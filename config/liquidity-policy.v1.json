@@ -3,5 +3,14 @@
   "ratifiedOn": "2026-09-18",
   "ratifiedBy": "Gabriel Goldberg",
   "firmCashFloorUsd": 1500000,
-  "notes": "Firm cash floor held above all property-level reserves (ratified 2026-09-18; added as code with Gabriel's in-turn Invariant-4 approval 2026-11-02, design review 2026-10-31 finding 9). Single home for liquidity-policy constants per docs/superpowers/plans/2026-09-18-capital-deployable-capacity.md; the other ratified reserve inputs land here with that plan. NEVER change a value without Gabriel's permission."
+  "operatingReserveMonths": 3,
+  "debtServiceReserveMonths": 6,
+  "rolloverHorizonMonths": 12,
+  "renewalProbabilityDefault": 0.65,
+  "downtimeMonths": 6,
+  "tenantImprovementPerSfDefault": 3.0,
+  "leasingCommissionPctDefault": 0.06,
+  "maturityHorizonMonths": 24,
+  "loiWeight": 0.5,
+  "notes": "Firm cash floor held above all property-level reserves (ratified 2026-09-18; added as code with Gabriel's in-turn Invariant-4 approval 2026-11-02, design review 2026-10-31 finding 9). Single home for liquidity-policy constants per docs/superpowers/plans/2026-09-18-capital-deployable-capacity.md; the reserve inputs were added with that plan (ratified 2026-09-18; added as code with his in-turn approval 2026-12-31). The TI and commission defaults are placeholders. NEVER change a value without Gabriel's permission."
 }

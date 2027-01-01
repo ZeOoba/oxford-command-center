@@ -27,6 +27,7 @@ import { Sparkline } from '@/charts/Sparkline';
 import { DealDrawer } from './DealDrawer';
 import { PropertyDrawerTrends } from '@/modules/property/PropertyDrawerTrends';
 import { applyScenario } from '@analytics/engine';
+import { isBalanceUnreadable } from '@analytics/debt-basis';
 import { isRetiredLoan } from '@analytics/loan-status';
 import { ltvVerdicts } from '@analytics/ltv-governor';
 import { BLANK_IN_WORKBOOK, hasBlankGovernorInput } from '@analytics/governor-inputs';
@@ -457,7 +458,7 @@ function resolve(sel: EntityRef, s: PortfolioSnapshot, scenario: ScenarioName): 
             </div>
           ) : undefined,
         rows: [
-          { label: 'Current Balance', value: fmtUsd(c.currentBalance) },
+          { label: 'Current Balance', value: isBalanceUnreadable(c) ? 'Unreadable' : fmtUsd(c.currentBalance) },
           { label: 'Prior Balance', value: fmtUsd(c.priorBalance) },
           { label: 'Δ Period', value: c.deltaPct !== null ? fmtPct(c.deltaPct) : '—' },
           { label: '3-Mo Average', value: fmtUsd(c.avg3) },

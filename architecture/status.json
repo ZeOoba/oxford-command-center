@@ -1282,10 +1282,19 @@
     "detail": "New src/brain/outlook.ts and src/modules/outlook/; Worklist tab list, AreaChart (optional zero baseline) and the Property Condition dated-report rule (moved to hooks.ts, shared) touched. Read-only and client-only: no server, contract, migration, engine or governor change, no new dependency.",
     "last_updated": "2026-12-31T06:30:00Z"
   },
+  "deployable-capacity": {
+    "agent_role": "UX + Analytics Agent (cloud session, Gabriel-directed 2026-12-31: \"Downloaded, do both\")",
+    "phase": "Capital > Capacity: can every committed deal close all cash after reserves and the firm floor. Branch claude/zealous-tesla-24wruk.",
+    "status": "in_progress",
+    "blocked_by": null,
+    "review_needed": false,
+    "detail": "Architect-owned, approved by Gabriel in turn: config/liquidity-policy.v1.json and src/contracts/liquidity-policy.ts gain the reserve inputs ratified 2026-09-18 (firm floor and governors unchanged). New src/analytics/deployable-capacity.ts, src/analytics/deal-list.ts (the deal-list check moved from server/ai/deal-name-gate.ts, which re-exports it) and src/modules/capital/CapacityView.tsx; the Pipeline tab becomes Capacity (same id) and keeps the Buy Pipeline list. Server-side, approved by Gabriel 2027-01-01: the deal stage flag covers a blank stage (server/sources/notion-deals.ts), an unreadable loan payment marks the loan (server/workbook/sheets/loans.ts), the tax report adds latestBills (src/contracts/tax.ts, server/warehouse/tax-analysis.ts), and a redacted mirror says deals are missing (scripts/bake-mirror.ts). Approved later the same day: a blank cash balance marks the account (server/workbook/sheets/cash.ts), every workbook reader (server/workbook/sheets/) and the deals reader flag a row they leave out although it holds real data (src/analytics/skipped-rows.ts), an unreadable cash balance reads as unknown on Overview, Cash and the Ask cash tool (src/analytics/governor-headroom.ts, src/modules/cash/CashModule.tsx, src/brain/EntityDrawer.tsx, src/brain/searchIndex.ts, server/ai/tools.ts), and src/contracts/tax.ts needs the refute review (scripts/check-refute-required.ts). src/analytics/debt-basis.ts gains one constant and the shared isBalanceUnreadable check. No route, migration or package change.",
+    "last_updated": "2027-01-01T12:00:00Z"
+  },
   "calendar-loan-labels": {
     "agent_role": "UX Agent (cloud session, Gabriel-directed 2026-12-31: \"continue improving command center\")",
     "phase": "Calendar says who owes each loan and leaves out dates nobody has to act on. Branch claude/zealous-tesla-24wruk.",
-    "status": "in_progress",
+    "status": "merged",
     "blocked_by": null,
     "review_needed": false,
     "detail": "src/brain/critical-dates.ts (vacant suites, paid-off loans and cancelled policies left out; lender, internal and affiliate loans labeled); isAffiliate exported from src/brain/outlook.ts; one Outlook footnote. Client-only: no server, contract, migration, engine or governor change.",

@@ -1150,7 +1150,7 @@ export async function buildPortfolioAllocation(
   }
   // Ruling 2026-11-13 (refute wf_62322d75-6f9): every pipeline buyEligible label, in either direction,
   // is decided in part by the unratified BUY_COMPOSITE_FLOOR. Disclose it once at portfolio level;
-  // the IC memo and the Capital Pipeline tab qualify each label from this flag.
+  // the IC memo and the Capital Capacity tab qualify each label from this flag.
   if (pipeline.length > 0 && isUnratified('buyCompositeFloor')) {
     allocationDataQuality.push({
       entity: 'portfolio',

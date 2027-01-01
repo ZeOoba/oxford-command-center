@@ -57,6 +57,9 @@ describe('bake-mirror — H2: refuses to bake an internally inconsistent snapsho
   });
 });
 
+/** Says only that deals are missing: never how many, or which. */
+const MARKER = { entity: 'deals', field: 'redacted', issue: 'Confidential deals are left out of this copy.', severity: 'info' };
+
 describe('bake-mirror — M2: redaction sweeps dataQuality flag text', () => {
   const snap = (dataQuality: unknown[]): PortfolioSnapshot => ({
     deals: [deal({ id: 'secret', name: 'Wolverine Holdings', confidential: true }), deal({ id: 'pub', name: 'Public Yard' })],
@@ -69,21 +72,26 @@ describe('bake-mirror — M2: redaction sweeps dataQuality flag text', () => {
     const out = redactConfidential(snap([
       { entity: 'reconciliation', field: 'deals.name', issue: 'near-duplicate: "Wolverine Holdings" ⇄ "Public Yard"', severity: 'error' },
     ]));
-    expect(out.snapshot.dataQuality).toHaveLength(0);
+    expect(out.snapshot.dataQuality).toEqual([MARKER]);
+  });
+
+  it('adds no marker when nothing was left out', () => {
+    const whole = { ...snap([]), deals: [deal({ id: 'pub', name: 'Public Yard' })] };
+    expect(redactConfidential(whole).snapshot.dataQuality).toEqual([]);
   });
 
   it('keeps a flag that names nothing redacted', () => {
     const out = redactConfidential(snap([
       { entity: 'reconciliation', field: 'cash.totalCash', issue: 'total 999 does not equal sum 500', severity: 'error' },
     ]));
-    expect(out.snapshot.dataQuality).toHaveLength(1);
+    expect(out.snapshot.dataQuality).toHaveLength(2);
   });
 
   it('sweeps rawValue too, not just issue', () => {
     const out = redactConfidential(snap([
       { entity: 'deals', field: 'joinKey', issue: 'collision', rawValue: 'wolverine holdings', severity: 'error' },
     ]));
-    expect(out.snapshot.dataQuality).toHaveLength(0);
+    expect(out.snapshot.dataQuality).toEqual([MARKER]);
   });
 });
 

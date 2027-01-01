@@ -3,6 +3,7 @@
 // Master Workbook parser: the Master Tenant Rent Roll sheet. Moved verbatim out of
 // server/workbook/parse.ts (2026-11-24 split, no behaviour change); parse.ts re-exports its public names.
 import type ExcelJS from 'exceljs';
+import { ENDED_NO_RENT_FIELD, skippedRowFlag } from '../../../src/analytics/skipped-rows';
 import { differenceInCalendarMonths, parseISO } from 'date-fns';
 import { slug, type Property, type Lease, type DataQualityFlag, type LeaseStatus } from '../../../src/contracts/index';
 import { classifyLeaseStatus } from '../lease-status';
@@ -211,6 +212,7 @@ export function parseLeases(
   referenceDateIso: string,
 ): LeasesParseResult {
   const out: Lease[] = [];
+  const noRentRows: { r: number; propertyKey: string; tenantName: string; unit: string | null; sf: number; ended: boolean }[] = [];
   const pendingRowFlags: { lease: Lease; rowFlags: DataQualityFlag[] }[] = [];
   const header = findRentRollColumns(ws);
   const annualRentCol = header.annualCol ?? LEGACY_ANNUAL_RENT_COL;
@@ -361,7 +363,17 @@ export function parseLeases(
         severity: 'warn',
       });
     }
-    if (!propertyKey || !tenantName) continue;
+    if (!propertyKey || !tenantName) {
+      // One of the two missing beside a rent, or beside an area and a status, is a tenancy; a heading or a subtotal has neither.
+      const state = (str(row(ws, r, 12)) ?? '').toLowerCase();
+      const rented = (num(row(ws, r, 6)) ?? 0) > 0;
+      const sized = (num(row(ws, r, 5)) ?? 0) > 0 && (tenantName !== null || state !== '');
+      if (!propertyKeyIsDate && (propertyKey || tenantName) && (header.headerRow === null || r > header.headerRow) && (rented || sized)
+        && !(/total/i.test(`${propertyKey ?? ''} ${tenantName ?? ''}`) && str(row(ws, r, 3)) === null && row(ws, r, 9) === null) && !state.includes('vacant') && !/^\s*vacant\b/i.test(tenantName ?? '')) {
+        flags.push(skippedRowFlag('rent-roll', r, propertyKey ? 'the tenancy has no tenant name' : 'the tenancy has no property'));
+      }
+      continue;
+    }
     if (/tenant roster/i.test(propertyKey)) continue;
     if (normalizeHeaderLabel(tenantName) === 'tenant name') continue; // header
     // Monthly Rent keeps the original literal read. (A round-3 change that read an uncached formula as 0
@@ -400,6 +412,8 @@ export function parseLeases(
           rawValue: String(ws.getRow(r).getCell(annualRentCol).value ?? ''),
           severity: 'warn',
         });
+      } else if ((header.headerRow === null || r > header.headerRow) && !rowIsVacant && (num(row(ws, r, 5)) ?? 0) > 0) {
+        noRentRows.push({ r, propertyKey, tenantName, unit: str(row(ws, r, 3)), sf: num(row(ws, r, 5)) ?? 0, ended: statusText.includes('expired') });
       }
       continue;
     }
@@ -640,6 +654,20 @@ export function parseLeases(
       field: 'annualRent',
       issue: `per-lease Annual Rent cells each sit within $1 of monthly rent × (12 − abated months), but together they are off by $${toleratedCents.toFixed(2)} — a systematic rounding or hard-coding pattern the per-lease tolerance cannot see`,
       severity: 'warn',
+    });
+  }
+  // A tenant with an area and no rent at all is a tenancy the roll leaves out. A blank line beside the same suite's
+  // real row is only a placeholder. An ended lease usually has no rent, so those are reported once, by area.
+  const unrented = noRentRows.filter((x) => !out.some((l) => l.propertyKey === x.propertyKey && l.tenantName === x.tenantName && (x.unit === null ? l.sf === x.sf : l.unit === x.unit)));
+  for (const x of unrented.filter((u) => !u.ended)) flags.push(skippedRowFlag('rent-roll', x.r, `no Monthly Rent or Annual Rent for tenant "${x.tenantName}"`));
+  const ended = unrented.filter((u) => u.ended);
+  if (ended.length > 0) {
+    flags.push({
+      entity: 'rent-roll',
+      field: ENDED_NO_RENT_FIELD,
+      issue: `${ended.length} ended lease row(s) have no rent and are left out of the lease list`,
+      rawValue: String(ended.reduce((n, x) => n + x.sf, 0)),
+      severity: 'info',
     });
   }
   const finalLeases = disambiguateLeaseIds(out, flags);

@@ -128,7 +128,7 @@ export function GovernorTiles({ snapshot, kpis }: { snapshot: PortfolioSnapshot;
   const ltvLowerBound = ltvGap && boundable && kpis.totalDebt.value !== null && kpis.value.value ? kpis.totalDebt.value / kpis.value.value : null;
   const ltvLowerBoundBreach = ltvLowerBound !== null && ltvLowerBound > ltv.ceiling;
   // Firm cash = the "Oxford" Cash Balances entity — Gabriel's INTERIM PROXY (2026-11-02) for the
-  // ratified sweepable-cash basis, which the snapshot cannot compute yet (see firmCashBalance). No unique Oxford entity (incl. an absent feed) → unknown, never a
+  // ratified sweepable-cash basis, which Capital > Capacity estimates (see firmCashBalance). No unique Oxford entity (incl. an absent feed) → unknown, never a
   // breach and never OK. The all-entity total is shown as context only; it carries no verdict.
   const cash = cashHeadroom(firmCashBalance(snapshot.cash.entities), LIQUIDITY_POLICY.firmCashFloorUsd);
   const cashState: BulletState | 'unknown' = cash.value === null ? 'unknown' : cash.breached ? 'breach' : 'ok';
@@ -176,8 +176,8 @@ export function GovernorTiles({ snapshot, kpis }: { snapshot: PortfolioSnapshot;
   const cushionText = cash.cushion === null ? null
     : cash.cushion >= 0 ? `+${fmtUsdCompact(cash.cushion)} over floor` : `${fmtUsdCompact(-cash.cushion)} below floor`;
   const cashSummary = cash.value === null
-    ? `Firm cash unknown — no single Oxford entity in Cash Balances. Floor ${fmtUsdCompact(cash.floor)}. No floor verdict.`
-    : `Firm cash ${fmtCash(cash.value, cash.floor)} against the ${fmtUsdCompact(cash.floor)} floor, ${cash.breached ? `below floor by ${fmtUsdCompact(-(cash.cushion ?? 0))}` : 'within floor'}. Basis: Oxford entity balance, interim proxy until the ratified sweepable-cash basis is computable. All entities total ${fmtUsdCompact(kpis.totalCash.value)}, context only.`;
+    ? `Firm cash unknown — no single Oxford entity with a readable balance in Cash Balances. Floor ${fmtUsdCompact(cash.floor)}. No floor verdict.`
+    : `Firm cash ${fmtCash(cash.value, cash.floor)} against the ${fmtUsdCompact(cash.floor)} floor, ${cash.breached ? `below floor by ${fmtUsdCompact(-(cash.cushion ?? 0))}` : 'within floor'}. Basis: Oxford entity balance, interim proxy; Capital, Capacity tests all counted cash less reserves. All entities total ${fmtUsdCompact(kpis.totalCash.value)}, context only.`;
   const cashMax = Math.max(cash.floor * 2, (cash.value ?? 0) * 1.1);
 
   return (
@@ -214,7 +214,7 @@ export function GovernorTiles({ snapshot, kpis }: { snapshot: PortfolioSnapshot;
         state={cashState}
         bullet={<BulletGraph value={cash.value} target={cash.floor} kind="floor" max={cashMax} state={cashState === 'breach' ? 'breach' : 'ok'} summary={cashSummary} />}
         lines={[
-          { text: cushionText ?? 'unknown — no single Oxford entity', abnormal: cash.value === null },
+          { text: cushionText ?? 'unknown — no single Oxford entity with a readable balance', abnormal: cash.value === null },
           { text: `all entities ${fmtUsdCompact(kpis.totalCash.value)} · context, not the floor basis` },
         ]}
       />

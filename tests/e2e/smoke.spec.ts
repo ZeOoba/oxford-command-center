@@ -88,7 +88,7 @@ for (const key of ['cash', 'close'] as const) {
 test('Capital exposes its five tabs in order', async ({ page }) => {
   await page.goto('/capital?still=1');
   const tabs = page.getByRole('tablist', { name: 'Capital views' }).getByRole('tab');
-  await expect(tabs).toHaveText(['Allocation', 'Pipeline', 'Debt', 'Cash', 'Close']);
+  await expect(tabs).toHaveText(['Allocation', 'Capacity', 'Debt', 'Cash', 'Close']);
 });
 
 // --- Obligations + Market absorption (IA decongestion Phase 4c) ---

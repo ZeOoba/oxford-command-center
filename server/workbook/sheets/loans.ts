@@ -3,8 +3,9 @@
 // Master Workbook parser: the Loan Index sheet. Moved verbatim out of
 // server/workbook/parse.ts (2026-11-24 split, no behaviour change); parse.ts re-exports its public names.
 import type ExcelJS from 'exceljs';
+import { skippedRowFlag } from '../../../src/analytics/skipped-rows';
 import { slug, type Loan, type DataQualityFlag } from '../../../src/contracts/index';
-import { UNREADABLE_BALANCE_ISSUE } from '../../../src/analytics/debt-basis';
+import { UNREADABLE_BALANCE_ISSUE, UNREADABLE_PAYMENT_ISSUE } from '../../../src/analytics/debt-basis';
 import { cv, isoOrNull, num, row, str } from './cells';
 import { IMPLAUSIBLE_BALANCE_RULE_TEXT, isImplausibleLoanBalance } from '../../../src/contracts/loan-plausibility';
 type Worksheet = ExcelJS.Worksheet;
@@ -52,7 +53,7 @@ export function isTombstonedLoanRow(name: string): boolean {
 const TEXT_BALANCE_RE =
   /^(?:USD ?)?(?:([+-]) ?)?(?:\$ ?(?:([+-]) ?)?)?(\d{1,3}(?:,\d{3})+|\d+)(\.\d*)? ?(?:USD)?$/i;
 
-function textBalance(raw: string): number | null {
+export function textBalance(raw: string): number | null {
   // Whitespace runs are collapsed first so a huge run of spaces cannot make the match backtrack.
   const m = TEXT_BALANCE_RE.exec(raw.trim().replace(/\s+/g, ' '));
   if (m === null || (m[1] !== undefined && m[2] !== undefined)) return null;
@@ -81,7 +82,14 @@ export function parseLoans(ws: Worksheet, flags: DataQualityFlag[]): Loan[] {
     if (!section) continue;
     const idx = num(row(ws, r, 1));
     const rawName = c2;
-    if (idx === null || !rawName) continue;
+    if (idx === null || !rawName) {
+      const label = `${c1} ${rawName ?? ''}`.trim();
+      const owes = [4, 6].some((c) => (num(row(ws, r, c)) ?? 0) !== 0);
+      if (section === 'borrower' && owes && (label !== '' || str(row(ws, r, 3)) !== null) && !/total|average|weighted/i.test(label)) {
+        flags.push(skippedRowFlag('loan', r, idx === null ? 'the loan has no number in the first column' : 'the loan has no name'));
+      }
+      continue;
+    }
     const name = rawName.replace(/\s*→\s*$/, '').trim();
     if (isTombstonedLoanRow(name)) {
       // Skipped, but never silently — an invisible skip is indistinguishable from a
@@ -157,10 +165,11 @@ export function parseLoans(ws: Worksheet, flags: DataQualityFlag[]): Loan[] {
     // it because it also feeds DSCR. Text without a digit (`n/a`, a dash) is a plain "no payment".
     const rawPmt = cv(ws.getRow(r).getCell(6).value);
     const pmtError = cellError(ws.getRow(r).getCell(6).value);
+    const pmtMisread = typeof rawPmt === 'string' && /\d/.test(rawPmt) && (pmtCell === null || textBalance(rawPmt) !== pmtCell);
     const pmtProblem =
       pmtError !== null
         ? 'a formula error in its monthly payment (read as no payment), so DSCR and the balance check against the payment cannot be relied on'
-        : typeof rawPmt === 'string' && /\d/.test(rawPmt) && (pmtCell === null || textBalance(rawPmt) !== pmtCell)
+        : pmtMisread
           ? `a monthly payment typed as text that is not a plain number (read as ${pmtCell ?? 'no payment'}), so DSCR and the balance check against the payment cannot be relied on`
           : pmtCell !== null && pmtCell < 0
             ? 'a negative monthly payment (counted at its full size in debt service)'
@@ -198,8 +207,12 @@ export function parseLoans(ws: Worksheet, flags: DataQualityFlag[]): Loan[] {
       lender: section === 'borrower' ? str(row(ws, r, 3)) : null,
       balloon: /balloon/i.test(`${name} ${status ?? ''}`),
       flags:
-        section === 'borrower' && balanceCell === null
-          ? [{ entity: 'loans', field: 'currentBalance', issue: UNREADABLE_BALANCE_ISSUE, severity: 'warn' }]
+        section === 'borrower'
+          ? [
+              ...(balanceCell === null ? [{ entity: 'loans', field: 'currentBalance', issue: UNREADABLE_BALANCE_ISSUE, severity: 'warn' as const }] : []),
+              // A negative payment is usable at its full size, so only the other problems mark the loan.
+              ...(pmtError !== null || pmtMisread ? [{ entity: 'loans', field: 'monthlyPmt', issue: UNREADABLE_PAYMENT_ISSUE, severity: 'warn' as const }] : []),
+            ]
           : [],
       // Col 11 = Property display name (Gabriel adds this column); borrower only.
       // null for lender/internal rows — never misattributed.

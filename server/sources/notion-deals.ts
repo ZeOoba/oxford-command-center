@@ -621,6 +621,7 @@ const QUERY_PAGE_SIZE = 100;
 /** Page-walk bound. Hitting it with `has_more` still true is a truncation, and is thrown, not
  *  silently accepted -- see the check at the end of the per-data-source loop. */
 const MAX_QUERY_PAGES = 5;
+const BLANK_STAGE = '(blank)';
 
 /**
  * Fetch the Notion deals DB (all pages across its data sources). Throws on non-ok so callers can
@@ -628,7 +629,7 @@ const MAX_QUERY_PAGES = 5;
  * data source is safe; results are de-duplicated by id.
  */
 /**
- * Distinct raw Notion "Stage" select values seen that are NOT keys of STAGE_MAP — populated by
+ * Distinct raw Notion "Stage" values seen that are NOT keys of STAGE_MAP, a blank included — populated by
  * fetchNotionDeals, read by loadDeals to raise one aggregate flag.
  *
  * mapStage silently resolves an unmapped (or cleared) Stage to 'Candidate', and 'Candidate' is not
@@ -643,10 +644,18 @@ const MAX_QUERY_PAGES = 5;
  * (Refute pass 2026-08-13, edge-case lens, MEDIUM.)
  */
 function collectStageDrift(rawStage: string | null, seen: Set<string>): void {
-  if (rawStage !== null && !(rawStage in STAGE_MAP)) seen.add(rawStage);
+  // A blank Stage (or a Stage column that is no longer a select) lands on 'Candidate' just the same.
+  if (rawStage === null) seen.add(BLANK_STAGE);
+  else if (!Object.hasOwn(STAGE_MAP, rawStage)) seen.add(rawStage);
 }
 
-async function fetchNotionDeals(token: string, stageDrift: Set<string>): Promise<Deal[]> {
+/** A row with no Deal Name that is still a commitment: a committed Stage, or a price with no usable Stage. */
+function isUnnamedDeal(p: Record<string, unknown>, rawStage: string | null): boolean {
+  if (rawStage !== null && Object.hasOwn(STAGE_MAP, rawStage)) return ['Closing', 'Due Diligence', 'LOI/PSA'].includes(mapStage(rawStage));
+  return num(p, 'Purchase Price') !== null;
+}
+
+async function fetchNotionDeals(token: string, stageDrift: Set<string>, unnamed: { count: number }): Promise<Deal[]> {
   const dataSourceIds = await resolveDataSourceIds(token);
   if (!dataSourceIds.length) throw new Error('Notion: no data sources on deals database');
   const byId = new Map<string, Deal>();
@@ -668,7 +677,9 @@ async function fetchNotionDeals(token: string, stageDrift: Set<string>): Promise
       const data = (await res.json()) as { results?: NotionPage[]; has_more?: boolean; next_cursor?: string };
       for (const page of data.results ?? []) {
         const d = mapNotionPage(page);
-        collectStageDrift(select(page.properties ?? {}, 'Stage'), stageDrift);
+        const rawStage = select(page.properties ?? {}, 'Stage');
+        if (d !== null) collectStageDrift(rawStage, stageDrift);
+        else if (isUnnamedDeal(page.properties ?? {}, rawStage)) unnamed.count++;
         // Key on the Notion PAGE id FIRST — never on notionDealId alone. This map's only job is
         // "have I already seen this exact page" (pagination overlap, or the same page returned by
         // more than one data source query); a genuine notionDealId COLLISION across two DIFFERENT
@@ -804,7 +815,8 @@ export async function loadDeals(): Promise<DealsLoad> {
   }
   try {
     const stageDrift = new Set<string>();
-    const notion = await fetchNotionDeals(token, stageDrift);
+    const unnamed = { count: 0 };
+    const notion = await fetchNotionDeals(token, stageDrift, unnamed);
     if (!notion.length) {
       // A configured token returning zero deals is anomalous, not a legitimately empty pipeline:
       // it wipes the live set exactly like a thrown fetch does, so it degrades identically.
@@ -812,6 +824,9 @@ export async function loadDeals(): Promise<DealsLoad> {
       return { deals: applyRosterOverride(SEED_DEALS), degraded: { reason: 'empty-result', detail: 'Notion returned 0 deals for a configured token' }, flags: [] };
     }
     const flags: DataQualityFlag[] = [];
+    if (unnamed.count > 0) {
+      flags.push({ entity: 'deals', field: 'name', issue: `${unnamed.count} row(s) in the live pipeline have a stage or a price but no Deal Name, so they are left out`, rawValue: String(unnamed.count), severity: 'warn' });
+    }
     if (stageDrift.size) {
       // Aggregated (one flag naming every drifted value), matching the idless-row pattern: N
       // near-identical flags bury the cause. WARN, not error — mapStage's 'Candidate' fallback still
@@ -823,10 +838,10 @@ export async function loadDeals(): Promise<DealsLoad> {
         entity: 'deals',
         field: 'stage',
         issue:
-          `${stageDrift.size} live pipeline row(s) carry a Stage value not in STAGE_MAP, so they ` +
+          `The live pipeline has ${stageDrift.size} Stage value(s) that are blank or not in STAGE_MAP, so those rows ` +
           `resolved to 'Candidate' — an active-deal claim, not a neutral default. A dead or closed ` +
           `deal presenting as an active Candidate is the incident this flag exists to catch (found ` +
-          `2026-08-13: STAGE_MAP was missing 'Killed'). Add the missing Stage value(s) to STAGE_MAP ` +
+          `2026-08-13: STAGE_MAP was missing 'Killed'). Fill in a blank Stage in Notion; add a missing value to STAGE_MAP ` +
           `in server/sources/notion-deals.ts. Values are in the server log, not here (these flags ` +
           `reach the public mirror).`,
         rawValue: String(stageDrift.size),

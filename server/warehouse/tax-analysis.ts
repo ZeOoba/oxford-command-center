@@ -94,6 +94,21 @@ function latestAssessments(db: WarehouseDb): AssessmentRow[] {
   `).all() as AssessmentRow[];
 }
 
+/** The latest billed year per property, which can be older than its latest assessment. */
+function latestBills(db: WarehouseDb): NonNullable<TaxAnalysisReportT['latestBills']> {
+  return db.prepare(`
+    SELECT t.property_id AS propertyId, t.tax_year AS taxYear, t.annual_tax_billed AS annualTaxBilled
+    FROM property_tax_assessments t
+    INNER JOIN (
+      SELECT property_id, MAX(tax_year) AS max_year
+      FROM property_tax_assessments
+      WHERE annual_tax_billed IS NOT NULL
+      GROUP BY property_id
+    ) latest ON latest.property_id = t.property_id AND latest.max_year = t.tax_year
+    ORDER BY t.property_id
+  `).all() as NonNullable<TaxAnalysisReportT['latestBills']>;
+}
+
 /** Every appeal row — appeals have their own lifecycle independent of the assessment table
  *  (migration 020 header comment), so this is NOT filtered to the latest tax_year. */
 function allAppeals(db: WarehouseDb): AppealRow[] {
@@ -378,6 +393,7 @@ export function buildTaxAnalysis(
     ledgerTaxAnnualUsd: ledgerTaxAnnual(metrics),
     opportunities,
     assessments,
+    latestBills: latestBills(db),
     appeals,
     advisoryOnly: true,
   };

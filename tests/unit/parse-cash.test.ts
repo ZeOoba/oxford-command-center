@@ -21,7 +21,9 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { UNREADABLE_BALANCE_ISSUE } from '../../src/analytics/debt-basis';
 import { parseWorkbook } from '../../server/workbook/parse';
+import { parseCash } from '../../server/workbook/sheets/cash';
 
 interface EntityRow {
   entity: string;
@@ -204,5 +206,16 @@ describe('parseCash — the sheet dateline must not outrun its own history matri
 
     expect(snapshot.cash.asOf).toBe('2026-07-10');
     expect(flags.filter((x) => x.entity === 'cash' && x.field === 'asOf')).toEqual([]);
+  });
+});
+
+describe('a cash balance that cannot be read is marked, and its value is unchanged', () => {
+  it.each([[0, 0, false], [-25, -25, false], ['$1,200.50', 1200.5, false], [null, 0, true], ['n/a', 0, true], ['38k', 38, true], [{ error: '#REF!' }, 0, true]])('%j', (cell, value, marked) => {
+    const ws = new ExcelJS.Workbook().addWorksheet('Cash Balances');
+    ws.addRow(['Entity / LLC', 'Current']);
+    ws.addRow(['Synthetic LLC', cell]);
+    ws.addRow(['Total Portfolio', 1]);
+    const e = parseCash(ws, [], '2026-09-10').entities[0]!;
+    expect([e.currentBalance, e.flags.map((f) => f.issue)]).toEqual([value, marked ? [UNREADABLE_BALANCE_ISSUE] : []]);
   });
 });

@@ -375,6 +375,7 @@ describe('check-refute-required — financial-source classification', () => {
     expect(isFinancialSourcePath('src/contracts/governor-constants.ts')).toBe(true);
     expect(isFinancialSourcePath('src/contracts/ltv.ts')).toBe(true);
     expect(isFinancialSourcePath('src/contracts/liquidity-policy.ts')).toBe(true);
+    expect(isFinancialSourcePath('src/contracts/tax.ts')).toBe(true);
   });
   // PR 585 (refute wf_4e534dab-dcd, medium): the DSCR-governor input bounds moved out of acquisition.ts into their own
   // file, which drives BOTH the contract and the governor's fail-closed check — one edit there must demand a refute.
