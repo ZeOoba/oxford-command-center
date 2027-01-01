@@ -31,7 +31,7 @@ describe('premiumHistoryBars', () => {
   });
 
   it('defaults "now" to the real wall clock when not passed', () => {
-    const thisYear = new Date().getFullYear();
+    const thisYear = new Date().getUTCFullYear(); // the function reads the UTC year
     const bars = premiumHistoryBars([{ year: thisYear, premium: 10, lines: 1 }]);
     expect(bars[0]!.label).toContain('*');
   });
