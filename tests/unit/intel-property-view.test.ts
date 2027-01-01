@@ -254,4 +254,10 @@ describe('quartileSublabel — the portfolio quartile under the NOI/SF tile', ()
     expect(quartileSublabel(6, 2, ['unknown'])).toBe('Q2 of portfolio · peer period length unknown');
     expect(quartileSublabel(6, 2, ['ytd'])).toBe('Q2 of portfolio');
   });
+
+  it('says how many properties were ranked when there are too few for four quartiles', () => {
+    expect(quartileSublabel(6, 4, ['year'], 2)).toBe('Q4 of portfolio · only 2 properties ranked');
+    expect(quartileSublabel(6, 1, ['year', 'ytd'], 3)).toBe('Q1 of portfolio · only 3 properties ranked, mixed FY + YTD peers');
+    expect(quartileSublabel(6, 4, ['year'], 4)).toBe('Q4 of portfolio');
+  });
 });
