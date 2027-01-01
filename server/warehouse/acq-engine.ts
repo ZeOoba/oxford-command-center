@@ -100,6 +100,21 @@ const LATEST_SCORE_ORDER = 'scored_at DESC, id DESC';
  */
 export interface PersistAndLogScoreOptions {
   scoredBy?: 'api' | 'cowork-skill' | 'engine';
+  /**
+   * Compare-and-set guard for callers that re-score a row they read earlier (OI-406). When given, the
+   * score is written only if acq_candidates.current_score_id still equals this id; otherwise
+   * CurrentScoreMovedError is thrown and nothing is written. It detects a moved pointer only: a row
+   * superseded in place keeps its id, which means the same inputs, so no user input is at stake.
+   */
+  expectedCurrentScoreId?: number;
+}
+
+/** The candidate's current score changed after the caller read it; the newer score was kept. */
+export class CurrentScoreMovedError extends Error {
+  constructor(candidateId: string) {
+    super(`acq-engine: current score of candidate=${candidateId} changed since it was read; newer score kept`);
+    this.name = 'CurrentScoreMovedError';
+  }
 }
 
 export interface PersistAndLogScoreResult {
@@ -248,31 +263,6 @@ export async function persistAndLogScore(
   const governorRegime = governorFingerprint(governors);
   const persistedBlob = { ...persistedScore, governorRegime };
 
-  // 7. INSERT OR IGNORE into acq_score_inputs (idempotent on UNIQUE(candidate_id, inputs_version)).
-  db.prepare(`
-    INSERT OR IGNORE INTO acq_score_inputs
-      (candidate_id, inputs_version, input_json, ruleset_version, rct_version, scored_by)
-    VALUES (?, ?, ?, ?, ?, ?)
-  `).run(
-    candidateId,
-    inputsVersion,
-    JSON.stringify(input),
-    ruleset.rulesetVersion,
-    rct.rctVersion,
-    opts.scoredBy ?? 'api',
-  );
-
-  // Retrieve the score_input_id (whether just inserted or already present).
-  const scoreInputRow = db.prepare(`
-    SELECT id FROM acq_score_inputs WHERE candidate_id = ? AND inputs_version = ?
-  `).get(candidateId, inputsVersion) as { id: number } | undefined;
-
-  if (!scoreInputRow) {
-    // Should never happen after the INSERT OR IGNORE above.
-    throw new Error(`acq-engine: could not resolve score_input_id for candidate=${candidateId} inputs_version=${inputsVersion}`);
-  }
-  const scoreInputId = scoreInputRow.id;
-
   // 8. INSERT OR IGNORE into acq_scores (idempotent on UNIQUE(score_input_id)), then reconcile an
   //    existing row — ONE transaction, so the scored_at ordering rule (NEXT_SCORED_AT_SQL) reads and
   //    writes the candidate's rows atomically. A new row is inserted WITH the governorRegime stamp
@@ -297,7 +287,38 @@ export async function persistAndLogScore(
            current_scored_at = datetime('now')
      WHERE id = ?
   `);
-  const persisted = db.transaction((): PersistOutcome => {
+  let scoreInputId = 0; // set by step 7 below, inside the transaction
+  const persist = db.transaction((): PersistOutcome => {
+    if (opts.expectedCurrentScoreId !== undefined) {
+      const now = db.prepare('SELECT current_score_id AS id FROM acq_candidates WHERE id = ?')
+        .get(candidateId) as { id: number | null } | undefined;
+      if (now?.id !== opts.expectedCurrentScoreId) throw new CurrentScoreMovedError(candidateId);
+    }
+    // 7. INSERT OR IGNORE into acq_score_inputs (idempotent on UNIQUE(candidate_id, inputs_version)).
+    db.prepare(`
+      INSERT OR IGNORE INTO acq_score_inputs
+        (candidate_id, inputs_version, input_json, ruleset_version, rct_version, scored_by)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run(
+      candidateId,
+      inputsVersion,
+      JSON.stringify(input),
+      ruleset.rulesetVersion,
+      rct.rctVersion,
+      opts.scoredBy ?? 'api',
+    );
+
+    // Retrieve the score_input_id (whether just inserted or already present).
+    const scoreInputRow = db.prepare(`
+      SELECT id FROM acq_score_inputs WHERE candidate_id = ? AND inputs_version = ?
+    `).get(candidateId, inputsVersion) as { id: number } | undefined;
+
+    if (!scoreInputRow) {
+      // Should never happen after the INSERT OR IGNORE above.
+      throw new Error(`acq-engine: could not resolve score_input_id for candidate=${candidateId} inputs_version=${inputsVersion}`);
+    }
+    scoreInputId = scoreInputRow.id;
+
     const inserted = db.prepare(`
       INSERT OR IGNORE INTO acq_scores (
         candidate_id, score_input_id, inputs_version,
@@ -336,7 +357,10 @@ export async function persistAndLogScore(
     // 8b. CURRENT-SCORE POINTER (#464) — every exit, same transaction: no window with a stale pointer.
     setCurrent.run(scoreInputId, candidateId);
     return outcome;
-  })();
+  });
+  // The guarded path takes the write lock before its check, so a concurrent save waits its turn
+  // instead of making this transaction fail as locked.
+  const persisted = opts.expectedCurrentScoreId === undefined ? persist() : persist.immediate();
 
   // 9. Retrieve the acq_scores id for calibration FK update.
   const acqScoreRow = db.prepare(`
