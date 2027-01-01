@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { writeFileSync, mkdtempSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { readdirSync, readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
   loadCache,
@@ -46,13 +46,44 @@ describe('loadCache', () => {
     writeFileSync(process.env.AR_MAPPING_CACHE!, JSON.stringify(data));
     expect(loadCache().entries['acme industrial']).toBe('l-acme-001');
   });
-  it('returns empty on corrupt file (never throws)', () => {
-    writeFileSync(process.env.AR_MAPPING_CACHE!, 'not json {{{{');
-    expect(loadCache().entries).toEqual({});
+  // An empty cache here would be saved over the file on the next import, losing every confirmed match.
+  it.each(['{"entries": {"acme industrial": "l-ac', '', 'null', '[]', '{"savedAt": ""}', '{"entries": []}'])(
+    'refuses a damaged file and leaves it in place: %s',
+    (bad) => {
+      writeFileSync(process.env.AR_MAPPING_CACHE!, bad);
+      expect(() => loadCache()).toThrow(/mapping cache .* is damaged/i);
+      expect(readFileSync(process.env.AR_MAPPING_CACHE!, 'utf8')).toBe(bad);
+    },
+  );
+});
+
+describe('loadCache byte-order mark', () => {
+  it('reads a cache that an editor saved with a UTF-8 BOM', () => {
+    writeFileSync(process.env.AR_MAPPING_CACHE!, '\uFEFF' + JSON.stringify({ entries: { 'acme industrial': 'l-acme-001' }, savedAt: '' }));
+    expect(loadCache().entries['acme industrial']).toBe('l-acme-001');
   });
 });
 
 describe('saveCache', () => {
+  const big = (tag: string): MappingCache => ({
+    entries: Object.fromEntries(Array.from({ length: 5000 }, (_, i) => [`${tag} tenant ${i}`, `l-${i}`])),
+    savedAt: '',
+  });
+  it('never shows a reader a half-written file', async () => {
+    await saveCache(big('first'));
+    let saving = true;
+    const save = saveCache(big('second')).finally(() => { saving = false; });
+    while (saving) {
+      expect(Object.keys(loadCache().entries)).toHaveLength(5000);
+      await new Promise((r) => setImmediate(r));
+    }
+    await save;
+  });
+  it('overlapping saves all succeed, publish one whole file and leave no temp file', async () => {
+    await Promise.all(Array.from({ length: 12 }, (_, i) => saveCache(big(`run${i}`))));
+    expect(Object.keys(loadCache().entries)).toHaveLength(5000);
+    expect(readdirSync(dirname(process.env.AR_MAPPING_CACHE!)).filter((f) => f.includes('.tmp'))).toEqual([]);
+  });
   it('persists entries and updates savedAt', async () => {
     const cache: MappingCache = { entries: { 'bravo tenant': 'l-bravo' }, savedAt: '' };
     await saveCache(cache);

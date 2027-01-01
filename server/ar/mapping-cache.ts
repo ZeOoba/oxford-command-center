@@ -5,16 +5,16 @@
 // so subsequent imports of the same PM export don't re-prompt for the same name.
 // Cache is keyed by normalized(tenantName) so minor whitespace/case variations still hit.
 //
-// Storage: data/ar-mapping-cache.json. CORRECTED 2026-08-24 (PR #302 review): this file is
-// git-tracked, not gitignored — local operational state that happens to be committed (a durable
-// SKIP ruling belongs in version control the same way any other human decision does; see the
-// 2026-08-24 integrity-sweep incident this repo's own history records for what an un-persisted
-// ruling costs). Never written unless the import script explicitly calls save() after a confirmed
-// session, or a session hand-edits it to add a durable SKIP outside a normal import run.
+// Storage: data/ar-mapping-cache.json, local-only and gitignored; git history holds only an older copy.
+// Saves publish through a temp file, and a damaged file is refused rather than read as empty: an empty
+// cache would be saved back over every confirmed match and SKIP ruling. Written by ar-import.ts,
+// ar-import-headless.ts and seed-ar-mappings.ts, and by hand to add a durable SKIP.
 
 import { existsSync, readFileSync } from 'node:fs';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { randomBytes } from 'node:crypto';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { renameWithRetry } from '../lib/rename-retry';
 import type { DataQualityFlag } from '../../src/contracts/common';
 
 const DEFAULT_PATH = join(process.cwd(), 'data', 'ar-mapping-cache.json');
@@ -49,15 +49,26 @@ export interface MappingCache {
   savedAt: string;
 }
 
+/** A missing file is a first run and loads as empty. A damaged one throws, and is left in place. */
 export function loadCache(): MappingCache {
+  const path = cachePath();
+  if (!existsSync(path)) return { entries: {}, savedAt: new Date().toISOString() };
+  const text = readFileSync(path, 'utf8').replace(/^\uFEFF/, ''); // some editors add a byte-order mark
+  let parsed: unknown;
   try {
-    if (existsSync(cachePath())) {
-      return JSON.parse(readFileSync(cachePath(), 'utf8')) as MappingCache;
-    }
+    parsed = JSON.parse(text);
   } catch {
-    /* corrupt or missing → start fresh */
+    throw damagedCacheError(path);
   }
-  return { entries: {}, savedAt: new Date().toISOString() };
+  const entries = (parsed as Partial<MappingCache> | null)?.entries as unknown;
+  if (entries === null || typeof entries !== 'object' || Array.isArray(entries)) throw damagedCacheError(path);
+  return parsed as MappingCache;
+}
+
+function damagedCacheError(path: string): Error {
+  return new Error(
+    `AR mapping cache at ${path} is damaged. Nothing was changed. Restore it from a backup; delete it only to start over, which loses every confirmed tenant match and SKIP ruling.`,
+  );
 }
 
 /**
@@ -68,11 +79,11 @@ export function loadCache(): MappingCache {
  * manually-typed id (a human ruling may deliberately target a dead lease; see
  * parse-snapshot-for-import.ts). A dangling target means a name that USED to auto-attribute now
  * silently cannot: partition-confidence.ts routes the hit to review at import time, but nothing
- * checked the committed file itself, and this file is git-tracked and hand-edited.
+ * checked the file itself, and this file is hand-edited.
  *
  * Pure and non-throwing by contract: it FLAGS (DataQualityFlag, the repo's channel for a bad source
- * value) and never blocks a load — loadCache() stays a bare read so its callers (ar-import.ts,
- * ar-import-headless.ts, seed-ar-mappings.ts) keep working on a stale cache exactly as before.
+ * value) and never blocks a load: loadCache() refuses only a file it cannot read, so its callers
+ * (ar-import.ts, ar-import-headless.ts, seed-ar-mappings.ts) keep working on a stale cache.
  * A companion function rather than a widened loadCache() return: saveCache spreads the cache back
  * to disk, so a flags field on MappingCache would be persisted into the JSON. Consumed by
  * scripts/reconcile.ts (gate) — wire it into the importers' logs as a follow-up.
@@ -123,5 +134,12 @@ function safeString(v: unknown): string {
 export async function saveCache(cache: MappingCache): Promise<void> {
   const updated: MappingCache = { ...cache, savedAt: new Date().toISOString() };
   await mkdir(dirname(cachePath()), { recursive: true });
-  await writeFile(cachePath(), JSON.stringify(updated, null, 2));
+  const tmp = `${cachePath()}.tmp-${process.pid}-${randomBytes(6).toString('hex')}`; // unique, so overlapping saves cannot share it
+  try {
+    await writeFile(tmp, JSON.stringify(updated, null, 2));
+    await renameWithRetry(tmp, cachePath());
+  } catch (e) {
+    await rm(tmp, { force: true });
+    throw e;
+  }
 }
