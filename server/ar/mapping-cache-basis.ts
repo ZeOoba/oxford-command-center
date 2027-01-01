@@ -117,12 +117,19 @@ export function runCacheCheck(
   };
 }
 
-/** Reconcile's single entry point: classify, then run. */
+/** Reconcile's single entry point: classify, then run. Pass loadCache itself, not its result: it throws on a
+ *  damaged file, and that becomes a FAIL line here so the remaining reconcile checks still run. */
 export function checkMappingCache(
   root: string,
   workbookLeaseIds: readonly string[],
-  cache: MappingCache,
+  cache: MappingCache | (() => MappingCache),
   env: NodeJS.ProcessEnv = process.env,
 ): CacheCheckResult {
-  return runCacheCheck(classifyCacheCheck(root, env), workbookLeaseIds, cache, root);
+  let loaded: MappingCache;
+  try {
+    loaded = typeof cache === 'function' ? cache() : cache;
+  } catch (e) {
+    return { lines: [`✗ FAIL  ${LABEL.padEnd(42)} ${e instanceof Error ? e.message : String(e)}`], failed: true };
+  }
+  return runCacheCheck(classifyCacheCheck(root, env), workbookLeaseIds, loaded, root);
 }

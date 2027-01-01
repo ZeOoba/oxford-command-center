@@ -72,8 +72,10 @@
  * Usage:  npx tsx scripts/ar-import-headless.ts
  * Env:    AR_INBOX (default data/ar/inbox), ORA_PYTHON, AR_MAPPING_CACHE, SNAPSHOT_PATH
  * Exit:   0 on a completed sweep (per-file parse/format failures are logged + quarantined, not
- *         fatal); 1 if the canonical overlay write fails, or a report is dated in the future and nothing
- *         was imported — the scheduled-task health monitor must see that as a real failure, not a
+ *         fatal); 1 if the canonical overlay write fails (nothing written, reports stay in the inbox); if
+ *         the review queue or import memory cannot be saved (balances written, reports stay in the inbox);
+ *         if the tenant-match file cannot be saved (balances written, reports archived); or if a report is
+ *         dated in the future and nothing was imported — the scheduled-task health monitor must see that as a real failure, not a
  *         silent no-op.
  */
 
@@ -88,7 +90,7 @@ import { readXlsWorkbook } from '../server/ar/xls-read';
 import { coversOnlyPartOfSeries, nameMismatch, planRentManagerReports, provenanceLabel, splitBySeries, type RmReport } from '../server/ar/rm-report-series';
 import { futureDay } from '../src/lib/as-of-date';
 import { hasReportDate, withPastAccountTag } from '../server/ar/report-label';
-import { loadMemory, saveMemory } from '../server/ar/import-memory';
+import { loadMemory, saveMemory, type ImportMemory } from '../server/ar/import-memory';
 import { applyReports, reviewsSuperseded, type ParsedReport } from '../server/ar/apply-reports';
 import { partitionPastTenantRows, type RosterLease } from '../server/ar/past-tenants';
 import type { UnwrittenRow } from '../server/ar/plan-arrears-writes';
@@ -1024,6 +1026,7 @@ async function main(): Promise<void> {
 
   const conflictPdfPaths = new Set<string>(); // inbox files that stay put: see the conflicts below
   let overlayWriteFailed = false;
+  let newMemory: ImportMemory | null = null;
   let writtenCount = 0;
   // Real defect fix (2026-09-06 adversarial review, MEDIUM): gating the whole overlay-load/clear
   // block on `resolved.length > 0` skipped the clear step entirely on a sweep whose only report(s)
@@ -1187,11 +1190,25 @@ async function main(): Promise<void> {
         writtenCount = outcome.written.length;
       }
     }
-    // The memory describes the overlay just written, so it is saved only once that write succeeded: a retry
-    // after a failed save must still see the balances as they were before it (round 6).
-    if (!overlayWriteFailed) saveMemory(MEMORY, outcome.memory);
+    newMemory = outcome.memory;
   }
-  await saveCache(cache); // tenant-name→lease mappings learned this sweep — independent of the arrears write outcome above
+  // The order matters. The memory marks a dispute as known, and a retry never queues a known dispute, so its review
+  // row must be on disk first; if either save fails, the sweep stops with the reports still in the inbox and the
+  // retry finds the dispute again (the queue drops repeats, unless the inbox file order changed in between). The memory also describes the overlay just written, so
+  // neither is saved when that write failed: the retry must see the balances as they were before it (round 6).
+  if (!overlayWriteFailed) {
+    appendReviewQueue(allReviews);
+    if (newMemory) saveMemory(MEMORY, newMemory);
+  }
+  // Independent of the writes above. This script adds no matches of its own, so a failed save loses none: finish
+  // archiving, then exit 1.
+  let cacheSaveFailed = false;
+  try {
+    await saveCache(cache);
+  } catch (e) {
+    cacheSaveFailed = true;
+    console.error(`  ✗ The tenant-match file could not be saved: ${e instanceof Error ? e.message : String(e)}. The matches already in it are unchanged.`);
+  }
 
   let archivedCount = 0;
   if (overlayWriteFailed) {
@@ -1201,7 +1218,6 @@ async function main(): Promise<void> {
     // retry re-parses the same files and re-queues the same rows once the underlying failure clears.
     console.error('  ✗ Leaving all inbox PDFs in place (not archiving, not queuing reviews) so this sweep retries on the next run.');
   } else {
-    appendReviewQueue(allReviews);
     // Ambiguous-tie contributors are excluded from archival (left in the inbox) so the conflict keeps
     // resurfacing every sweep rather than vanishing into processed/ — see conflictPdfPaths above.
     for (const pdf of processed) {
@@ -1212,22 +1228,20 @@ async function main(): Promise<void> {
   }
 
   console.log(
-    `\n${overlayWriteFailed ? '✗' : '✓'} Done — ${writtenCount} lease(s) written · ${allReviews.length} queued for review · ${totalSkipped} skipped · ${archivedCount}/${files.length} archived${conflictPdfPaths.size > 0 ? ` · ${conflictPdfPaths.size} left in inbox (ambiguous tie or undated hold)` : ''}`,
+    `\n${overlayWriteFailed || cacheSaveFailed ? '✗' : '✓'} Done — ${writtenCount} lease(s) written · ${allReviews.length} queued for review · ${totalSkipped} skipped · ${archivedCount}/${files.length} archived${conflictPdfPaths.size > 0 ? ` · ${conflictPdfPaths.size} left in inbox (ambiguous tie or undated hold)` : ''}`,
   );
   if (allReviews.length > 0) {
     console.log(`  ⚠ ${allReviews.length} row(s) need a human map — see ${REVIEW_QUEUE}.`);
     console.log(`    To resolve: fix the matcher (server/ar/resolve-by-unit.ts, or the propertyId map in this script) so the row attributes by rule, copy its source file from ${PROCESSED} back into ${INBOX}, and re-run this script. A re-import at the SAME as-of date overwrites the prior entry, so this is safe to repeat.`);
     console.log(`    NOT scripts/ar-import.ts — that takes a PDF path and needs a running server; it never reads this queue.`);
   }
-  if (overlayWriteFailed) process.exitCode = 1;
+  if (overlayWriteFailed || cacheSaveFailed) process.exitCode = 1;
 }
 
 // Run the sweep ONLY when invoked as the entry script -- never on import. This script is the single
-// writer of THREE tracked files (data/ar/review-queue.json, data/ar-mapping-cache.json, and
-// data/snapshots/portfolio.json via patchSnapshot) plus data/overlay.json, and portfolio.json is
-// auto-committed/auto-pushed by the snapshot-refresh scheduled tasks -- so an accidental import (a
-// future test reaching for a helper in here) would run a live AR sweep and land its residue in an
-// unattended commit. Same guard, and same rationale, as every sibling script here.
+// writer of the live data/ar/ files, and also writes data/ar-mapping-cache.json, data/overlay.json and
+// data/snapshots/portfolio.json. All are gitignored, so git cannot restore them -- and an accidental
+// import (a future test reaching for a helper in here) would run a live AR sweep over them. Same guard, and same rationale, as every sibling script here.
 // ora-ar-feed-sweep invokes `npx tsx scripts/ar-import-headless.ts`, so argv[1] still matches and
 // the unattended run behaves exactly as before.
 if (process.argv[1]?.replace(/\\/g, '/').endsWith('scripts/ar-import-headless.ts')) {
