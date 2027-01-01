@@ -7,8 +7,8 @@
 //
 // Storage: data/ar-mapping-cache.json, local-only and gitignored; git history holds only an older copy.
 // Saves publish through a temp file, and a damaged file is refused rather than read as empty: an empty
-// cache would be saved back over every confirmed match and SKIP ruling. Written by ar-import.ts,
-// ar-import-headless.ts and seed-ar-mappings.ts, and by hand to add a durable SKIP.
+// cache would be saved back over every confirmed match and SKIP ruling. Written by ar-import.ts
+// and seed-ar-mappings.ts, and by hand to add a durable SKIP. ar-import-headless.ts only reads it.
 
 import { existsSync, readFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
@@ -49,6 +49,8 @@ export interface MappingCache {
   savedAt: string;
 }
 
+export const cacheFileExists = (): boolean => existsSync(cachePath());
+
 /** A missing file is a first run and loads as empty. A damaged one throws, and is left in place. */
 export function loadCache(): MappingCache {
   const path = cachePath();
@@ -67,7 +69,7 @@ export function loadCache(): MappingCache {
 
 function damagedCacheError(path: string): Error {
   return new Error(
-    `AR mapping cache at ${path} is damaged. Nothing was changed. Restore it from a backup; delete it only to start over, which loses every confirmed tenant match and SKIP ruling.`,
+    `AR mapping cache at ${path} is damaged. Nothing was changed. Restore it from a backup; to start over, replace its contents with {"entries":{}}, which loses every confirmed tenant match and SKIP ruling.`,
   );
 }
 

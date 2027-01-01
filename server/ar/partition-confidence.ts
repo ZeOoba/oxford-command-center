@@ -43,7 +43,7 @@ export interface ArPartition {
   skipped: number;
   /** Those rows: the tenant is still on the report, which skipped-rows.ts needs to know. */
   skippedRows: ArAgingRow[];
-  /** New cacheKey→leaseId entries learned from auto-accepts, for the caller to persist. */
+  /** New cacheKey→leaseId entries learned from auto-accepts. Always empty today; nothing persists it. */
   learned: Record<string, string>;
 }
 

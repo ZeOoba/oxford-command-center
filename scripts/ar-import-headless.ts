@@ -29,7 +29,7 @@
  *     → write overlay (canonical) + patch snapshot (immediate 4c visibility)
  *     → a report dated in the future, whatever its format, stops the import before anything is written or
  *       moved: it is named, and every file stays in the inbox until its date is fixed
- *     → append review queue · update mapping cache · archive the source file (pdf or xlsx alike)
+ *     → append review queue · archive the source file (pdf or xlsx alike)
  *
  * SAFETY: mirrors the interactive script's `autoAccept` rule exactly — a below-high-confidence or
  * ambiguous match is NEVER auto-attributed. Those land in AR_INBOX/../review-queue.json, which NOTHING
@@ -74,11 +74,11 @@
  * Exit:   0 on a completed sweep (per-file parse/format failures are logged + quarantined, not
  *         fatal); 1 if the canonical overlay write fails (nothing written, reports stay in the inbox); if
  *         the review queue or import memory cannot be saved (balances written, reports stay in the inbox);
- *         if the tenant-match file cannot be saved (balances written, reports archived); or if a report is
- *         dated in the future and nothing was imported — the scheduled-task health monitor must see that as a real failure, not a
- *         silent no-op.
+ *         or if a report is dated in the future and nothing was imported — the scheduled-task health
+ *         monitor must see that as a real failure, not a silent no-op.
  */
 
+import { isDeepStrictEqual } from 'node:util';
 import { existsSync, readFileSync, writeFileSync, mkdirSync, readdirSync, statSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join, basename, dirname } from 'node:path';
@@ -102,7 +102,7 @@ import { detectDelinquencyBucketed, parseDelinquencyBucketed, type BucketedUnitR
 import { resolveByUnit, unitCandidates, expandUnitTokens, type UnitLease, type UnitResolution } from '../server/ar/resolve-by-unit';
 import { isDeadLease } from '../server/ar/lease-liveness';
 import { partitionArRows, type ArReviewRow } from '../server/ar/partition-confidence';
-import { loadCache, saveCache, cacheKey, pastCacheKey } from '../server/ar/mapping-cache';
+import { loadCache, cacheFileExists, cacheKey, pastCacheKey } from '../server/ar/mapping-cache';
 import { arOnlyOutsideRoster, arOnlyUnitLeases, loadArOnlyLeases } from '../server/ar/ar-only-leases';
 import { saveOverlay, overlayPath, evaluateOverlayPrecondition, publishableText } from '../server/overlay';
 import { deriveArBalances } from '../server/ar/derive-ar-balances';
@@ -389,6 +389,13 @@ export function patchSnapshot(newArrears: Record<string, TenantArrears>): void {
   renameSyncWithRetry(tmp, SNAPSHOT_PATH);
 }
 
+/** True when the snapshot holds a different arrears record for any of these leases, or none. */
+function snapshotIsBehind(arrears: Record<string, TenantArrears>): boolean {
+  const snap = JSON.parse(readFileSync(SNAPSHOT_PATH, 'utf8')) as { tenantArrears?: Record<string, unknown> };
+  // Compared as JSON, where an undefined field and a missing one are the same.
+  return Object.entries(arrears).some(([id, a]) => !isDeepStrictEqual(snap.tenantArrears?.[id], JSON.parse(JSON.stringify(a))));
+}
+
 function backupCorruptQueue(reason: string): void {
   const backup = REVIEW_QUEUE.replace(/\.json$/, `.corrupt-${Date.now()}.json`);
   try {
@@ -633,6 +640,17 @@ function warnOfFutureBalances(now: number): void {
   }
 }
 
+/** Without the match file every SKIP ruling and confirmed match is forgotten, so a name once ruled out could be given a
+ *  balance. Normal on a first import; once balances are on file it probably means the match file was lost. */
+function warnOfMissingMatchFile(): void {
+  if (cacheFileExists()) return;
+  const check = evaluateOverlayPrecondition(overlayPath());
+  if (check.refuse || Object.keys(check.overlay.tenantArrears).length === 0) return;
+  console.error(
+    '  ✗ The tenant-match file (data/ar-mapping-cache.json, or AR_MAPPING_CACHE) is missing, but balances are on file. This import runs without any confirmed match or SKIP ruling. If there were any, restore the file from a backup before the next import, then check the balances this import wrote: one given to a name that was ruled SKIP is not removed by importing again and must be corrected by hand. If there were none, create the file with {"entries":{}}.',
+  );
+}
+
 /** Stop before anything is written or moved if a report is dated in the future. Imported, it would outrank every
  *  genuine report until then. Left out, it may still list someone who owes, whom another report would clear; and
  *  importing the rest without the clears left balances that later imports got wrong (refute wf_aaa7e36d-802). */
@@ -712,6 +730,7 @@ async function main(): Promise<void> {
   }
   const priorEvidence = loadEvidence(EVIDENCE);
   const priorMemory = loadMemory(MEMORY);
+  warnOfMissingMatchFile();
   const cache = loadCache();
   const unitLeases = loadUnitLeasesFromSnapshot();
   const roster = loadRosterFromSnapshot();
@@ -732,7 +751,7 @@ async function main(): Promise<void> {
   const fileOf = new Map<ParsedReport, string>();
   let totalSkipped = 0;
 
-  // In report-date order, so names learned from one report reach the next as they would over separate sweeps.
+  // In report-date order.
   const reportDate = (file: string, rm: RmScanEntry | undefined): number =>
     (rm?.kind === 'report' ? rm.parsed.asOfDate : extractAsOfDateFromFilename(file))?.getTime() ?? -Infinity;
   const work = files
@@ -960,7 +979,6 @@ async function main(): Promise<void> {
     });
     allWrites.push(...writes);
     for (const r of part.review) allReviews.push({ ...r, sourceFile, queuedAt: nowIso });
-    Object.assign(cache.entries, part.learned);
     totalSkipped += part.skipped;
     processed.add(file);
     pdfBySourceFile.set(sourceFile, file);
@@ -1077,7 +1095,11 @@ async function main(): Promise<void> {
     if (onFile.length > 0) {
       console.log(`  ⚠ ${onFile.length} lease(s) NOT updated — a report gives a different balance for the same as-of date as the record already imported from another report. The record is kept as first imported, which may be the lower amount: check both reports (in the review queue) and enter the balance by hand, or wait for a report with a later as-of date: ${onFile.join(', ')}`);
     }
-    for (const { leaseId, kind, rows: contributing, onFile: againstRecord } of outcome.conflicts) {
+    for (const { leaseId, kind, rows, onFile: againstRecord } of outcome.conflicts) {
+      // Ordered by file, not by when each was read, so a retry words the same dispute the same way and the queue
+      // recognises it.
+      const byFile = (w: (typeof rows)[number]): string => `${w.arrears.sourceFile ?? ''} ${rowTotal(w.arrears)}`;
+      const contributing = [...rows].sort((a, b) => (byFile(a) < byFile(b) ? -1 : byFile(a) > byFile(b) ? 1 : 0));
       const sourceFiles = [...new Set(contributing.map((w) => w.arrears.sourceFile).filter((f): f is string => !!f))];
       const totals = contributing.map((w) => w.arrears.d30 + w.arrears.d60 + w.arrears.d90 + w.arrears.d90plus);
       const files = sourceFiles.join(' vs ') || 'unknown files';
@@ -1186,30 +1208,22 @@ async function main(): Promise<void> {
         overlayWriteFailed = true;
         console.error('  ✗ FATAL: overlay save failed (a locked file, disk or permissions, or the reason printed above) — the canonical write did NOT happen.');
       } else {
-        patchSnapshot(outcome.changed);
         writtenCount = outcome.written.length;
       }
     }
+    // Every balance on file, not only this sweep's: if an earlier sweep saved the balances but not the snapshot, a
+    // retry finds nothing left to change, and a cleared balance would stay in the snapshot until the next refresh.
+    if (!overlayWriteFailed && snapshotIsBehind(afterSweep)) patchSnapshot(afterSweep);
     newMemory = outcome.memory;
   }
   // The order matters. The memory marks a dispute as known, and a retry never queues a known dispute, so its review
   // row must be on disk first; if either save fails, the sweep stops with the reports still in the inbox and the
-  // retry finds the dispute again (the queue drops repeats, unless the inbox file order changed in between). The memory also describes the overlay just written, so
+  // retry finds the dispute again (the queue drops repeats). The memory also describes the overlay just written, so
   // neither is saved when that write failed: the retry must see the balances as they were before it (round 6).
   if (!overlayWriteFailed) {
     appendReviewQueue(allReviews);
     if (newMemory) saveMemory(MEMORY, newMemory);
   }
-  // Independent of the writes above. This script adds no matches of its own, so a failed save loses none: finish
-  // archiving, then exit 1.
-  let cacheSaveFailed = false;
-  try {
-    await saveCache(cache);
-  } catch (e) {
-    cacheSaveFailed = true;
-    console.error(`  ✗ The tenant-match file could not be saved: ${e instanceof Error ? e.message : String(e)}. The matches already in it are unchanged.`);
-  }
-
   let archivedCount = 0;
   if (overlayWriteFailed) {
     // Refute round 2/edges: PDFs are left in place for a full retry, so appending the review queue
@@ -1228,18 +1242,18 @@ async function main(): Promise<void> {
   }
 
   console.log(
-    `\n${overlayWriteFailed || cacheSaveFailed ? '✗' : '✓'} Done — ${writtenCount} lease(s) written · ${allReviews.length} queued for review · ${totalSkipped} skipped · ${archivedCount}/${files.length} archived${conflictPdfPaths.size > 0 ? ` · ${conflictPdfPaths.size} left in inbox (ambiguous tie or undated hold)` : ''}`,
+    `\n${overlayWriteFailed ? '✗' : '✓'} Done — ${writtenCount} lease(s) written · ${allReviews.length} queued for review · ${totalSkipped} skipped · ${archivedCount}/${files.length} archived${conflictPdfPaths.size > 0 ? ` · ${conflictPdfPaths.size} left in inbox (ambiguous tie or undated hold)` : ''}`,
   );
   if (allReviews.length > 0) {
     console.log(`  ⚠ ${allReviews.length} row(s) need a human map — see ${REVIEW_QUEUE}.`);
     console.log(`    To resolve: fix the matcher (server/ar/resolve-by-unit.ts, or the propertyId map in this script) so the row attributes by rule, copy its source file from ${PROCESSED} back into ${INBOX}, and re-run this script. A re-import at the SAME as-of date overwrites the prior entry, so this is safe to repeat.`);
     console.log(`    NOT scripts/ar-import.ts — that takes a PDF path and needs a running server; it never reads this queue.`);
   }
-  if (overlayWriteFailed || cacheSaveFailed) process.exitCode = 1;
+  if (overlayWriteFailed) process.exitCode = 1;
 }
 
 // Run the sweep ONLY when invoked as the entry script -- never on import. This script is the single
-// writer of the live data/ar/ files, and also writes data/ar-mapping-cache.json, data/overlay.json and
+// writer of the live data/ar/ files, and also writes data/overlay.json and
 // data/snapshots/portfolio.json. All are gitignored, so git cannot restore them -- and an accidental
 // import (a future test reaching for a helper in here) would run a live AR sweep over them. Same guard, and same rationale, as every sibling script here.
 // ora-ar-feed-sweep invokes `npx tsx scripts/ar-import-headless.ts`, so argv[1] still matches and

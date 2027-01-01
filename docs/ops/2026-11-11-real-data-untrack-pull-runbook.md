@@ -20,10 +20,10 @@ against an older copy.
 ## 0. Stop every writer of a manifest path
 
 Nothing may write a manifest file between step 1 and step 4, or that write is lost or clobbered. Stop the
-Brain Server (it persists `data/snapshots/portfolio.json` and the AR mapping cache) and pause the scheduled
-tasks that write manifest paths: the AR import (`ar-import-headless`: snapshot, `data/ar/review-queue.json`,
-`data/ar-mapping-cache.json`), the snapshot refresh, the lease drift check, and calibration
-propose/promote (`data/calibration/`). Resume them only after step 4 passes.
+Brain Server (it persists `data/snapshots/portfolio.json`) and pause the scheduled tasks that write manifest
+paths: the AR import (`ar-import-headless`: snapshot, `data/ar/review-queue.json`), the snapshot refresh, the
+lease drift check, and calibration propose/promote (`data/calibration/`). Do not run `scripts/ar-import.ts` or
+`scripts/seed-ar-mappings.ts`, which write `data/ar-mapping-cache.json`. Resume them only after step 4 passes.
 
 ## 1. At pull time: hash the live files, then move them out of the tree
 
