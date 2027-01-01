@@ -1,8 +1,14 @@
 <#
 .SYNOPSIS
-  Hidden-window launcher for the Oxford Command Center (Brain Server + web app).
+  Start the Oxford Command Center (Brain Server + web app): the live scheduled tasks, else a hidden dev server.
 
 .DESCRIPTION
+  When run from the main checkout on a machine with the ORA-LiveCC-server / ORA-LiveCC-web scheduled tasks,
+  starts those tasks and nothing else: they are how the live app runs, and a dev server would fight them for
+  ports 8911 and 5273. The server can take several minutes to answer.
+
+  Otherwise (no live tasks, or a linked worktree):
+
   Wraps `npm run dev` (Brain Server on :8911 + Vite dev server on :5273) so it runs
   detached from any visible console window, with combined stdout/stderr captured to
   logs/brain-server.log for diagnosis after the fact.
@@ -23,6 +29,16 @@ param()
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 Set-Location $repo
+
+# The live tasks belong to this machine, not to a worktree: only the main checkout (.git is a folder) manages them.
+if ((Test-Path (Join-Path $repo '.git') -PathType Container) -and (Get-Command Get-ScheduledTask -ErrorAction SilentlyContinue)) {
+  $live = @('ORA-LiveCC-server', 'ORA-LiveCC-web' | Where-Object { Get-ScheduledTask -TaskName $_ -ErrorAction SilentlyContinue })
+  if ($live.Count) {
+    foreach ($task in $live) { Start-ScheduledTask -TaskName $task; Write-Host "Started $task." }
+    Write-Host 'Live app starting; the server can take several minutes to answer on :8911.'
+    return
+  }
+}
 
 $logDir = Join-Path $repo 'logs'
 $runDir = Join-Path $repo 'run'
