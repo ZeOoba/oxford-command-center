@@ -75,6 +75,7 @@ the mirror build root refuses it. Remove that entry from the marker, as for any 
    `npm run check:rct-pin -- --print`. Do not put any figure in the PR, the commit or a tracked file.
 3. The PR changes financial source, so it needs the `refute-financial-change` Workflow trailer (`check:refute`).
 4. After merge: restart the Brain Server and run `rescoreStaleCandidates` (the version bump marks cached scores stale).
+   If the result lists anything in `changedDuringSweep`, run it again. Look into every `unrescorable` entry.
 
 Rotating the key means a new `RCT_PIN_KEY` in `.env` and a recomputed `RATIFIED_RCT_HMAC` in a PR, the same way.
 
