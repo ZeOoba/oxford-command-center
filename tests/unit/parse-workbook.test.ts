@@ -827,10 +827,26 @@ describe('parseWorkbook — real ingestion path (synthetic fixture, no mocks)', 
     twin[5] = { formula: 'IF(E3="","",E3*G3/12)', result: '' };
     twin[11] = '';
     await writeLiveLayoutWorkbook(file, 'Annual Rent', [real, twin], 60000);
-    const { snapshot } = await parseWorkbook(file);
+    const { snapshot, flags } = await parseWorkbook(file);
     expect(snapshot.leases).toHaveLength(1);
     expect(snapshot.leases[0]!.monthlyRent).toBe(5000);
     expect(snapshot.leases[0]!.id).not.toMatch(/-2$/);
+    expect(flags.some((f) => /row skipped/.test(f.issue))).toBe(false);
+  });
+
+  it('reports an occupied row it skips because both rent cells are blank, but not a vacant or ended one', async () => {
+    const blank = (name: string, status: string) => {
+      const l = lease(name, 0, null, null, null);
+      l[5] = null;
+      l[11] = status;
+      return l;
+    };
+    const file = join(mkdtempSync(join(tmpdir(), 'parse-workbook-test-')), 'fixture-no-rent.xlsx');
+    await writeLiveLayoutWorkbook(file, 'Annual Rent', [blank('No Rent Co', 'Active'), blank('Ended Co', 'Expired'), blank('Empty Co', 'Vacant'), lease('Plain Co', 2000, null, 24000, null)], 24000);
+    const { snapshot, flags } = await parseWorkbook(file);
+    expect(snapshot.leases.map((l) => l.tenantName)).toEqual(['Plain Co']);
+    expect(flags.filter((f) => /row skipped/.test(f.issue)).map((f) => [f.field, /No Rent Co/.test(f.issue)])).toEqual([['rowSkipped', true]]);
+    expect(flags.filter((f) => f.field === 'endedNoRent').map((f) => [f.rawValue, f.severity])).toEqual([['10000', 'info']]);
   });
 
   it('reports a row it skips because Monthly Rent is blank and Annual Rent is an error (never "no lease and no flag")', async () => {

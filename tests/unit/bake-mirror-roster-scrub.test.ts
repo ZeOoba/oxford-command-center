@@ -104,7 +104,7 @@ describe('the reviewer triggers survive name redaction but not the roster scrub'
     ['task notes', { tasks: [{ id: 't1', label: 'Call', notes: 're 9900 Quarry Rd' }] }, (s) => s.tasks],
     ['tenantNote', { tenantNotes: { a: 'Visited 9900 Quarry Rd' } }, (s) => s.tenantNotes],
     ['counterparty note', { counterparties: [{ id: 'c1', name: 'Plain Bank', notes: 'lender on 9900 Quarry Rd', links: { deals: [], properties: ['p1'], loans: [], insurance: [] } }] }, (s) => s.counterparties[0]?.notes ?? null],
-    ['dataQuality flag', { dataQuality: [{ entity: 'deals', field: 'location', issue: 'geocode failed for 9900 Quarry Rd', severity: 'warn' }] }, (s) => s.dataQuality],
+    ['dataQuality flag', { dataQuality: [{ entity: 'deals', field: 'location', issue: 'geocode failed for 9900 Quarry Rd', severity: 'warn' }] }, (s) => s.dataQuality.filter((f) => f.field !== 'redacted')],
     ['public deal nextAction', { deals: [deal({ id: 'pub', name: 'Public Yard', nextAction: 'compare with 9900 Quarry Rd' })] }, (s) => s.deals[0]?.nextAction ?? null],
     ['public deal status', { deals: [deal({ id: 'pub', name: 'Public Yard', status: `near 9900${cp(0x200b)} Quarry Rd` })] }, (s) => s.deals[0]?.status ?? null],
   ])('an always ADDRESS term in a %s is removed', (_n, over, pick) => {
@@ -156,5 +156,20 @@ describe('residual hits and an unverifiable roster refuse the bake', () => {
   it('unreadable roster refuses', () => {
     process.env.CONFIDENTIAL_TERMS_PATH = join(dir, 'missing.json');
     expect(() => bake(snap())).toThrow(/refusing to bake/i);
+  });
+});
+
+describe('a deal the roster scrub drops is not hidden from pages that add the list up', () => {
+  const flags = (s: PortfolioSnapshot) => s.dataQuality.filter((f) => f.field === 'redacted');
+  const open = { confidential: false };
+  it('adds the marker once, and only when a deal went', () => {
+    const scan = () => (v: unknown) => (JSON.stringify(v).includes('Dropped Yard') ? { dealLabel: 'x' } : null);
+    const two = snap({ deals: [deal({ id: 'a', name: 'Dropped Yard', ...open }), deal({ id: 'b', name: 'Public Yard', ...open })] });
+    const out = rosterScrubSnapshot(redactConfidential(two).snapshot, scan).snapshot;
+    expect([out.deals.length, flags(out).length]).toEqual([1, 1]);
+    expect(JSON.stringify(flags(out))).not.toContain('Dropped');
+    expect(flags(rosterScrubSnapshot(snap({ deals: [deal({ id: 'b', name: 'Public Yard', ...open })] }), scan).snapshot)).toEqual([]);
+    const both = snap({ deals: [deal({ id: 'c', confidential: true }), deal({ id: 'a', name: 'Dropped Yard', ...open })] });
+    expect(flags(rosterScrubSnapshot(redactConfidential(both).snapshot, scan).snapshot)).toHaveLength(1);
   });
 });

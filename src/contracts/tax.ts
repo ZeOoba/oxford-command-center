@@ -109,6 +109,9 @@ export const TaxAnalysisReport = z.object({
   ledgerTaxAnnualUsd: z.number().nullable(),
   opportunities: z.array(TaxOpportunity),
   assessments: z.array(TaxAssessment),
+  /** The latest row with a bill, per property (full-asset basis): a new year is assessed before it is billed,
+   *  and `assessments` carries only the newest year. Absent from an older server or mirror. */
+  latestBills: z.array(z.object({ propertyId: z.string().min(1), taxYear: z.number().int(), annualTaxBilled: z.number().nonnegative() })).optional(),
   appeals: z.array(TaxAppeal),
   advisoryOnly: z.literal(true),
 });

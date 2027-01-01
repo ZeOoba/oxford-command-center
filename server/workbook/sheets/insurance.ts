@@ -3,6 +3,7 @@
 // Master Workbook parser: the Insurance Renewals and Insurance Premium History sheets. Moved verbatim out of
 // server/workbook/parse.ts (2026-11-24 split, no behaviour change); parse.ts re-exports its public names.
 import type ExcelJS from 'exceljs';
+import { skippedRowFlag } from '../../../src/analytics/skipped-rows';
 import { slug, type InsurancePolicy, type DataQualityFlag, type InsuranceStatus } from '../../../src/contracts/index';
 import { cv, decPairOrFlag, isoOrNull, num, row, str } from './cells';
 type Worksheet = ExcelJS.Worksheet;
@@ -12,7 +13,14 @@ export function parseInsurance(ws: Worksheet, flags: DataQualityFlag[]): Insuran
   const out: InsurancePolicy[] = [];
   for (let r = 1; r <= ws.rowCount; r++) {
     const rowId = str(row(ws, r, 1));
-    if (!rowId || !/^ins-/i.test(rowId)) continue; // RowID pattern anchors data rows
+    if (!rowId || !/^ins-/i.test(rowId)) { // RowID pattern anchors data rows
+      const at = str(row(ws, r, 2));
+      const subtotal = /total/i.test(`${rowId ?? ''} ${at ?? ''}`) && row(ws, r, 4) === null && row(ws, r, 6) === null;
+      if (at !== null && !subtotal && (num(row(ws, r, 9)) ?? 0) > 0) {
+        flags.push(skippedRowFlag('insurance', r, 'the policy has no row number'));
+      }
+      continue;
+    }
     const property = str(row(ws, r, 2)) ?? '—';
     const override = (str(row(ws, r, 12)) ?? '').toLowerCase();
     const rawStatus = (str(row(ws, r, 11)) ?? '').toLowerCase();

@@ -3,6 +3,7 @@
 // Master Workbook parser: the Property NOI sheet. Moved verbatim out of
 // server/workbook/parse.ts (2026-11-24 split, no behaviour change); parse.ts re-exports its public names.
 import type ExcelJS from 'exceljs';
+import { skippedRowFlag } from '../../../src/analytics/skipped-rows';
 import { slug, type Property, type DataQualityFlag } from '../../../src/contracts/index';
 import { DEBT_SERVICE_SIGN_FIELD, DSCR_DISAGREEMENT, GOVERNOR_INPUT_BLANK_FIELD, GOVERNOR_INPUT_LABEL, GOVERNOR_LENDER_NO_FIGURES_FIELD, LOAN_BALANCE_ISSUE_WORD, LOAN_BALANCE_UNUSABLE_FIELD, type GovernorInputField } from '../../../src/analytics/governor-inputs';
 import { loanBalanceIssue, namesAffiliateLender } from '../../../src/analytics/debt-basis';
@@ -50,7 +51,13 @@ export function parseProperties(ws: Worksheet, flags: DataQualityFlag[]): Proper
       }
       continue;
     }
-    if (idx === null || !name) continue;
+    if (idx === null || !name) {
+      // A type and an area are on a property row, never on a heading or a subtotal.
+      if ((idx !== null || name) && !/total/i.test(name ?? '') && str(row(ws, r, 3)) !== null && (num(row(ws, r, 4)) ?? 0) > 0) {
+        flags.push(skippedRowFlag('property', r, idx === null ? 'the property has no number in the first column' : 'the property has no name'));
+      }
+      continue;
+    }
     const id = slug(name);
     // Governor inputs (audit 2026-11-12 HIGH #2). A blank cell still coerces to 0 below so every
     // non-governor surface keeps its number, but on a LEVERED row the blank is recorded and flagged

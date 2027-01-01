@@ -13,7 +13,7 @@ import { evaluateConditions } from '../../src/analytics/conditions';
 import type { InsightCategory } from '../../src/analytics/types';
 import { isInvestmentProperty, landlordCostsNotSourced } from '../../src/analytics/property-basis';
 import { BLANK_IN_WORKBOOK, blankGovernorInputs } from '../../src/analytics/governor-inputs';
-import { isAffiliateNoteProperty, propertyLtvLabel } from '../../src/analytics/debt-basis';
+import { isAffiliateNoteProperty, isBalanceUnreadable, propertyLtvLabel } from '../../src/analytics/debt-basis';
 import { TOTAL_DEBT_BASIS, EXTERNAL_DEBT_BASIS, affiliateIncompleteNames, affiliateNotesAmountText, debtBasisIssues, ltvIncompleteNames, noiIncompleteNames, portfolioNoiText } from './debt-basis-copy';
 import { fmtUsdCompact, fmtPct } from '../../src/analytics/format';
 import { contractAnnualRent } from '../../src/analytics/lease-rent';
@@ -449,7 +449,7 @@ const EXECUTORS: Record<ToolName, Exec> = {
         total: fmtUsdCompact(cash.totalCash),
         largestEntity: cash.largestEntity,
         concentrationTopPct: fmtPct(cash.concentrationTopPct),
-        entities: cash.entities.map((e) => ({ entity: e.entity, balance: fmtUsdCompact(e.currentBalance), pctOfPortfolio: fmtPct(e.pctOfPortfolio), trend: e.trend })),
+        entities: cash.entities.map((e) => ({ entity: e.entity, balance: isBalanceUnreadable(e) ? 'blank or unreadable in the workbook' : fmtUsdCompact(e.currentBalance), pctOfPortfolio: fmtPct(e.pctOfPortfolio), trend: e.trend })),
       },
       refs: cash.entities.filter((e) => e.entity !== WITHHELD_NAME).map((e) => ({ type: 'cashEntity', id: e.id, label: e.entity })),
     };

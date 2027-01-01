@@ -154,9 +154,10 @@ const FINANCIAL_CONTRACT_PATHS: ReadonlySet<string> = new Set([
   // and calibration.ts; capital-allocation.ts is the H6 read boundary bounding the capstone
   // scoring response (priorityScore/debtScore/dscr). Both meet the inclusion criterion above.
   // Evaluated and deliberately NOT included (yet): scenario.ts (alert display thresholds, no
-  // governor math consumes its fields directly) and tax.ts (feeds tax-analysis display; add it
-  // if a capital-decision path ever branches on its parsed fields — re-evaluate on next sweep).
+  // governor math consumes its fields directly — re-evaluate on next sweep).
   'src/contracts/capital.ts',
+  // 2027-01-01: TaxAnalysisReport.latestBills feeds the deployable-capacity reserve and verdict.
+  'src/contracts/tax.ts',
   'src/contracts/capital-allocation.ts',
   // Fix round 1 (Task 14 review, 2026-09-17): lease-market.ts carries LmThresholds — the
   // benchmark-n / similarity / radar-score / stale / withdrawn-lookback governor thresholds — plus

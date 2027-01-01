@@ -6,6 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Property } from '../../src/contracts/index';
 import { RATIFIED_GOVERNORS, LIQUIDITY_POLICY, assertLiquidityPolicy, GOVERNOR_FALLBACK } from '../../src/contracts/index';
+import { UNREADABLE_BALANCE_ISSUE } from '../../src/analytics/debt-basis';
 import { dscrHeadroom, ltvHeadroom, cashHeadroom, firmCashBalance } from '../../src/analytics/governor-headroom';
 
 const base = {
@@ -23,13 +24,22 @@ describe('ratified constants', () => {
     expect(LIQUIDITY_POLICY.ratifiedOn).toBe('2026-09-18');
   });
 
+  it('carries the reserve inputs of the deployable-capacity plan (ratified 2026-09-18)', () => {
+    expect(LIQUIDITY_POLICY).toMatchObject({
+      operatingReserveMonths: 3, debtServiceReserveMonths: 6, rolloverHorizonMonths: 12, renewalProbabilityDefault: 0.65, downtimeMonths: 6,
+      tenantImprovementPerSfDefault: 3, leasingCommissionPctDefault: 0.06, maturityHorizonMonths: 24, loiWeight: 0.5,
+    });
+  });
+
   it('fails closed on a malformed policy document', () => {
-    const ok = { version: 1, ratifiedOn: '2026-09-18', ratifiedBy: 'Gabriel Goldberg', firmCashFloorUsd: 1_500_000 };
+    const { notes: _notes, ...ok } = LIQUIDITY_POLICY;
     expect(assertLiquidityPolicy(ok).firmCashFloorUsd).toBe(1_500_000);
     expect(() => assertLiquidityPolicy({ ...ok, firmCashFloorUsd: undefined })).toThrow(/fail closed/);
     expect(() => assertLiquidityPolicy({ ...ok, firmCashFloorUsd: -1 })).toThrow(/fail closed/);
     expect(() => assertLiquidityPolicy({ ...ok, version: 2 })).toThrow(/fail closed/);
     expect(() => assertLiquidityPolicy({ ...ok, extra: 1 })).toThrow(/fail closed/);
+    expect(() => assertLiquidityPolicy({ ...ok, debtServiceReserveMonths: undefined })).toThrow(/fail closed/);
+    expect(() => assertLiquidityPolicy({ ...ok, renewalProbabilityDefault: 65 })).toThrow(/fail closed/);
   });
 
   it('leaves the existing governors untouched (Invariant 4)', () => {
@@ -141,6 +151,7 @@ describe('firmCashBalance (interim sweepable-cash proxy, Gabriel 2026-11-02)', (
   });
   it('is unknown (null) when absent, ambiguous or non-finite', () => {
     expect(firmCashBalance([])).toBeNull();
+    expect(firmCashBalance([{ ...e('Oxford', 'oxford', 0), flags: [{ issue: UNREADABLE_BALANCE_ISSUE }] }])).toBeNull();
     expect(firmCashBalance([e('Oxford', 'oxford', 1), e('Oxford', 'oxford-2', 2)])).toBeNull();
     expect(firmCashBalance([e('Oxford', 'oxford', Number.NaN)])).toBeNull();
   });

@@ -10,6 +10,7 @@ import { DataTable, type Column } from '@/primitives/DataTable';
 import { Badge } from '@/primitives/Badge';
 import { AreaChart } from '@/charts/AreaChart';
 import type { CashEntity } from '@contracts/index';
+import { isBalanceUnreadable } from '@/analytics/debt-basis';
 
 export function CashModule() {
   const { data } = useSnapshot();
@@ -18,7 +19,7 @@ export function CashModule() {
 
   const cols = useMemo((): Column<CashEntity>[] => [
     { key: 'entity', header: 'Entity', render: (c) => <span style={{ fontWeight: 600 }}>{c.entity}</span>, sortValue: (c) => c.entity },
-    { key: 'bal', header: 'Current', align: 'right', render: (c) => fmtUsd(c.currentBalance), sortValue: (c) => c.currentBalance },
+    { key: 'bal', header: 'Current', align: 'right', render: (c) => (isBalanceUnreadable(c) ? 'Unreadable' : fmtUsd(c.currentBalance)), sortValue: (c) => c.currentBalance },
     { key: 'prior', header: 'Prior', align: 'right', render: (c) => fmtUsd(c.priorBalance), sortValue: (c) => c.priorBalance ?? 0 },
     {
       key: 'delta',

@@ -321,6 +321,31 @@ describe('loadDeals degradation reporting', () => {
     expect(drift[0]!.issue).not.toContain('Abandoned');
   });
 
+  it.each([['a blank Stage', { type: 'select', select: null }], ['a Stage that is no longer a select', { type: 'status', status: { name: 'Closing' } }]])('raises the stage flag for %s, but not for a row that is no deal', async (_, Stage) => {
+    process.env.NOTION_TOKEN = 't';
+    process.env.NOTION_DEALS_DATA_SOURCE = 'ds-1';
+    const serve = (...results: unknown[]) => vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({ results, has_more: false }), text: async () => '' }));
+    const named = { 'Deal Name': { type: 'title', title: [{ plain_text: 'Sample Yard' }] } };
+    const untitled = page({ 'Deal Name': { type: 'title', title: [] }, Stage });
+    serve(page({ ...named, Stage }), untitled);
+    expect((await loadDeals()).flags.filter((f) => f.field === 'stage')).toHaveLength(1);
+    serve(page({ ...named, Stage: { type: 'select', select: { name: 'Closing' } } }), untitled);
+    expect((await loadDeals()).flags.filter((f) => f.field === 'stage')).toHaveLength(0);
+  });
+
+  it('says so when a committed or priced deal has no name, and ignores an empty or dead row', async () => {
+    process.env.NOTION_TOKEN = 't';
+    process.env.NOTION_DEALS_DATA_SOURCE = 'ds-1';
+    const row = (stage: string | null, price: number | null) => page({ 'Deal Name': { type: 'title', title: [] }, Stage: { type: 'select', select: stage === null ? null : { name: stage } }, 'Purchase Price': { type: 'number', number: price } });
+    const named = page({ 'Deal Name': { type: 'title', title: [{ plain_text: 'Sample Yard' }] } });
+    const serve = async (...results: unknown[]) => {
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({ results: [named, ...results], has_more: false }), text: async () => '' }));
+      return (await loadDeals()).flags.filter((f) => f.field === 'name').map((f) => f.rawValue);
+    };
+    expect(await serve(row('Closing', null), row(null, 4_000_000))).toEqual(['2']);
+    expect(await serve(row(null, null), row('Killed', 5), row('Candidate', 5))).toEqual([]);
+  });
+
   it('drops a field from estimatedFields once a live value actually replaces it', () => {
     const seed = [
       deal({ id: 's', name: 'S', notionDealId: 'DEAL-1', sf: 100, estimatedFields: ['sf'] }),

@@ -3,6 +3,9 @@
 // Master Workbook parser: the Cash Balances sheet. Moved verbatim out of
 // server/workbook/parse.ts (2026-11-24 split, no behaviour change); parse.ts re-exports its public names.
 import type ExcelJS from 'exceljs';
+import { skippedRowFlag } from '../../../src/analytics/skipped-rows';
+import { UNREADABLE_BALANCE_ISSUE } from '../../../src/analytics/debt-basis';
+import { textBalance } from './loans';
 import { slug, type CashEntity, type CashHistoryPoint, type DataQualityFlag } from '../../../src/contracts/index';
 import { cv, isoOrNull, num, row, sheetDataAsOf, str } from './cells';
 type Worksheet = ExcelJS.Worksheet;
@@ -39,7 +42,16 @@ export function parseCash(ws: Worksheet, flags: DataQualityFlag[], fallbackAsOf:
   if (ehdr > 0) {
     for (let r = ehdr + 1; r <= ws.rowCount; r++) {
       const entity = str(row(ws, r, 1));
-      if (!entity) break;
+      if (!entity) {
+        // The table ends here. A balance on this line, or accounts between it and the total, were left out.
+        for (let k = r; k <= ws.rowCount; k++) {
+          const label = str(row(ws, k, 1));
+          if (label !== null && /^(total|date$)/i.test(label)) break;
+          const cell = row(ws, k, 2);
+          if (typeof cell === 'number' || (typeof cell === 'string' && /\d|#/.test(cell))) flags.push(skippedRowFlag('cash', k, label === null ? 'the account has no name' : 'the account is below a line with no name'));
+        }
+        break;
+      }
       if (/total portfolio/i.test(entity)) {
         totalCash = num(row(ws, r, 2));
         break;
@@ -50,6 +62,10 @@ export function parseCash(ws: Worksheet, flags: DataQualityFlag[], fallbackAsOf:
       const deltaDollar = num(row(ws, r, 4));
       const bal12moAgo = num(row(ws, r, 9));
       const growth12Dollar = num(row(ws, r, 10));
+      // The value stays 0 when the cell is blank, an error or text that is not a plain number; the flag says it is not known.
+      const rawBalance = row(ws, r, 2);
+      const balance = typeof rawBalance === 'string' ? textBalance(rawBalance) : num(rawBalance);
+      if (balance === null) flags.push({ entity: 'cash', field: 'currentBalance', issue: `the balance of "${entity}" on the Cash Balances sheet is blank or unreadable`, severity: 'warn' });
       entities.push({
         entity,
         id: slug(entity),
@@ -74,7 +90,7 @@ export function parseCash(ws: Worksheet, flags: DataQualityFlag[], fallbackAsOf:
         growth12Pct: pctOfBase(growth12Dollar, bal12moAgo),
         pctOfPortfolio: num(row(ws, r, 12)),
         trend,
-        flags: [],
+        flags: balance === null ? [{ entity: 'cash', field: 'currentBalance', issue: UNREADABLE_BALANCE_ISSUE, severity: 'warn' }] : [],
       });
     }
   }

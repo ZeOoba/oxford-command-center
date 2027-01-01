@@ -8,6 +8,7 @@
 // or below 24x the loan's own monthly payment is unknown. Parser flags it; both governor paths withhold.
 //
 // All loans below are synthetic.
+import { UNREADABLE_PAYMENT_ISSUE } from '../../src/analytics/debt-basis';
 import ExcelJS from 'exceljs';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -91,7 +92,8 @@ describe('parseLoans: an implausibly small positive balance is flagged', () => {
     'a text payment of %s is flagged: it can switch the payment rule off',
     (pmt) => {
       const flags: DataQualityFlag[] = [];
-      parseLoans(loanIndex([[1, 'Synthetic Loan P', 600_000, pmt, 0.55]]), flags);
+      const [loan] = parseLoans(loanIndex([[1, 'Synthetic Loan P', 600_000, pmt, 0.55]]), flags);
+      expect(loan!.flags.map((x) => x.issue)).toEqual([UNREADABLE_PAYMENT_ISSUE]);
       const f = flags.filter((x) => x.entity === 'loans' && x.field === 'monthlyPmt');
       expect(f).toHaveLength(1);
       expect(f[0]!.severity).toBe('warn');
@@ -101,7 +103,8 @@ describe('parseLoans: an implausibly small positive balance is flagged', () => {
 
   it.each([[38_000], ['$38,000'], [null], ['n/a'], ['-']])('a payment cell of %s raises no payment flag', (pmt) => {
     const flags: DataQualityFlag[] = [];
-    parseLoans(loanIndex([[1, 'Synthetic Loan Q', 4_000_000, pmt, 0.35]]), flags);
+    const [loan] = parseLoans(loanIndex([[1, 'Synthetic Loan Q', 4_000_000, pmt, 0.35]]), flags);
+    expect(loan!.flags).toEqual([]);
     expect(flags.filter((x) => x.field === 'monthlyPmt')).toHaveLength(0);
   });
 
@@ -129,7 +132,8 @@ describe('parseLoans: an implausibly small positive balance is flagged', () => {
 
   it('a $0 balance beside a negative payment is flagged as contradicted, and so is the payment', () => {
     const flags: DataQualityFlag[] = [];
-    parseLoans(loanIndex([[1, 'Synthetic Loan N', 0, -30_000, null]]), flags);
+    const [loan] = parseLoans(loanIndex([[1, 'Synthetic Loan N', 0, -30_000, null]]), flags);
+    expect(loan!.flags).toEqual([]); // the payment is usable at its full size
     expect(flags.filter((x) => x.field === 'currentBalance')).toHaveLength(1);
     expect(flags.find((x) => x.field === 'monthlyPmt')?.issue).toMatch(/negative/);
   });
@@ -140,7 +144,7 @@ describe('parseLoans: an implausibly small positive balance is flagged', () => {
       if (r.getCell(2).value === 'Synthetic Loan E') r.getCell(6).value = { error: '#REF!' };
     });
     const flags: DataQualityFlag[] = [];
-    parseLoans(ws, flags);
+    expect(parseLoans(ws, flags)[0]!.flags.map((x) => x.issue)).toEqual([UNREADABLE_PAYMENT_ISSUE]);
     const f = flags.filter((x) => x.field === 'monthlyPmt');
     expect(f).toHaveLength(1);
     expect(f[0]!.rawValue).toBe('#REF!');

@@ -469,7 +469,7 @@ describe('CapitalModule / AllocationCard — round 8 fresh-sweep: debt-book trus
   });
 });
 
-describe('CapitalModule — Allocation / Pipeline tab structure', () => {
+describe('CapitalModule — Allocation / Capacity tab structure', () => {
   function clientWithPipeline(): QueryClient {
     const qc = seededClient();
     const base = allocationResponse();
@@ -506,9 +506,9 @@ describe('CapitalModule — Allocation / Pipeline tab structure', () => {
     expect(screen.getAllByText('Prop One').length).toBeGreaterThanOrEqual(2);
   });
 
-  it('Pipeline tab is reachable and holds the Buy Pipeline (nothing lost); allocation content is unmounted', () => {
+  it('Capacity tab is reachable and holds the Buy Pipeline (nothing lost); allocation content is unmounted', () => {
     renderModule('/capital', clientWithPipeline());
-    fireEvent.click(screen.getByRole('tab', { name: 'Pipeline' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Capacity' }));
     expect(screen.getByText('Buy Pipeline')).toBeTruthy();
     expect(screen.getByText('500 Commerce Dr')).toBeTruthy();
     expect(screen.getByText('1 candidates')).toBeTruthy();
@@ -533,7 +533,7 @@ describe('CapitalModule — Allocation / Pipeline tab structure', () => {
     });
     renderModule('/capital', qc);
     expect(screen.getByText(/Improve 1 \(1 advisory\)/)).toBeTruthy();
-    fireEvent.click(screen.getByRole('tab', { name: 'Pipeline' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Capacity' }));
     expect(screen.getByText('BUY-eligible (advisory)')).toBeTruthy();
   });
 
@@ -648,24 +648,24 @@ describe('CapitalModule — Allocation / Pipeline tab structure', () => {
     expect(screen.queryByText(/BUY with open items/)).toBeNull();
   });
 
-  it('deep-links the Pipeline tab via ?tab=', () => {
+  it('deep-links the Capacity tab via ?tab=', () => {
     renderModule('/capital?tab=pipeline', clientWithPipeline());
-    expect(screen.getByRole('tab', { name: 'Pipeline' }).getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByRole('tab', { name: 'Capacity' }).getAttribute('aria-selected')).toBe('true');
     expect(screen.getByText('500 Commerce Dr')).toBeTruthy();
   });
 
-  it('an empty pipeline still renders the Pipeline tab with an explanatory empty state (R7)', () => {
+  it('an empty pipeline still renders the Capacity tab with an explanatory empty state (R7)', () => {
     renderModule('/capital?tab=pipeline');
-    expect(screen.getByRole('tab', { name: 'Pipeline' })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: 'Capacity' })).toBeTruthy();
     expect(screen.getByText('Buy Pipeline')).toBeTruthy();
     expect(screen.getByText(/No T1\/T2 buy candidates/)).toBeTruthy();
   });
 });
 
-describe('CapitalModule — Phase 4b destination (Allocation · Pipeline · Debt · Cash · Close)', () => {
+describe('CapitalModule — Phase 4b destination (Allocation · Capacity · Debt · Cash · Close)', () => {
   it('shows five tabs in order, Allocation default', () => {
     renderModule();
-    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Allocation', 'Pipeline', 'Debt', 'Cash', 'Close']);
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Allocation', 'Capacity', 'Debt', 'Cash', 'Close']);
     expect(screen.getByRole('tab', { name: 'Allocation' }).getAttribute('aria-selected')).toBe('true');
   });
 
@@ -719,7 +719,7 @@ describe('CapitalModule — Phase 4b destination (Allocation · Pipeline · Debt
     expect(screen.queryByText('Capital Allocation')).toBeNull();
   });
 
-  it('R2 (revised): the verdict-count strip sits above the strip on Allocation/Pipeline only', () => {
+  it('R2 (revised): the verdict-count strip sits above the strip on Allocation/Capacity only', () => {
     renderModule('/capital?tab=pipeline');
     expect(screen.getByText('Capital Allocation')).toBeTruthy();
     expect(screen.getByText('Hold 1')).toBeTruthy();

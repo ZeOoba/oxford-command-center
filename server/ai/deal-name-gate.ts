@@ -7,19 +7,12 @@
 //
 // Runtime-agnostic on purpose (no node builtins): agent.ts also runs in the Cloudflare Pages
 // Function. The live roster verdict is INJECTED as `dealClaimed`.
-import type { DataQualityFlag, Deal } from '../../src/contracts/index';
+import type { Deal } from '../../src/contracts/index';
 import { mentionsAnyTerm, scanTexts } from '../briefing/confidential-normalize';
 
-/** Did the live deal pipeline fail? (server/sources/notion-deals.ts writes this flag and documents it.) */
-export function hasDealsPipelineFailure(flags: readonly DataQualityFlag[]): boolean {
-  return flags.some((f) => f.severity === 'error' && f.entity === 'deals' && f.field === 'pipeline');
-}
-
-/** Can the served deal list be missing a confidential deal? In a Notion outage Brain serves the seed-only list; after
- *  a failed workbook read (meta.fallback) it serves the last list it had, which can miss a newer deal. The tools that
- *  send typed or document text stop then. The question itself is still sent: only the roster scan covers it. */
-export const dealListIncomplete = (s: { meta?: { fallback?: boolean }; dataQuality?: readonly DataQualityFlag[] }): boolean =>
-  s.meta?.fallback === true || hasDealsPipelineFailure(s.dataQuality ?? []);
+// The tools that send typed or document text stop while the deal list may be incomplete. The question itself is
+// still sent: only the roster scan covers it.
+export { hasDealsPipelineFailure, dealListIncomplete } from '../../src/analytics/deal-list';
 
 /** The deals as the live roster sees them: a deal `dealClaimed` returns true for (or throws on —
  *  fail closed) is tightened to `confidential:true`. Never loosens a flag and never mutates input. */

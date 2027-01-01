@@ -8,6 +8,7 @@
 // LTV strictly ABOVE its ceiling, cash strictly BELOW its floor. The boundary values themselves
 // (GovernorSet / LIQUIDITY_POLICY) are passed in, never restated here.
 import type { Property } from '@contracts/index';
+import { isBalanceUnreadable } from './debt-basis';
 import { isInvestmentProperty } from './property-basis';
 import { dscrIncompleteRows, type IncompleteGovernorRow } from './governor-inputs';
 
@@ -106,16 +107,17 @@ export const FIRM_CASH_ENTITY = { id: 'oxford', name: 'Oxford' } as const;
  * Firm cash — the balance the $1.5M floor (LIQUIDITY_POLICY.firmCashFloorUsd) governs.
  *
  * TARGET BASIS is the ratified (2026-09-18) sweepable-cash definition: JV entities pro-rata via
- * ownershipPct, excluding lender escrows / lockboxes. The snapshot cannot compute it today (Cash
- * Balances carries no escrow/lockbox split and no per-entity ownership), and no deployable-capacity
- * engine exists yet. INTERIM PROXY (Gabriel, 2026-11-02): the "Oxford" Cash Balances entity balance.
- * Replace this with the sweepable-cash figure when the deployable-capacity plan lands. Matched exactly on id or trimmed name, never a substring ("Oxford Capital", "FIRM 13"
+ * ownershipPct, excluding lender escrows / lockboxes. The snapshot cannot compute it exactly (Cash
+ * Balances carries no escrow/lockbox split). ./deployable-capacity estimates it for Capital > Capacity,
+ * net of reserves; this tile keeps the INTERIM PROXY (Gabriel, 2026-11-02), the "Oxford" Cash Balances
+ * entity balance, until he moves it. The two can disagree, and Capacity says so. Matched exactly on id or trimmed name, never a substring ("Oxford Capital", "FIRM 13"
  * and property accounts are not firm cash). Returns null — unknown, never a breach and never OK —
- * when no entity or more than one matches, or the balance is non-finite.
+ * when no entity or more than one matches, or the balance is blank, unreadable or non-finite.
  */
-export function firmCashBalance(entities: readonly { readonly id: string; readonly entity: string; readonly currentBalance: number }[]): number | null {
+export function firmCashBalance(entities: readonly { readonly id: string; readonly entity: string; readonly currentBalance: number; readonly flags?: readonly { readonly issue: string }[] }[]): number | null {
   const hits = entities.filter((e) => e.id === FIRM_CASH_ENTITY.id || e.entity.trim() === FIRM_CASH_ENTITY.name);
   if (hits.length !== 1) return null;
+  if (isBalanceUnreadable(hits[0]!)) return null;
   const bal = hits[0]!.currentBalance;
   return finite(bal) ? bal : null;
 }

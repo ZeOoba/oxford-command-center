@@ -8,10 +8,10 @@
 //                buildCapitalAllocationReport → GET /api/warehouse/capital-allocation — a DIFFERENT
 //                engine and data shape, joined only by propertyId for display; folded in from the
 //                now-deleted CapitalAllocationModule.tsx) and the cap-rate methodology footnote (R1).
-//   Pipeline   — T1/T2 candidates from portfolio.pipeline (replaced by a Capacity tab when the
-//                deployable-capacity plan lands; Capital stays at 5 tabs).
+//   Capacity   — deployable cash against the deals (CapacityView, from the snapshot), then the T1/T2
+//                candidates from portfolio.pipeline. Its tab id is still `pipeline`.
 //   Debt · Cash · Close — the absorbed DebtModule / CashModule / CloseModule, lazy-mounted per tab.
-// Above the strip (R2) — Allocation/Pipeline only: the HurdleRateBanner and the headline verdict-count /
+// Above the strip (R2) — Allocation/Capacity only: the HurdleRateBanner and the headline verdict-count /
 // untrusted-book strip. They are about allocation, so they are hidden on Debt/Cash/Close.
 //
 // Rule G: the loading / warehouse-offline gate belongs to the two warehouse-backed panels (Allocation,
@@ -42,6 +42,7 @@ import { DataTable, type Column } from '@/primitives/DataTable';
 import { useToast } from '@/primitives/toast-context';
 import { useCapitalAllocation, actionLabel, actionColor, actionFillColor } from './hooks';
 import { AllocationCard } from './AllocationCard';
+import { CapacityView } from './CapacityView';
 import { unscoredPropertyNames } from './unscored';
 import { HurdleRateBanner } from './HurdleRateBanner';
 import { CAPITAL_TABS, CAPITAL_TAB_KEYS, CAPITAL_ALLOCATION_TABS, type CapitalTab } from './tabs';
@@ -204,7 +205,7 @@ function ExportIcMemoButton({ disabled }: { disabled: boolean }) {
 
 /**
  * Above-the-strip header (R2): advisory hurdle-rate banner + headline verdict-count / untrusted-book
- * strip. Rendered by CapitalModule only on the Allocation/Pipeline tabs and only once data has loaded.
+ * strip. Rendered by CapitalModule only on the Allocation/Capacity tabs and only once data has loaded.
  */
 function AllocationHeader({ data }: { data: CapitalData }) {
   const { portfolio, hurdleRate } = data;
@@ -445,6 +446,8 @@ export function CapitalModule() {
       </TabPanel>
 
       <TabPanel id="pipeline">
+      <div className="flex flex-col gap-4">
+      <CapacityView />
       {gated(({ portfolio }) => (
       <>
       {/* Pipeline candidates */}
@@ -523,6 +526,7 @@ export function CapitalModule() {
       )}
       </>
       ))}
+      </div>
       </TabPanel>
 
       <TabPanel id="debt"><Suspense fallback={<ModuleLoading />}><DebtModule /></Suspense></TabPanel>

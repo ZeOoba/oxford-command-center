@@ -391,6 +391,17 @@ describe('buildTaxAnalysis', () => {
     expect(report.assessments[0]!.assessedValue).toBe(900_000);
   });
 
+  it('latestBills keeps the last billed year when the new year is assessed but not billed', () => {
+    const db = freshDb();
+    insertAssessment(db, { propertyId: 'p1', taxYear: 2025, annualTaxBilled: 90_000 });
+    insertAssessment(db, { propertyId: 'p1', taxYear: 2026, annualTaxBilled: 100_000 });
+    insertAssessment(db, { propertyId: 'p1', taxYear: 2027, assessedValue: 900_000 });
+    insertAssessment(db, { propertyId: 'p2', taxYear: 2027, assessedValue: 1 });
+    const report = buildTaxAnalysis(db, '2026-07-06', indicated({}));
+    expect(report.assessments.map((a) => a.taxYear)).toEqual([2027, 2027]);
+    expect(report.latestBills).toEqual([{ propertyId: 'p1', taxYear: 2026, annualTaxBilled: 100_000 }]);
+  });
+
   it('computes ledgerTaxAnnualUsd as the portfolio Taxes total for the latest full-year period only', () => {
     const db = freshDb();
     insertLedgerCategory(db, 'p1', '2024', 'Taxes', 'opex', 5_000, 'Real Estate Taxes');

@@ -1,6 +1,7 @@
 import type { PortfolioSnapshot } from '@contracts/index';
 import { fmtUsdCompact, fmtSf, fmtPct } from '@analytics/index';
 import type { EntityRef } from './ui-context';
+import { isBalanceUnreadable } from '@analytics/debt-basis';
 import { hasBlankGovernorInput } from '@analytics/governor-inputs';
 
 export interface EntityItem {
@@ -82,7 +83,7 @@ export function buildEntityItems(s: PortfolioSnapshot): EntityItem[] {
       ref: { type: 'cashEntity', id: c.id },
       group: 'Cash',
       title: c.entity,
-      subtitle: `${fmtUsdCompact(c.currentBalance)} · ${fmtPct(c.pctOfPortfolio)} of cash`,
+      subtitle: `${isBalanceUnreadable(c) ? 'Balance unreadable' : fmtUsdCompact(c.currentBalance)} · ${fmtPct(c.pctOfPortfolio)} of cash`,
       value: `cash entity ${c.entity}`,
     });
   }
