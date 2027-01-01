@@ -3,7 +3,7 @@
 // not, the retry archives the report and never queues the row.
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -74,13 +74,63 @@ type Sweep = ReturnType<typeof sweep>;
 const balances = (r: Sweep) => [r.arrears['alpha']?.d30, r.arrears['beta']?.d30];
 const queued = (r: Sweep) => r.review.map((x) => x.proposedLeaseId);
 
-it('tenant-match save fails: the dispute is queued, the report archived, and the sweep exits 1', LONG, async () => {
+it('the import never writes the match file, so a match confirmed during a sweep survives', LONG, async () => {
   await dispute();
-  // The cache's folder is a file here, so loading finds nothing and saving cannot succeed.
-  writeFileSync(at('blocker'), '');
-  const r = sweep({ cache: at('blocker', 'cache.json') });
-  expect([balances(r), queued(r), r.inbox, r.status], r.out).toEqual([[100, 70], ['alpha'], [], 1]);
-  expect(r.out).toMatch(/tenant-match file could not be saved/i);
+  const saved = JSON.stringify({ entries: { 'some name': 'SKIP' }, savedAt: 'by hand' });
+  writeFileSync(at('cache.json'), saved);
+  const r = sweep();
+  expect([balances(r), queued(r), r.inbox, r.status], r.out).toEqual([[100, 70], ['alpha'], [], 0]);
+  expect(readFileSync(at('cache.json'), 'utf8')).toBe(saved);
+});
+
+it('a missing match file is called out once balances are on file, and not on a first import', LONG, async () => {
+  await dispute();
+  const r = sweep({ cache: at('gone.json') });
+  expect([balances(r), queued(r), r.status], r.out).toEqual([[100, 70], ['alpha'], 0]);
+  expect(r.out).toMatch(/tenant-match file .* is missing/i);
+  writeFileSync(at('overlay.json'), JSON.stringify({ tenantArrears: {} }));
+  await place('Delinquency_202610130000000009.xlsx', [tenant(ALPHA, '2002', 100)]);
+  expect(sweep({ cache: at('gone.json') }).out).not.toMatch(/is missing/i);
+});
+
+it('two reports in dispute are queued once, whichever is read first', LONG, async () => {
+  await dispute();
+  writeFileSync(at('overlay.json'), JSON.stringify({ tenantArrears: {} }));
+  rmSync(at('ar', 'import-memory.json'), { force: true });
+  await place('Delinquency_202610130000000003.xlsx', [tenant(ALPHA, '2002', 300), tenant('Beta Gadgets Inc', '2004', 70)]);
+  const files = ['Delinquency_202610130000000002.xlsx', 'Delinquency_202610130000000003.xlsx'];
+  const readOrder = (order: string[]) => order.forEach((f, i) => utimesSync(at('ar', 'inbox', f), 1_790_000_000 + i * 60, 1_790_000_000 + i * 60));
+  readOrder(files);
+  const first = sweep();
+  expect(queued(first), first.out).toEqual(['alpha']);
+  rmSync(at('ar', 'import-memory.json'), { force: true }); // as if the memory could not be saved
+  readOrder([...files].reverse());
+  const again = sweep();
+  expect([queued(again), again.inbox.length], again.out).toEqual([['alpha'], 2]);
+});
+
+it('snapshot save fails: the retry brings the snapshot up to date although no balance is left to change', LONG, async () => {
+  await dispute();
+  const inSnapshot = () => {
+    const s = JSON.parse(readFileSync(at('portfolio.json'), 'utf8')) as { tenantArrears: Record<string, { d30: number }> };
+    return [s.tenantArrears['alpha']?.d30, s.tenantArrears['beta']?.d30];
+  };
+  const failed = sweep({ locked: 'portfolio.json' });
+  expect([balances(failed), inSnapshot(), failed.inbox.length, failed.status], failed.out).toEqual([[100, 70], [100, undefined], 1, 1]);
+  const retry = sweep();
+  expect([balances(retry), inSnapshot(), retry.inbox, retry.status], retry.out).toEqual([[100, 70], [100, 70], [], 0]);
+});
+
+it('a snapshot that lost a cleared balance is corrected by a sweep that changes nothing', LONG, async () => {
+  await dispute();
+  const s = JSON.parse(readFileSync(at('portfolio.json'), 'utf8')) as { tenantArrears: Record<string, { d30: number }> };
+  s.tenantArrears['alpha']!.d30 = 999;
+  writeFileSync(at('portfolio.json'), JSON.stringify(s));
+  rmSync(at('ar', 'inbox', 'Delinquency_202610130000000002.xlsx'));
+  await place('Delinquency_202610130000000003.xlsx', [tenant(ALPHA, '2002', 100)]);
+  const r = sweep();
+  const after = JSON.parse(readFileSync(at('portfolio.json'), 'utf8')) as { tenantArrears: Record<string, { d30: number }> };
+  expect([r.arrears['alpha']?.d30, after.tenantArrears['alpha']?.d30, r.status], r.out).toEqual([100, 100, 0]);
 });
 
 it.each([

@@ -11,7 +11,7 @@
 import { readFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { FIXTURE_DIR, normPath, realDataStatus, type FileState, type PathStatus } from '../real-data-status';
-import { validateMappingCache, type MappingCache } from './mapping-cache';
+import { cacheFileExists, validateMappingCache, type MappingCache } from './mapping-cache';
 
 export const CACHE_REL = 'data/ar-mapping-cache.json';
 export const SNAPSHOT_REL = 'data/snapshots/portfolio.json';
@@ -130,6 +130,10 @@ export function checkMappingCache(
     loaded = typeof cache === 'function' ? cache() : cache;
   } catch (e) {
     return { lines: [`✗ FAIL  ${LABEL.padEnd(42)} ${e instanceof Error ? e.message : String(e)}`], failed: true };
+  }
+  // After the load, so a damaged file is reported as damaged.
+  if (typeof cache === 'function' && !cacheFileExists()) {
+    return { lines: [`⚠ WARN  ${LABEL.padEnd(42)} no match file, so nothing was checked`], failed: false };
   }
   return runCacheCheck(classifyCacheCheck(root, env), workbookLeaseIds, loaded, root);
 }
