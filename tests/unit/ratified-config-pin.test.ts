@@ -39,6 +39,12 @@ const PINS: Pin[] = [
   },
   {
     file: 'config/liquidity-policy.v1.json',
+    version: '2',
+    ratified: '2026-12-31',
+    sha256: '97ae8c032907292fdda12c5f567c69643e07f7ca777e997dce7241ddc0f3ea39',
+  },
+  {
+    file: 'config/archive/liquidity-policy.v1.json',
     version: '1',
     ratified: '2026-09-18',
     sha256: 'ddc3c57fb8c9d622827a3e9c71ad9cb1569a2df7b4660d45845b2b6b5bdf222e',
