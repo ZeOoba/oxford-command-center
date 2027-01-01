@@ -94,6 +94,7 @@ interface LedgerRow {
   basis: string | null;
   importId: number;
   periodEnd: string | null;
+  importedAt: string | null;
   periodStart: string | null;
 }
 
@@ -103,7 +104,8 @@ function capexRows(db: WarehouseDb, propertyId: string, period: string): LedgerR
       `SELECT l.property_id AS propertyId, p.name AS propertyName, l.period,
               l.raw_account AS rawAccount, l.classification, l.normalized_category AS normalizedCategory, l.amount,
               p.rentable_sf AS rentableSf, COALESCE(p.ownership_pct, 1) AS ownershipPct,
-              b.period_grain AS grainHint, b.basis AS basis, l.import_id AS importId, b.period_end AS periodEnd, b.period_start AS periodStart
+              b.period_grain AS grainHint, b.basis AS basis, l.import_id AS importId, b.period_end AS periodEnd, b.period_start AS periodStart,
+              b.imported_at AS importedAt
        FROM ledger_entries l
        LEFT JOIN property_master p ON p.id = l.property_id
        LEFT JOIN import_batches b ON b.id = l.import_id

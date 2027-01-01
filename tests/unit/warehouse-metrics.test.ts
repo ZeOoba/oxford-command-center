@@ -325,4 +325,21 @@ describe('NOI codepath agreement (noiMatrix vs propertyPeriodMetrics)', () => {
     const m2026 = propertyPeriodMetrics(db).find((x) => x.propertyId === id && x.period === '2026')!;
     expect(cells2026[0]!.noi).toBeCloseTo(m2026.noi, 2);
   });
+
+  it('a June export that declares Jan-Dec does not outrank the November statement loaded after it', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'whagree-stale-'));
+    const db = openWarehouse(join(dir, 'f.sqlite'));
+    seedPropertyMaster(db);
+    seedMappings(db, SEED);
+    const load = async (name: string, header: string, rent: number, repair: number, importedAt: string) => {
+      const f = join(dir, name);
+      await writeFixture(f, 'Property: 1100 Rarig Ave', header, rent, repair);
+      expect((await ingestFile(db, f, { rawDir: join(dir, 'raw'), importedAt })).status).toBe('committed');
+    };
+    await load('P&L 2026 YTD -- 1100 Rarig.xlsx', '01/01/26 - 12/31/26  (cash basis)', 40000, 2000, '2026-06-13T00:00:00Z');
+    await load('P&L 2026 1.1-11.30 Rentmanager -- 1100 Rarig.xlsx', '01/01/26 - 11/30/26  (cash basis)', 90000, 4000, '2026-12-15T00:00:00Z');
+
+    const cells = noiMatrix(db).filter((c) => c.propertyId === '1100-rarig-ave-columbus-oh' && c.period === '2026');
+    expect(cells.map((c) => c.noi)).toEqual([86000]); // November, not June's 38000
+  });
 });
