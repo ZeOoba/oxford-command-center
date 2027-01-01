@@ -803,7 +803,7 @@ export const PY_SCANNER = join(dirname(fileURLToPath(import.meta.url)), 'prepush
  * pass every push unscanned (merge gate PR 577 rounds 1 and 2). Re-vendor the scanner and update this
  * pin together; tests/unit/prepush-python-scanner.test.ts checks the two agree.
  */
-export const PY_SCANNER_SHA256 = '8002f2792a6539d7fffe81ca7fb17740f3affdcd0b8392d078878c6f4fe3ef84';
+export const PY_SCANNER_SHA256 = '019c90df4acba796ee832e5e6efdbebee43711f0d05f15e886d7a794f92e2d85';
 
 /**
  * SHA-256 of `bytes` with CRLF folded to LF, so a Windows checkout (core.autocrlf) hashes the same as

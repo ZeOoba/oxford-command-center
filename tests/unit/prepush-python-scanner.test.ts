@@ -27,15 +27,15 @@ function findPython(): string | null {
   return null;
 }
 
-// Blob ids (`git hash-object`, LF-normalized) of the shared files as on ora-skills main 0f4b1c9
-// (ZeOoba/ora-skills#344: the private exposure denylist; #269: ref lines split by Unicode separators fail closed; earlier #257 duplicate
+// Blob ids (`git hash-object`, LF-normalized) of the shared files as on ora-skills main 3547f79
+// (ZeOoba/ora-skills#484: split addresses and over-cap files; #344: the private exposure denylist; #269: ref lines split by Unicode separators fail closed; earlier #257 duplicate
 // roster keys, #261/#263 the shim): tools/prepush_confidential_scan.py,
-// tools/test_prepush_confidential_scan.py and tools/hooks/pre-push. ora-pm main still carries the #269
-// scanner and test (ZeOoba/ora-pm#108). Re-vendor all three together from ora-skills main and update these
+// tools/test_prepush_confidential_scan.py and tools/hooks/pre-push. ora-pm takes the same
+// version in ZeOoba/ora-pm#159. Re-vendor all three together from ora-skills main and update these
 // ids AND PY_SCANNER_SHA256 in the same commit; an edit made only here would fork the shared scanner.
 const VENDORED = {
-  'scripts/prepush_confidential_scan.py': 'c18dfe44e3235cebc2caf88ca4c8da8130b9acd8',
-  'scripts/test_prepush_confidential_scan.py': 'a259a7db416a01bcd6cb1639b021fe44127533e2',
+  'scripts/prepush_confidential_scan.py': '64bb7a7eafc7b9ebc1dddcea6a45934e6623c624',
+  'scripts/test_prepush_confidential_scan.py': 'aa97a3ab55fcc90be01a37114e2a6880bfda4880',
   'scripts/hooks/pre-push': '785c91047c2b6aa3bf16e007385366d7d0926abd',
 } as const;
 
