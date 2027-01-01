@@ -388,6 +388,20 @@ describe('the Capacity view', () => {
     expect(screen.getByLabelText('Confidential')).toBeTruthy();
     expect(screen.getByText(/Refinances are sized at 6\.50%: the 10-year Treasury \(a stored figure/)).toBeTruthy();
   });
+
+  it('asks for what to settle only while the answer is open', async () => {
+    const yesterday = new Date(Date.now() - 86_400_000).toLocaleDateString('en-CA');
+    for (const [estPrice, badge, heading] of [[1, 'Not certain', 'To settle:'], [9_000_000, 'Cannot close all', 'Also to fix:']] as const) {
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+      qc.setQueryData(['snapshot'], { snapshot: snap({ deals: [deal({ estPrice })], cash: { asOf: yesterday, entities: [cash('Oxford', 2_000_000)] }, dataQuality: [{ entity: 'rent-roll-row-7', field: 'rowSkipped', issue: 'x', severity: 'warn' }] }), quality: {} });
+      qc.setQueryData(['macro'], { asOf: TODAY, source: 'seed', indicators: [{ id: 'DGS10', label: '', value: 4.5, unit: '%', change: null }], tenYearHistory: [] });
+      qc.setQueryData(['warehouse', 'tax', 'analysis'], { assessments: [], latestBills: [{ propertyId: '100-alpha-rd', taxYear: 2026, annualTaxBilled: TRACE }] });
+      render(<MemoryRouter><QueryClientProvider client={qc}><CapacityView /></QueryClientProvider></MemoryRouter>);
+      expect((await screen.findAllByText(badge)).length).toBeGreaterThan(0);
+      expect(screen.getByText(heading)).toBeTruthy();
+      cleanup();
+    }
+  });
 });
 
 describe('rows the workbook reader leaves out', () => {
@@ -406,6 +420,40 @@ describe('rows the workbook reader leaves out', () => {
     }
     expect([at(5, f('deals', 'name', 'warn')).verdict, at(9_000_000, f('deals', 'name', 'warn')).verdict]).toEqual(['unclear', 'short']);
     expect([at(5, f('reconciliation', 'leases.annualRent', 'warn')).verdict, at(5, f('deals', 'notionDealId', 'warn')).verdict]).toEqual(['covered', 'covered']);
+  });
+
+  it('a lease or policy left out never frees more than is held for leases or policies', () => {
+    const at = (sheet: string, estPrice: number) => run({
+      deals: [deal({ estPrice })], leases: [lease()], insurance: [policyRow({ premium: 20_000 })],
+      dataQuality: [{ entity: `${sheet}-row-7`, field: 'rowSkipped', issue: 'x', severity: 'warn' }],
+    });
+    const base = at('rent-roll', 1);
+    const free = base.beforeDeals; // what the deals may cost before cash runs short
+    const leases = Math.ceil(held(base, 'rollover').amount);
+    const verdicts = (sheet: string, limit: number) => [free - 1, free + limit - 2, free + limit + 2].map((price) => at(sheet, price).verdict);
+    expect(leases).toBeGreaterThan(1000);
+    expect(verdicts('rent-roll', leases)).toEqual(['unclear', 'unclear', 'short']);
+    expect(verdicts('insurance', 20_000)).toEqual(['unclear', 'unclear', 'short']);
+    for (const sheet of ['property', 'loan', 'cash']) expect(at(sheet, free + 9_000_000).verdict).toBe('unclear');
+    const both = run({ deals: [deal({ estPrice: 9_000_000 })], dataQuality: ['rent-roll-row-7', 'cash-row-4'].map((entity) => ({ entity, field: 'rowSkipped', issue: 'x', severity: 'warn' })) });
+    expect(both.verdict).toBe('unclear');
+  });
+
+  it('never says short because of a loan detail that, once fixed, would close the gap', () => {
+    const at = (estPrice: number, loans: Row[], p: Row = {}) => run({ deals: [deal({ estPrice })], properties: [prop(p)], loans });
+    // A payment typed ten times too high makes the balance look wrong and is held for six months.
+    const typed = (monthlyPmt: number, price = 400_000) => at(price, [loan({ absBalance: 1_000_000, monthlyPmt })]).verdict;
+    expect([typed(60_000), typed(6000), typed(60_000, 9_000_000)]).toEqual(['unclear', 'covered', 'short']);
+    // The loan is paid off and the property row still shows its payments.
+    const stale = (debtService: number, price = 400_000) => at(price, [], { debtService, lender: 'Sample Bank' }).verdict;
+    expect([stale(400_000), stale(0), stale(400_000, 9_000_000)]).toEqual(['unclear', 'covered', 'short']);
+    // A second loan with no maturity: if it is due too, its payment no longer cuts the refinance of the first.
+    const two = (maturity: string | null, price: number) => at(price, [
+      loan({ absBalance: 1_000_000, monthlyPmt: 7000, maturity: '2027-12-01' }), loan({ id: 'l2', name: 'Loan two', absBalance: 200_000, monthlyPmt: 6000, maturity }),
+    ], { noi: 150_000, oxfordValue: 5_000_000 });
+    const price = two('2027-12-01', 1).beforeDeals;
+    expect(two(null, 1).beforeDeals).toBeLessThan(price - 1000);
+    expect([two(null, price).verdict, two('2027-12-01', price).verdict, two(null, 9_000_000).verdict]).toEqual(['unclear', 'covered', 'short']);
   });
 
   it('bounds ended leases the rent roll leaves out by area', () => {
