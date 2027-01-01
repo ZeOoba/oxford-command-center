@@ -13,9 +13,9 @@ export function skippedRowFlag(sheet: SkippedSheet, row: number, why: string): D
   return { entity: `${sheet}-row-${row}`, field: ROW_SKIPPED_FIELD, issue: `row skipped — ${why}`, severity: 'warn' };
 }
 
-/** "2 in the rent roll, 1 in the cash sheet", or null when no row was left out. */
-export function skippedRows(flags: readonly DataQualityFlag[] | undefined): string | null {
-  const counts = (Object.keys(SHEETS) as SkippedSheet[]).map((sheet) => {
+/** "2 in the rent roll, 1 in the cash sheet", or null when no row was left out of these sheets. */
+export function skippedRows(flags: readonly DataQualityFlag[] | undefined, sheets: readonly SkippedSheet[] = Object.keys(SHEETS) as SkippedSheet[]): string | null {
+  const counts = sheets.map((sheet) => {
     // Every `rent-roll-row-` flag is a skipped row, whatever its field.
     const n = new Set((flags ?? []).filter((f) => f.entity.startsWith(`${sheet}-row-`) && (f.field === ROW_SKIPPED_FIELD || sheet === 'rent-roll')).map((f) => f.entity)).size;
     return n === 0 ? null : `${n} in ${SHEETS[sheet]}`;

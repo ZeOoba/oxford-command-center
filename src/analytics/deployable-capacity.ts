@@ -363,7 +363,8 @@ export function deployableCapacity(s: PortfolioSnapshot, { treasury10, annualTax
     const none = !outside.some((x) => x.property?.id === p.id);
     const onRow = Math.abs(investmentLoanBalance(p));
     // A loan that matches no property may be this one, its payments held twice: then the figure can also improve.
-    const say = placed.some((x) => x.property === null) ? mayHelp : (why: string) => unclear.push(why);
+    // The row may also be the stale one (a loan paid off): its payments are held, and would be freed.
+    const say = placed.some((x) => x.property === null) ? mayHelp : (why: string) => { unclear.push(why); mayFree((Math.abs(p.debtService) / 12) * POLICY.debtServiceReserveMonths); };
     if (none && (onRow > 0 || p.debtService !== 0 || hasBlankGovernorInput(p, 'loanBalance'))) say(`${p.name} has a loan that is not in the Loan Index, so its maturity is unknown`);
     else if (!none && onRow > listed * (1 + SOURCE_TOLERANCE)) say(`${p.name} shows more debt than its loans in the Loan Index`);
   }
@@ -481,7 +482,10 @@ export function deployableCapacity(s: PortfolioSnapshot, { treasury10, annualTax
   const maturity: CapacityItem[] = [];
   for (const { loan: l } of outside) {
     if (!l.isDemand && l.maturity === null) unclear.push(`${l.name} has no maturity date`);
-    if (balanceUnknown(l)) unclear.push(`The balance on ${l.name} is blank or implausible`);
+    if (balanceUnknown(l)) {
+      unclear.push(`The balance on ${l.name} is blank or implausible`);
+      mayFree(payment(l) * months); // the payment may be the cell that is wrong
+    }
   }
   for (const { loan, property } of outside) {
     if (property !== null || !isDue(loan)) continue;
@@ -513,7 +517,10 @@ export function deployableCapacity(s: PortfolioSnapshot, { treasury10, annualTax
     if (refiRate === null) mayHelp(`No Treasury rate, so no refinance is assumed for ${p.name}`);
     else if (!(p.oxfordValue > 0) || hasBlankGovernorInput(p, 'noi')) mayHelp(`${p.name} has no value or NOI, so no refinance is assumed`);
     else if (landlordCostsNotSourced(p) && proceeds > 0) unclear.push(`The refinance of ${p.name} is sized on an NOI that leaves out the landlord's costs`);
-    maturity.push({ id: `mat-${p.id}`, name: p.name, amount: Math.max(0, balance - proceeds), note: `${list(due.map((l) => l.name))}: owes ${usd(balance)}, a refinance supports ${usd(proceeds)}` });
+    const setAside = Math.max(0, balance - proceeds);
+    // A loan that stays cuts the proceeds by its payment. If it is due too, or its payment is wrong, it may not.
+    if (staying.some((l) => !isAffiliate(l) && (l.maturity === null || balanceUnknown(l)))) mayFree(setAside);
+    maturity.push({ id: `mat-${p.id}`, name: p.name, amount: setAside, note: `${list(due.map((l) => l.name))}: owes ${usd(balance)}, a refinance supports ${usd(proceeds)}` });
   }
 
   if (heavier.length > 0) gaps.push(`Loan payments in Property NOI are higher than in the Loan Index, so a refinance may raise less, for: ${list(heavier)}.`);
@@ -533,7 +540,12 @@ export function deployableCapacity(s: PortfolioSnapshot, { treasury10, annualTax
   if (s.dataQuality?.some((f) => f.entity === 'rent-roll' && (f.field === 'rentRollLayout' || f.field === 'annualRentHeader'))) mayHelp('The rent-roll columns do not match their headings, so rents and dates may be misread');
   if (s.dataQuality?.some((f) => f.severity !== 'info' && (f.field === 'annualDebtService' || f.field === 'scheduleRange'))) gaps.push('Some loan payments do not match their amortization schedules in the workbook; the Loan Index payment is used.');
   const leftOut = skippedRows(s.dataQuality);
-  if (leftOut !== null) mayHelp(`Rows left out because a cell is blank or unreadable: ${leftOut}`);
+  if (leftOut !== null) {
+    (skippedRows(s.dataQuality, ['property', 'loan', 'cash']) === null ? (why: string) => unclear.push(why) : mayHelp)(`Rows left out because a cell is blank or unreadable: ${leftOut}`);
+    // A lease or policy left out adds to what is held, unless it replaces one that is: then it frees at most that.
+    if (skippedRows(s.dataQuality, ['rent-roll']) !== null) mayFree(total(rollover));
+    if (skippedRows(s.dataQuality, ['insurance']) !== null) mayFree(total(operating.filter((i) => i.id.startsWith('ins-'))));
+  }
   // The workbook's own totals, and the other checks the server runs on what it read.
   const broken = (s.dataQuality ?? []).filter((f) => f.entity === 'reconciliation' && f.severity === 'error').map((f) => f.field);
   if (broken.length > 0) mayHelp(`The workbook does not add up (${list(broken)})`);

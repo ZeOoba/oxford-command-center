@@ -144,7 +144,7 @@ export function CapacityView() {
           <p className="text-sm" style={{ fontWeight: 600 }}>{sentence(c)}</p>
           {c.unclear.length > 0 && (
             <div className="text-xs" style={{ color: 'var(--text-warn)' }}>
-              To settle:
+              {c.verdict === 'short' ? 'Also to fix:' : 'To settle:'}
               <ul className="list-disc pl-5">{c.unclear.map((u) => <li key={u} className="py-0.5">{u}</li>)}</ul>
             </div>
           )}
