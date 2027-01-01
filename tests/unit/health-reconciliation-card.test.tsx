@@ -10,7 +10,7 @@ vi.mock('../../src/data/brain-context', () => ({ useBrain: () => ({ state: null 
 
 import { HealthModule } from '../../src/modules/health/HealthModule';
 
-const basis: DataQualityFlag = { entity: 'debt', field: 'debt.basis.property.p1', issue: 'Alpha: gap $39,388', severity: 'warn' };
+const basis: DataQualityFlag = { entity: 'debt', field: 'debt.basis.property.p1', issue: 'Alpha: gap $480,211', severity: 'warn' };
 const reconWarn: DataQualityFlag = { entity: 'reconciliation', field: 'cash.history.date', issue: 'missing rows', severity: 'warn' };
 const reconError: DataQualityFlag = { entity: 'reconciliation', field: 'properties.noi', issue: 'Σ NOI ≠ workbook', severity: 'error' };
 const other: DataQualityFlag = { entity: 'lease', field: 'lease.l1.leaseEnd', issue: 'stale', severity: 'warn' };
@@ -39,6 +39,6 @@ describe('HealthModule Reconciliation card', () => {
     render(<QueryClientProvider client={qc}><HealthModule /></QueryClientProvider>);
     expect(screen.queryByText('Consistent')).toBeNull();
     expect(screen.getByText('1 debt basis gap')).toBeTruthy();
-    expect(screen.getAllByText('Alpha: gap $39,388').length).toBeGreaterThan(0); // Reconciliation + Data Quality cards
+    expect(screen.getAllByText('Alpha: gap $480,211').length).toBeGreaterThan(0); // Reconciliation + Data Quality cards
   });
 });

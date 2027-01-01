@@ -38,7 +38,7 @@ describe('get_property — per-property LTV on the investment basis', () => {
   });
 });
 
-const basisFlag = { entity: 'debt', field: 'debt.basis.property.easton', issue: '29000 Information Lane, Easton MD: … gap $343,211', severity: 'warn' };
+const basisFlag = { entity: 'debt', field: 'debt.basis.property.easton', issue: '29000 Information Lane, Easton MD: … gap $480,211', severity: 'warn' };
 const loans = [
   { id: 'b-easton', name: '29000 Information Lane', counterparty: 'Firm 03', direction: 'borrower', absBalance: 2_456_789.12, currentBalance: -2_456_789.12, rate: 0.045, monthlyPmt: 15_000, lender: 'Firm 03', maturity: '2031-01-01', balloon: false, isDemand: false, collateralProperty: '29000 Information Lane, Easton MD' },
   { id: 'b-3883', name: '3883 from Oxford (50%)', counterparty: 'Lender 05 / Oxford Capital — Oxford 50% share', direction: 'borrower', absBalance: 333_333, currentBalance: -333_333, rate: 0.06, monthlyPmt: 3_333, lender: 'Lender 05 / Oxford Capital — Oxford 50% share', maturity: '2035-06-01', balloon: false, isDemand: false, collateralProperty: '3875-3883 E Livingston Ave, Columbus OH' },

@@ -589,11 +589,11 @@ describe('checkDebtBasis — per-row, affiliate notes excluded on both sides (20
   });
 
   it('a property row that disagrees with its attributed loan is listed by name with both figures and the gap', () => {
-    const flags = checkDebtBasis(debtSnap([{ ...EASTON, loanBalance: 2_800_000 }], [EASTON_LOAN]));
+    const flags = checkDebtBasis(debtSnap([{ ...EASTON, loanBalance: 2_937_000 }], [EASTON_LOAN]));
     expect(flags).toHaveLength(1);
     expect(flags[0]).toMatchObject({ entity: 'debt', field: 'debt.basis.property.p-easton', severity: 'warn' });
     expect(flags[0]!.issue).toBe(
-      '29000 Information Lane, Easton MD: Property NOI sheet loan balance $2,800,000 vs loan schedule $2,456,789 (29000 Information Lane) — gap $343,211',
+      '29000 Information Lane, Easton MD: Property NOI sheet loan balance $2,937,000 vs loan schedule $2,456,789 (29000 Information Lane) — gap $480,211',
     );
   });
 
@@ -728,7 +728,7 @@ describe('checkDebtBasis — per-row, affiliate notes excluded on both sides (20
   });
 
   it('is NOT a reconciliation-entity flag and does NOT fire the CRITICAL "reconcile-fail" insight (PR-1 lesson)', () => {
-    const flags = checkDebtBasis(debtSnap([{ ...EASTON, loanBalance: 2_800_000 }], [EASTON_LOAN]));
+    const flags = checkDebtBasis(debtSnap([{ ...EASTON, loanBalance: 2_937_000 }], [EASTON_LOAN]));
     expect(flags).toHaveLength(1);
     expect(flags[0]!.entity).toBe('debt');
     const asOf = '2026-09-24';
